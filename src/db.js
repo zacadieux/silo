@@ -68,6 +68,20 @@ CREATE TABLE IF NOT EXISTS progress (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, item_id)
 );
+CREATE TABLE IF NOT EXISTS playlists (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS playlist_items (
+  id INTEGER PRIMARY KEY,
+  playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+  item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  position REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS playlist_items_pl ON playlist_items(playlist_id, position);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT
@@ -83,6 +97,8 @@ db.exec(SCHEMA);
 
 // Migrations for databases created by older versions.
 const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+const itemCols = db.prepare('PRAGMA table_info(items)').all().map((c) => c.name);
+if (!itemCols.includes('collection')) db.exec('ALTER TABLE items ADD COLUMN collection TEXT'); // movie set, e.g. "The Matrix Collection"
 if (!userCols.includes('library_ids')) db.exec('ALTER TABLE users ADD COLUMN library_ids TEXT'); // JSON array, NULL = all libraries
 
 const stmtCache = new Map();

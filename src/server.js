@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
-import { userFromRequest } from './auth.js';
+import { userFromRequest, userFromSignature } from './auth.js';
 import { matchRoute } from './api.js';
 import { scanAll } from './scanner.js';
+import { refreshWatchers } from './watcher.js';
 import { sendFile } from './stream.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -39,7 +40,7 @@ function serveStatic(req, res, pathname) {
   const file = path.normalize(path.join(PUBLIC, rel));
   if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
   if (fs.existsSync(file) && fs.statSync(file).isFile()) {
-    return sendFile(req, res, file, { cache: rel === '/index.html' ? 'no-cache' : 'public, max-age=300' });
+    return sendFile(req, res, file, { cache: rel === '/index.html' || rel === '/sw.js' ? 'no-cache' : 'public, max-age=300' });
   }
   // SPA fallback
   sendFile(req, res, path.join(PUBLIC, 'index.html'), { cache: 'no-cache' });
@@ -57,7 +58,9 @@ export function createServer() {
     const r = matchRoute(req.method, url.pathname);
     if (!r) return json(res, 404, { error: 'Not found' });
     try {
-      const user = userFromRequest(req, url);
+      let user = userFromRequest(req, url);
+      // Media fetched by cast devices / external players: accept a signed link for this item only.
+      if (!user && r.signable && url.searchParams.has('sig')) user = userFromSignature(url, r.params.id);
       if (r.auth && !user) return json(res, 401, { error: 'Please sign in' });
       if (r.admin && !user.isAdmin) return json(res, 403, { error: 'Admins only' });
       // CSRF: state-changing requests must be JSON (which forms cannot send cross-site without CORS).
@@ -85,6 +88,9 @@ if (isMain) {
   });
   // Rescan shortly after start, then on an interval.
   setTimeout(scanAll, 5_000).unref();
+  refreshWatchers();
+  // Re-attach watchers to drives that were unplugged and plugged back in.
+  setInterval(refreshWatchers, 5 * 60_000).unref();
   if (config.scanIntervalMinutes > 0) setInterval(scanAll, config.scanIntervalMinutes * 60_000).unref();
   const stop = () => { server.close(); process.exit(0); };
   process.on('SIGINT', stop);

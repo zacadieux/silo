@@ -6,6 +6,11 @@ A self-hosted media server for your movies, TV shows and music. Point it at fold
 - **Metadata** from `.nfo` files (written by Jellyfin, Kodi, tinyMediaManager, Radarr/Sonarr), file names, folder artwork (`poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`), embedded music tags and cover art, and optionally [TMDB](https://www.themoviedb.org/) for posters, plots, genres and episode titles
 - **Web player** with resume, seeking, subtitles (embedded text tracks and `.srt`/`.vtt`/`.ass` files next to the video), audio track choice, quality selection, next-episode countdown
 - **Music player** bar with queue, shuffle, repeat, and media keys / lock screen controls
+- **Playlists** of songs, episodes and movies, and **movie collections** from `.nfo` sets
+- **New files show up on their own**: Silo watches your library folders and scans about 20 seconds after something changes
+- **Cast** to Chromecast (Chrome, Android) or AirPlay (Safari, iPhone), and **copy a stream link** for VLC or any other player
+- **Installable app**: "Install" / "Add to Home Screen" on phones and desktops (needs HTTPS, see below)
+- **Now playing** in the Dashboard: who is watching what, on which device, and whether it's direct play or transcoding
 - **Streaming**: direct play with HTTP range requests, remuxing (copy the video, convert audio/container) and full transcoding to H.264/AAC, with optional Intel/AMD (VAAPI) or NVIDIA hardware encoding
 - **Accounts**: an admin plus as many users as you like, each with their own watch history and "continue watching". Admins can limit a user to certain libraries (for example a kids account that only sees Kids Movies)
 - **Safe with external drives**: if a drive is unplugged when a scan runs, Silo marks the folder offline and keeps its items and watch history instead of deleting them
@@ -123,6 +128,8 @@ All settings are environment variables:
 | `SILO_MAX_TRANSCODES` | `4` | Concurrent ffmpeg streams |
 | `SILO_VIDEO_ENCODER` | `libx264` | `h264_vaapi` (Intel/AMD, pass `/dev/dri`), `h264_nvenc` (NVIDIA, needs the NVIDIA container toolkit), `h264_qsv` |
 | `SILO_VAAPI_DEVICE` | `/dev/dri/renderD128` | Render node for VAAPI |
+| `SILO_WATCH` | on | `0` turns off folder watching (periodic scans still run) |
+| `SILO_WATCH_DELAY_SECONDS` | `20` | Wait this long after the last change before scanning, so big copies finish first |
 | `SILO_SESSION_DAYS` | `30` | How long sign-ins last |
 | `SILO_TRUST_PROXY` | off | Set to `1` behind a reverse proxy so the sign-in limit (10 failures per 15 minutes per address) sees real client addresses |
 | `SILO_IMAGE_JOBS` | `3` | How many artwork thumbnails ffmpeg makes at once |
@@ -146,7 +153,13 @@ When you press play, the browser asks the server how to play the file:
 
 If direct play fails in a particular browser, the player falls back to remux and then to transcoding automatically. Music that browsers can't play (WMA, APE, ALAC in some browsers) is converted to MP3.
 
-Stream URLs accept `?api_key=<token>` so you can open them in VLC or another player. The token is returned by `POST /api/login`.
+The 🔗 button in the player copies a signed stream link for VLC or another player. It works for 12 hours and only for that title. Cast devices use the same kind of link, so they don't need your sign-in. API clients can also pass `?api_key=<token>` (the token comes from `POST /api/login`).
+
+## Installing it as an app, and casting
+
+Browsers only offer "Install app" / "Add to Home Screen" (and only allow casting from some devices) when the site is served over **HTTPS**. On your home network the easiest way is a reverse proxy with a certificate, such as Nginx Proxy Manager or Caddy (both run fine as Portainer stacks), or Tailscale's `tailscale serve`. Over plain `http://192.168.x.x:8096` everything else still works.
+
+Folder watching relies on the OS reporting file changes. That works for local and USB drives on Linux. Network shares (SMB/NFS) often don't report changes; for those Silo falls back to the hourly scan. Very large libraries on Linux can hit the inotify limit; raise it on the host with `sysctl fs.inotify.max_user_watches=524288`.
 
 ## Security notes
 

@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { q, tx, getSetting, setSetting } from './db.js';
 import {
-  createUser, createSession, destroySession, sessionCookie, verifyPassword, userCount, hashPassword, httpError,
+  createUser, createSession, destroySession, sessionCookie, verifyPassword, userCount, hashPassword, httpError, signParams,
 } from './auth.js';
 import { scanState, queueScan, offlineRoots } from './scanner.js';
+import { refreshWatchers, watchState } from './watcher.js';
 import { tmdbKey, refreshItem } from './metadata.js';
 import {
   sendFile, playbackInfo, keyframeBefore, canCopy, transcodeVideo, transcodeAudio, subtitleFile, imageFor, streamsOf, transcodeStats,
@@ -34,6 +35,7 @@ function serialize(item, user, { detail = false } = {}) {
     duration: item.duration,
     rating: item.rating,
     genres: item.genres,
+    collection: item.collection || null,
     addedAt: item.added_at,
     hasBackdrop: !!item.backdrop,
   };
@@ -135,7 +137,7 @@ const routes = [];
 function route(method, pattern, handler, opts = {}) {
   const keys = [];
   const re = new RegExp('^' + pattern.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '$');
-  routes.push({ method, re, keys, handler, auth: opts.auth !== false, admin: !!opts.admin });
+  routes.push({ method, re, keys, handler, auth: opts.auth !== false, admin: !!opts.admin, signable: !!opts.signable });
 }
 
 export function matchRoute(method, pathname) {
@@ -149,7 +151,7 @@ export function matchRoute(method, pathname) {
 
 // --- auth / setup
 
-route('GET', '/api/status', () => ({ name: 'Silo', version: '0.2.0', setupRequired: userCount() === 0 }), { auth: false });
+route('GET', '/api/status', () => ({ name: 'Silo', version: '0.3.0', setupRequired: userCount() === 0 }), { auth: false });
 
 route('POST', '/api/setup', ({ body, req, res }) => {
   if (userCount() > 0) throw httpError(403, 'Setup is already complete');
@@ -246,6 +248,7 @@ route('POST', '/api/libraries', ({ body }) => {
   const r = q('INSERT INTO libraries (name, type, paths, created_at) VALUES (?, ?, ?, ?)').run(l.name, l.type, JSON.stringify(l.paths), Date.now());
   const id = Number(r.lastInsertRowid);
   queueScan([id]);
+  refreshWatchers();
   return libOut(q('SELECT * FROM libraries WHERE id = ?').get(id));
 }, { admin: true });
 
@@ -255,6 +258,7 @@ route('PUT', '/api/libraries/:id', ({ params, body }) => {
   const l = validateLibrary({ ...body, type: existing.type });
   q('UPDATE libraries SET name = ?, paths = ? WHERE id = ?').run(l.name, JSON.stringify(l.paths), existing.id);
   queueScan([existing.id]);
+  refreshWatchers();
   return libOut(q('SELECT * FROM libraries WHERE id = ?').get(existing.id));
 }, { admin: true });
 
@@ -266,6 +270,7 @@ route('DELETE', '/api/libraries/:id', ({ params }) => {
     q('DELETE FROM items WHERE library_id = ?').run(Number(params.id));
     q('DELETE FROM libraries WHERE id = ?').run(Number(params.id));
   });
+  refreshWatchers();
   return { ok: true };
 }, { admin: true });
 
@@ -277,6 +282,7 @@ const SORTS = {
   title: 'sort_title COLLATE NOCASE ASC',
   added: 'added_at DESC, id DESC',
   year: 'year DESC, sort_title',
+  oldest: 'year ASC NULLS LAST, sort_title',
   rating: 'rating DESC NULLS LAST, sort_title',
   random: 'RANDOM()',
 };
@@ -296,6 +302,8 @@ route('GET', '/api/libraries/:id/items', ({ params, url, user }) => {
   const args = [lib.id, type];
   if (filter) { where.push('title LIKE ?'); args.push(`%${filter}%`); }
   if (genre) { where.push('genres LIKE ?'); args.push(`%${genre}%`); }
+  const collection = url.searchParams.get('collection');
+  if (collection) { where.push('collection = ?'); args.push(collection); }
   const watched = url.searchParams.get('watched');
   if (watched === 'unwatched' || watched === 'watched') {
     const playedLeaf = type === 'series'
@@ -320,6 +328,14 @@ route('GET', '/api/libraries/:id/genres', ({ params, user }) => {
     }
   }
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([name, count]) => ({ name, count }));
+});
+
+route('GET', '/api/libraries/:id/collections', ({ params, user }) => {
+  if (!canSee(user, params.id)) throw httpError(404, 'Library not found');
+  return q(`SELECT collection AS name, COUNT(*) AS count, MIN(year) AS yearFrom, MAX(year) AS yearTo,
+              (SELECT i2.id FROM items i2 WHERE i2.library_id = items.library_id AND i2.collection = items.collection ORDER BY i2.year, i2.sort_title LIMIT 1) AS coverId
+            FROM items WHERE library_id = ? AND type = 'movie' AND collection IS NOT NULL
+            GROUP BY collection HAVING COUNT(*) > 1 ORDER BY collection COLLATE NOCASE`).all(Number(params.id)).map((r) => ({ ...r }));
 });
 
 // --- items
@@ -357,7 +373,7 @@ route('GET', '/api/items/:id/tracks', ({ params, user }) => {
   });
 });
 
-route('POST', '/api/items/:id/progress', ({ params, body, user }) => {
+route('POST', '/api/items/:id/progress', ({ params, body, user, req }) => {
   const item = getItem(params.id, user);
   if (!PLAYABLE.has(item.type)) throw httpError(400, 'Not playable');
   const pos = Math.max(0, Number(body.position) || 0);
@@ -366,6 +382,7 @@ route('POST', '/api/items/:id/progress', ({ params, body, user }) => {
   if (played === null && item.duration) {
     if (pos >= item.duration * 0.9 || (item.type !== 'track' && item.duration - pos < 120 && item.duration > 600)) played = 1;
   }
+  if (body.state) noteActivity(user, item, pos, body, req);
   const prev = progressFor(user.id, item.id);
   const finalPlayed = played ?? prev?.played ?? 0;
   const finalPos = finalPlayed && played ? 0 : pos;
@@ -374,6 +391,32 @@ route('POST', '/api/items/:id/progress', ({ params, body, user }) => {
     .run(user.id, item.id, finalPos, finalPlayed, Date.now());
   return { ok: true, played: !!finalPlayed, position: finalPos };
 });
+
+// ---------- now playing ----------
+const activity = new Map(); // `${userId}:${client}` -> entry
+function clientName(ua = '') {
+  const os = /iphone|ipad/i.test(ua) ? 'iOS' : /android/i.test(ua) ? 'Android' : /mac os/i.test(ua) ? 'macOS' : /windows/i.test(ua) ? 'Windows' : /linux|cros/i.test(ua) ? 'Linux' : '';
+  const br = /edg\//i.test(ua) ? 'Edge' : /firefox/i.test(ua) ? 'Firefox' : /chrome|crios/i.test(ua) ? 'Chrome' : /safari/i.test(ua) ? 'Safari' : 'Browser';
+  return os ? `${br} on ${os}` : br;
+}
+function noteActivity(user, item, pos, body, req) {
+  const client = clientName(req.headers['user-agent']);
+  const key = `${user.id}:${String(body.client || client)}`;
+  if (body.state === 'stopped') { activity.delete(key); return; }
+  activity.set(key, {
+    user: user.username, itemId: item.id, title: item.title, type: item.type, position: pos, duration: item.duration,
+    state: body.state === 'paused' ? 'paused' : 'playing', method: String(body.method || ''), quality: body.quality ? String(body.quality) : null,
+    client, at: Date.now(),
+    series: item.type === 'episode' ? ancestors(item)[0]?.title : null, artist: item.type === 'track' ? item.artist : null,
+    episode: item.type === 'episode' ? `S${item.parent_index}E${item.index_number}` : null,
+  });
+}
+
+route('GET', '/api/activity', () => {
+  const cutoff = Date.now() - 45_000;
+  for (const [k, v] of activity) if (v.at < cutoff) activity.delete(k);
+  return { sessions: [...activity.values()].sort((a, b) => b.at - a.at), transcodes: transcodeStats() };
+}, { admin: true });
 
 route('POST', '/api/items/:id/played', ({ params, body, user }) => {
   const item = getItem(params.id, user);
@@ -407,7 +450,7 @@ route('GET', '/api/items/:id/stream', ({ user, params, url, req, res }) => {
   if (!PLAYABLE.has(item.type)) throw httpError(400, 'Not playable');
   if (url.searchParams.get('download')) res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(item.path))}`);
   sendFile(req, res, item.path, { cache: 'private, no-transform' });
-});
+}, { signable: true });
 
 route('GET', '/api/items/:id/transcode', ({ user, params, url, req, res }) => {
   const item = getItem(params.id, user);
@@ -419,7 +462,7 @@ route('GET', '/api/items/:id/transcode', ({ user, params, url, req, res }) => {
     maxHeight: url.searchParams.get('maxHeight'),
     mode: url.searchParams.get('mode'),
   });
-});
+}, { signable: true });
 
 // Tells the player which URL to load for a given start time and how far into the file it begins.
 route('GET', '/api/items/:id/playback', async ({ user, params, url }) => {
@@ -429,11 +472,14 @@ route('GET', '/api/items/:id/playback', async ({ user, params, url }) => {
   const mode = url.searchParams.get('mode') || 'auto';
   const info = playbackInfo(item);
   const base = `/api/items/${item.id}`;
+  const sig = signParams(user.id, item.id);
+  // A link anyone holding it can open for the next 12 hours (VLC, cast devices).
+  const shareUrl = `${base}/stream?${sig}`;
   if (mode === 'direct' || (mode === 'auto' && info.mode === 'direct')) {
-    return { method: 'direct', url: `${base}/stream`, offset: 0, seekable: true, mime: info.mime };
+    return { method: 'direct', url: `${base}/stream?${sig}`, offset: 0, seekable: true, mime: info.mime, shareUrl };
   }
   if (item.type === 'track') {
-    return { method: 'transcode', url: `${base}/transcode?start=${start}`, offset: start, seekable: false, mime: 'audio/mpeg' };
+    return { method: 'transcode', url: `${base}/transcode?start=${start}&${sig}`, offset: start, seekable: false, mime: 'audio/mpeg', shareUrl };
   }
   const opts = { maxHeight: url.searchParams.get('maxHeight'), mode: mode === 'transcode' ? 'transcode' : undefined };
   const copy = canCopy(item, opts);
@@ -441,7 +487,7 @@ route('GET', '/api/items/:id/playback', async ({ user, params, url }) => {
   const qs = new URLSearchParams({ start: String(offset) });
   for (const k of ['maxHeight', 'audio']) if (url.searchParams.get(k)) qs.set(k, url.searchParams.get(k));
   if (opts.mode) qs.set('mode', opts.mode);
-  return { method: copy ? 'remux' : 'transcode', url: `${base}/transcode?${qs}`, offset, seekable: false, mime: 'video/mp4' };
+  return { method: copy ? 'remux' : 'transcode', url: `${base}/transcode?${qs}&${sig}`, offset, seekable: false, mime: 'video/mp4', shareUrl };
 });
 
 route('GET', '/api/items/:id/subtitles/:kind/:index', async ({ user, params, req, res }) => {
@@ -449,7 +495,7 @@ route('GET', '/api/items/:id/subtitles/:kind/:index', async ({ user, params, req
   const file = await subtitleFile(item, params.kind === 'external' ? 'external' : 'embedded', parseInt(params.index, 10));
   if (!file) throw httpError(404, 'Subtitle not found');
   sendFile(req, res, file, { type: 'text/vtt; charset=utf-8' });
-});
+}, { signable: true });
 
 // --- home + search
 
@@ -504,6 +550,91 @@ route('GET', '/api/search', ({ url, user }) => {
   };
 });
 
+// --- playlists (each user's own)
+
+function ownPlaylist(id, user) {
+  const pl = q('SELECT * FROM playlists WHERE id = ? AND user_id = ?').get(Number(id), user.id);
+  if (!pl) throw httpError(404, 'Playlist not found');
+  return pl;
+}
+
+function playlistOut(pl, user, withItems = false) {
+  const rows = q(`SELECT pi.id AS entry_id, i.* FROM playlist_items pi JOIN items i ON i.id = pi.item_id
+                  WHERE pi.playlist_id = ?${libSql(user, 'i.library_id')} ORDER BY pi.position, pi.id`).all(pl.id);
+  const out = {
+    id: pl.id, name: pl.name, updatedAt: pl.updated_at, count: rows.length,
+    duration: rows.reduce((a, r) => a + (r.duration || 0), 0),
+    coverId: rows[0]?.id || null,
+    kind: rows.length && rows.every((r) => r.type === 'track') ? 'music' : rows.some((r) => r.type === 'track') ? 'mixed' : rows.length ? 'video' : 'empty',
+  };
+  if (withItems) {
+    out.items = rows.map((r) => {
+      const o = serialize(r, user);
+      o.entryId = r.entry_id;
+      if (r.type === 'episode') o.seriesTitle = ancestors(r)[0]?.title;
+      if (r.type === 'track') { const a = q('SELECT id, title FROM items WHERE id = ?').get(r.parent_id); o.album = a?.title; o.albumId = a?.id; }
+      return o;
+    });
+  }
+  return out;
+}
+
+function addToPlaylist(pl, user, itemIds) {
+  let pos = q('SELECT COALESCE(MAX(position), 0) AS p FROM playlist_items WHERE playlist_id = ?').get(pl.id).p;
+  let added = 0;
+  tx(() => {
+    for (const id of itemIds || []) {
+      const item = getItem(id, user);
+      for (const leaf of leaves(item)) {
+        q('INSERT INTO playlist_items (playlist_id, item_id, position) VALUES (?, ?, ?)').run(pl.id, leaf.id, ++pos);
+        added++;
+      }
+    }
+    q('UPDATE playlists SET updated_at = ? WHERE id = ?').run(Date.now(), pl.id);
+  });
+  return added;
+}
+
+route('GET', '/api/playlists', ({ user }) => q('SELECT * FROM playlists WHERE user_id = ? ORDER BY name COLLATE NOCASE').all(user.id).map((p) => playlistOut(p, user)));
+
+route('POST', '/api/playlists', ({ body, user }) => {
+  const name = String(body.name || '').trim().slice(0, 120);
+  if (!name) throw httpError(400, 'Give the playlist a name');
+  const now = Date.now();
+  const id = Number(q('INSERT INTO playlists (user_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)').run(user.id, name, now, now).lastInsertRowid);
+  const pl = ownPlaylist(id, user);
+  const added = addToPlaylist(pl, user, body.itemIds);
+  return { ...playlistOut(pl, user), added };
+});
+
+route('GET', '/api/playlists/:id', ({ params, user }) => playlistOut(ownPlaylist(params.id, user), user, true));
+
+route('PUT', '/api/playlists/:id', ({ params, body, user }) => {
+  const pl = ownPlaylist(params.id, user);
+  const name = String(body.name || '').trim().slice(0, 120);
+  if (name) q('UPDATE playlists SET name = ?, updated_at = ? WHERE id = ?').run(name, Date.now(), pl.id);
+  if (Array.isArray(body.order)) {
+    tx(() => body.order.forEach((entryId, i) => q('UPDATE playlist_items SET position = ? WHERE id = ? AND playlist_id = ?').run(i + 1, Number(entryId), pl.id)));
+  }
+  return { ok: true };
+});
+
+route('DELETE', '/api/playlists/:id', ({ params, user }) => {
+  q('DELETE FROM playlists WHERE id = ?').run(ownPlaylist(params.id, user).id);
+  return { ok: true };
+});
+
+route('POST', '/api/playlists/:id/items', ({ params, body, user }) => {
+  const pl = ownPlaylist(params.id, user);
+  return { ok: true, added: addToPlaylist(pl, user, (body.itemIds || []).map(Number)) };
+});
+
+route('DELETE', '/api/playlists/:id/items/:entry', ({ params, user }) => {
+  const pl = ownPlaylist(params.id, user);
+  q('DELETE FROM playlist_items WHERE id = ? AND playlist_id = ?').run(Number(params.entry), pl.id);
+  return { ok: true };
+});
+
 // --- users (admin)
 
 const parseLibIds = (v) => { try { return v ? JSON.parse(v) : null; } catch { return []; } };
@@ -550,6 +681,7 @@ route('GET', '/api/settings', () => ({
   tmdbKeySet: !!tmdbKey(),
   tmdbFromEnv: !!config.tmdbKey && !getSetting('tmdb_key'),
   scanIntervalMinutes: config.scanIntervalMinutes,
+  watch: { enabled: watchState.enabled, watching: watchState.watching, errors: watchState.errors.map((e) => ({ root: e.root, error: e.error })) },
   videoEncoder: config.videoEncoder,
   maxTranscodes: config.maxTranscodes,
   dataDir: config.dataDir,

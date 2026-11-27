@@ -36,6 +36,9 @@ export function parseNfo(text) {
   const uid = body.match(/<uniqueid[^>]*type="tmdb"[^>]*>(\d+)<\/uniqueid>/i);
   if (uid) tmdb = Number(uid[1]);
   else if (num(first(body, 'tmdbid'))) tmdb = num(first(body, 'tmdbid'));
+  // <set><name>X</name></set> (current Kodi) or <set>X</set> (older)
+  const setBlock = body.match(/<set(?:\s[^>]*)?>([\s\S]*?)<\/set>/i);
+  const collection = setBlock ? (first(setBlock[1], 'name') || (/</.test(setBlock[1]) ? null : decode(setBlock[1])) || null) : null;
   const date = first(body, 'premiered') || first(body, 'aired') || first(body, 'releasedate');
   return {
     kind: root[1].toLowerCase(),
@@ -45,6 +48,7 @@ export function parseNfo(text) {
     genres: all(body, 'genre').join(', ') || null,
     rating: rating && rating > 0 ? rating : null,
     tmdbId: tmdb,
+    collection,
     season: num(first(body, 'season')),
     episode: num(first(body, 'episode')),
   };
@@ -76,6 +80,7 @@ export function nfoFields(nfo, { title = true } = {}) {
   if (nfo.overview) out.overview = nfo.overview;
   if (nfo.genres) out.genres = nfo.genres;
   if (nfo.rating) out.rating = nfo.rating;
+  if (nfo.collection && nfo.kind === 'movie') out.collection = nfo.collection;
   // An NFO with a plot is treated as complete, so the online lookup is skipped.
   if (nfo.tmdbId || nfo.overview) out.tmdb_id = nfo.tmdbId || 0;
   return out;

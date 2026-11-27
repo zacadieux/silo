@@ -234,6 +234,7 @@ async function settingsTab(el) {
       <table class="list"><tbody>
         <tr><td class="muted">Active transcodes</td><td>${sys.transcodes.active} of ${sys.transcodes.max} max</td></tr>
         <tr><td class="muted">Video encoder</td><td>${esc(s.videoEncoder)}</td></tr>
+        <tr><td class="muted">Watching folders</td><td>${!s.watch.enabled ? 'off (SILO_WATCH=0)' : `${s.watch.watching.length} folder${s.watch.watching.length === 1 ? '' : 's'}, new files appear about 20 s after they land`}${s.watch.errors.map((e) => `<div class="small" style="color:var(--danger)">${esc(e.root)}: ${esc(e.error)}</div>`).join('')}</td></tr>
         <tr><td class="muted">Automatic rescan</td><td>${s.scanIntervalMinutes ? `every ${s.scanIntervalMinutes} minutes` : 'off'}</td></tr>
         <tr><td class="muted">Media root</td><td>${esc(s.mediaRoot)}</td></tr>
         <tr><td class="muted">Data folder</td><td>${esc(s.dataDir)}</td></tr>
@@ -251,14 +252,36 @@ async function settingsTab(el) {
   if (c) c.onclick = async () => { await api('/api/settings', { method: 'PUT', body: { tmdbKey: '' } }); settingsTab(el); };
 }
 
+const METHOD = { direct: 'Direct play', remux: 'Direct stream', transcode: 'Transcoding' };
+let activityTimer = null;
+async function activityTab(el) {
+  const a = await api('/api/activity');
+  const fmt = (x) => { x = Math.floor(x || 0); const h = Math.floor(x / 3600); const m = Math.floor((x % 3600) / 60); const sec = String(x % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`; };
+  el.innerHTML = `<p class="muted small" style="margin-top:0">${a.sessions.length ? `${a.sessions.length} playing now` : 'Nobody is playing anything right now.'} · ${a.transcodes.active} of ${a.transcodes.max} transcode slots in use · updates every 5 seconds</p>
+    <div class="grid wide">${a.sessions.map((x) => {
+      const pct = x.duration ? Math.min(100, (x.position / x.duration) * 100) : 0;
+      return `<div class="panel" style="padding:0;overflow:hidden">
+        <a href="#/item/${x.itemId}" style="display:block;position:relative;aspect-ratio:16/9;background:var(--bg-3)"><img src="/api/items/${x.itemId}/image?w=480${x.type === 'track' ? '' : '&type=backdrop'}" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.src='/api/items/${x.itemId}/image?w=480';this.onerror=null">
+          <span class="badge" style="position:absolute;top:8px;left:8px;background:#000b;color:${x.state === 'paused' ? 'var(--muted)' : 'var(--ok)'}">${x.state === 'paused' ? '❚❚ Paused' : '▶ Playing'}</span></a>
+        <div style="height:4px;background:var(--bg-3)"><div style="height:100%;width:${pct}%;background:var(--accent)"></div></div>
+        <div style="padding:12px 14px"><div style="font-weight:600">${esc(x.series ? `${x.series} · ${x.episode}` : x.title)}</div>
+          <div class="muted small">${esc(x.series ? x.title : x.artist || '')}</div>
+          <div class="small" style="margin-top:8px">👤 ${esc(x.user)} · ${esc(x.client)}</div>
+          <div class="small muted">${esc(METHOD[x.method] || 'Playing')}${x.quality ? ` to ${esc(x.quality)}` : ''} · ${fmt(x.position)} / ${fmt(x.duration)}</div></div></div>`;
+    }).join('')}</div>`;
+  clearTimeout(activityTimer);
+  activityTimer = setTimeout(() => { if (location.hash.includes('tab=activity')) activityTab(el).catch(() => {}); }, 5000);
+}
+
 export async function adminView(params, ctx) {
   const tab = params.get('tab') || 'libraries';
   const view = $('#view');
   view.innerHTML = `<h1>Dashboard</h1><div class="tabs">
-    ${[['libraries', 'Libraries'], ['users', 'Users'], ['settings', 'Settings']].map(([t, l]) => `<a href="#/admin?tab=${t}" class="${t === tab ? 'active' : ''}">${l}</a>`).join('')}
+    ${[['libraries', 'Libraries'], ['activity', 'Now playing'], ['users', 'Users'], ['settings', 'Settings']].map(([t, l]) => `<a href="#/admin?tab=${t}" class="${t === tab ? 'active' : ''}">${l}</a>`).join('')}
     </div><div id="admin-body"><div class="spinner"></div></div>`;
   const el = $('#admin-body');
   if (tab === 'users') await usersTab(el);
+  else if (tab === 'activity') await activityTab(el);
   else if (tab === 'settings') await settingsTab(el);
   else await librariesTab(el, ctx);
 }

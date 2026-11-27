@@ -40,3 +40,12 @@ export function fmtTime(s) {
 }
 
 export const img = (id, w = 400, type = 'poster') => `/api/items/${id}/image?type=${type}&w=${w}`;
+
+export function modal(html) {
+  const root = $('#modal-root');
+  root.innerHTML = `<div class="modal-back"><div class="modal panel">${html}</div></div>`;
+  const back = $('.modal-back', root);
+  const close = () => { root.innerHTML = ''; };
+  back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+  return { el: $('.modal', root), close };
+}

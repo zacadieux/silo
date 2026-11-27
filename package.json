@@ -1,6 +1,6 @@
 {
   "name": "silo-media-server",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Silo: a self-hosted media server for movies, TV and music",
   "type": "module",
   "license": "MIT",

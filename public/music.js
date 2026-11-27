@@ -127,6 +127,7 @@ function createMusic() {
   }
 
   function stop() {
+    report(true, 'stopped');
     audio.pause();
     audio.removeAttribute('src');
     audio.load();
@@ -164,7 +165,16 @@ function createMusic() {
     for (const tr of document.querySelectorAll('.tracks tr[data-id]')) tr.classList.toggle('playing', Number(tr.dataset.id) === id);
   }
 
+  // Lets the Dashboard show what's playing. Tracks also get marked played near the end.
+  let lastReport = 0;
+  const report = (force = false, state) => {
+    const t = cur();
+    if (!t || (!force && Date.now() - lastReport < 15_000)) return;
+    lastReport = Date.now();
+    api(`/api/items/${t.id}/progress`, { method: 'POST', body: { position: pos(), state: state || (audio.paused ? 'paused' : 'playing'), method: st.method, client: 'music' } }).catch(() => {});
+  };
   audio.addEventListener('timeupdate', () => {
+    report();
     if (!bar || st.seeking) return;
     const t = cur();
     const p = pos();
@@ -172,7 +182,7 @@ function createMusic() {
     $('[data-r="seek"]', bar).value = t?.duration ? Math.round((p / t.duration) * 1000) : 0;
   });
   audio.addEventListener('play', () => { if (bar) $('[data-r="play"]', bar).textContent = '❚❚'; });
-  audio.addEventListener('pause', () => { if (bar) $('[data-r="play"]', bar).textContent = '▶'; });
+  audio.addEventListener('pause', () => { if (bar) $('[data-r="play"]', bar).textContent = '▶'; if (!audio.ended) report(true); });
   audio.addEventListener('ended', () => {
     const t = cur();
     if (t) api(`/api/items/${t.id}/progress`, { method: 'POST', body: { position: t.duration || 0, played: true } }).catch(() => {});

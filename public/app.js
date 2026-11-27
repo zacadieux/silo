@@ -1,6 +1,7 @@
 // Silo web client. Plain ES modules, no build step.
 import { openVideo } from './video.js';
 import { music } from './music.js';
+import { playlistsView, playlistView, addToPlaylistDialog } from './playlists.js';
 
 import { $, esc, api, toast, fmtTime, img, state } from './util.js';
 
@@ -78,6 +79,7 @@ function renderNav() {
   const link = (href, ico, label) => `<a href="${href}" class="${r === href || (href !== '#/' && r.startsWith(href + '/')) || r.startsWith(href + '?') ? 'active' : ''}"><span class="ico">${ico}</span>${esc(label)}</a>`;
   $('#nav').innerHTML = [
     link('#/', '⌂', 'Home'),
+    link('#/playlists', '♫', 'Playlists'),
     state.libraries.length ? '<div class="section">Libraries</div>' : '',
     ...state.libraries.map((l) => link(`#/library/${l.id}`, LIB_ICON[l.type], l.name)),
     state.me?.isAdmin ? '<div class="section">Server</div>' + link('#/admin', '⚙', 'Dashboard') : '',
@@ -159,23 +161,33 @@ const LIB_TABS = {
 async function libraryView(id, params) {
   const lib = state.libraries.find((l) => l.id === Number(id)) || (await loadLibraries(), state.libraries.find((l) => l.id === Number(id)));
   if (!lib) { view().innerHTML = '<div class="empty">Library not found.</div>'; return; }
-  const tabs = LIB_TABS[lib.type];
+  let tabs = LIB_TABS[lib.type];
+  const collections = lib.type === 'movies' ? await api(`/api/libraries/${lib.id}/collections`).catch(() => []) : [];
+  if (collections.length) tabs = [...tabs, ['collection', 'Collections']];
   const type = params.get('type') || tabs[0][0];
+  const collection = params.get('collection') || '';
+  if (type === 'collection') {
+    view().innerHTML = `<h1>${esc(lib.name)}</h1><div class="tabs">${tabs.map(([t, l]) => `<a href="#/library/${lib.id}?type=${t}" class="${t === type ? 'active' : ''}">${l}</a>`).join('')}</div>
+      <div class="grid">${collections.map((c) => `<a class="card" href="#/library/${lib.id}?type=movie&sort=oldest&collection=${encodeURIComponent(c.name)}">
+        <div class="art">${art({ id: c.coverId, title: c.name }, 320)}<span class="count">${c.count}</span></div>
+        <div class="t" title="${esc(c.name)}">${esc(c.name)}</div><div class="s">${c.yearFrom && c.yearTo && c.yearFrom !== c.yearTo ? `${c.yearFrom}–${c.yearTo}` : c.yearFrom || '&nbsp;'}</div></a>`).join('')}</div>`;
+    return;
+  }
   const sort = params.get('sort') || 'title';
   const genre = params.get('genre') || '';
   const watched = params.get('watched') || '';
   const filter = params.get('q') || '';
-  const base = () => Object.fromEntries(Object.entries({ type, sort, q: filter, genre, watched }).filter(([, v]) => v));
+  const base = () => Object.fromEntries(Object.entries({ type, sort, q: filter, genre, watched, collection }).filter(([, v]) => v));
   const qs = (o) => '?' + new URLSearchParams({ ...base(), ...o });
   const genres = await api(`/api/libraries/${lib.id}/genres`).catch(() => []);
   const canWatch = lib.type !== 'music';
-  view().innerHTML = `<div class="row"><h1>${esc(lib.name)}</h1><span class="spacer"></span>
+  view().innerHTML = `<div class="row"><h1>${collection ? `<a href="#/library/${lib.id}?type=collection" class="muted" title="All collections">‹</a> ${esc(collection)}` : esc(lib.name)}</h1><span class="spacer"></span>
       <input type="search" id="lib-filter" placeholder="Filter" value="${esc(filter)}" style="width:180px">
       ${genres.length ? `<select id="lib-genre"><option value="">All genres</option>${genres.map((g) => `<option value="${esc(g.name)}" ${g.name === genre ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>` : ''}
       ${canWatch ? `<select id="lib-watched">${[['', 'Any status'], ['unwatched', 'Unwatched'], ['watched', 'Watched']].map(([v, l]) => `<option value="${v}" ${v === watched ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
-      <select id="lib-sort">${[['title', 'A–Z'], ['added', 'Recently added'], ['year', 'Year'], ['rating', 'Rating'], ['random', 'Random']]
+      <select id="lib-sort">${[['title', 'A–Z'], ['added', 'Recently added'], ['year', 'Newest'], ['oldest', 'Oldest'], ['rating', 'Rating'], ['random', 'Random']]
         .map(([v, l]) => `<option value="${v}" ${v === sort ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-    ${tabs.length > 1 ? `<div class="tabs">${tabs.map(([t, l]) => `<a href="#/library/${lib.id}${qs({ type: t })}" class="${t === type ? 'active' : ''}">${l}</a>`).join('')}</div>` : '<div style="height:14px"></div>'}
+    ${tabs.length > 1 && !collection ? `<div class="tabs">${tabs.map(([t, l]) => `<a href="#/library/${lib.id}${t === 'collection' ? '?type=collection' : qs({ type: t })}" class="${t === type ? 'active' : ''}">${l}</a>`).join('')}</div>` : '<div style="height:14px"></div>'}
     <div class="grid" id="lib-grid"></div><div id="lib-more" style="text-align:center;margin-top:24px"></div>`;
   $('#lib-sort').onchange = (e) => { location.hash = `#/library/${lib.id}${qs({ sort: e.target.value })}`; };
   if ($('#lib-genre')) $('#lib-genre').onchange = (e) => { const o = base(); delete o.genre; if (e.target.value) o.genre = e.target.value; location.hash = `#/library/${lib.id}?${new URLSearchParams(o)}`; };
@@ -256,6 +268,7 @@ async function itemView(id) {
   if (item.type === 'album' || item.type === 'artist') {
     actions.push('<button class="btn primary" data-act="playall">▶ Play</button><button class="btn" data-act="shuffle">⤮ Shuffle</button><button class="btn" data-act="queue">+ Queue</button>');
   }
+  actions.push('<button class="btn" data-act="playlist" title="Add to a playlist">+ Playlist</button>');
   if (item.type !== 'artist' && item.type !== 'album' && item.type !== 'track') {
     const watched = item.played || (item.childCount && !item.unplayed);
     actions.push(`<button class="btn" data-act="toggle-played">${watched ? 'Mark unwatched' : 'Mark watched'}</button>`);
@@ -280,7 +293,7 @@ async function itemView(id) {
       let head = '';
       if (discs.size > 1 && t.parentIndex !== lastDisc) { lastDisc = t.parentIndex; head = `<tr class="disc"><td colspan="4">Disc ${t.parentIndex || 1}</td></tr>`; }
       return `${head}<tr data-idx="${i}" data-id="${t.id}"><td class="n">${t.index ?? ''}</td><td>${esc(t.title)}${t.artist && t.artist !== item.artist ? `<div class="muted small">${esc(t.artist)}</div>` : ''}</td>
-        <td class="d">${fmtTime(t.duration)}</td><td class="a"><button class="icon-btn" data-enqueue="${i}" title="Add to queue">+</button></td></tr>`;
+        <td class="d">${fmtTime(t.duration)}</td><td class="a" style="width:80px;white-space:nowrap"><button class="icon-btn" data-enqueue="${i}" title="Add to queue">+</button><button class="icon-btn" data-addpl="${t.id}" title="Add to a playlist">♫</button></td></tr>`;
     }).join('')}</tbody></table>`;
   } else if (item.type === 'episode' && item.next) {
     body = `<h2>Next episode</h2><div class="shelf wide">${card({ ...item.next, seriesTitle: item.seriesTitle })}</div>`;
@@ -298,6 +311,8 @@ async function itemView(id) {
   view().onclick = async (e) => {
     const playBtn = e.target.closest('[data-play]');
     if (playBtn) { e.preventDefault(); return playItem(Number(playBtn.dataset.play)); }
+    const apl = e.target.closest('[data-addpl]');
+    if (apl) { e.stopPropagation(); const t = item.children.find((c) => c.id === Number(apl.dataset.addpl)); return addToPlaylistDialog([t.id], t.title); }
     const enq = e.target.closest('[data-enqueue]');
     if (enq) { e.stopPropagation(); const t = item.children[Number(enq.dataset.enqueue)]; music.enqueue([{ ...t, album: item.title, albumId: item.id }]); return toast('Added to queue'); }
     const row = e.target.closest('tr[data-idx]');
@@ -320,6 +335,7 @@ async function itemView(id) {
         await api(`/api/items/${item.id}/played`, { method: 'POST', body: { played: !watched } });
         router();
       }
+      if (act === 'playlist') return addToPlaylistDialog([item.id], item.title);
       if (act === 'refresh') {
         toast('Looking up metadata…');
         await api(`/api/items/${item.id}/refresh`, { method: 'POST' });
@@ -408,6 +424,8 @@ async function router() {
     else if (seg[0] === 'item') await itemView(seg[1]);
     else if (seg[0] === 'search') await searchView(params);
     else if (seg[0] === 'account') await accountView();
+    else if (seg[0] === 'playlists') await playlistsView(view());
+    else if (seg[0] === 'playlist') await playlistView(view(), seg[1]);
     else if (seg[0] === 'admin' && state.me.isAdmin) {
       const { adminView } = await import('./admin.js');
       await adminView(params, { onLibrariesChanged: async () => { await loadLibraries(); renderNav(); } });
@@ -428,5 +446,11 @@ $('#search-input').oninput = (e) => {
   }, 300);
 };
 $('#search-form').onsubmit = (e) => { e.preventDefault(); const v = $('#search-input').value.trim(); if (v) location.hash = `#/search?q=${encodeURIComponent(v)}`; };
+document.addEventListener('silo:playlists', () => renderNav());
 document.addEventListener('silo:refresh', () => { if (!location.hash.startsWith('#/admin')) router(); });
 router();
+
+// Installable app (Add to Home Screen / Install). Service workers need HTTPS or localhost.
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}

@@ -1,5 +1,5 @@
 // Full-screen video player with direct play, remux/transcode fallback, subtitles and resume.
-import { $, esc, api, toast, fmtTime } from './util.js';
+import { $, esc, api, toast, fmtTime, modal } from './util.js';
 import { music } from './music.js';
 
 const QUALITIES = [['', 'Original'], ['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['360', '360p']];
@@ -23,7 +23,15 @@ function parseVtt(text) {
 
 let current = null;
 
-export function openVideo(item, { start = 0 } = {}) {
+/** Play a list of movies/episodes in order (playlists). */
+export async function playQueue(ids, index = 0) {
+  if (index < 0 || index >= ids.length) return;
+  const [item, next] = await Promise.all([api(`/api/items/${ids[index]}`), index + 1 < ids.length ? api(`/api/items/${ids[index + 1]}`) : null]);
+  item.next = next;
+  openVideo(item, { start: item.played ? 0 : item.position || 0, queue: ids, index });
+}
+
+export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   if (current) current.close(false);
   music.pause();
   const layer = $('#video-layer');
@@ -50,6 +58,8 @@ export function openVideo(item, { start = 0 } = {}) {
           <select data-r="subs" title="Subtitles" hidden></select>
           <select data-r="quality" title="Quality">${QUALITIES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
           ${item.next ? '<button class="icon-btn" data-a="next" title="Next episode">⏭</button>' : ''}
+          <button class="icon-btn" data-a="link" title="Copy a stream link for VLC or another player">🔗</button>
+          <button class="icon-btn" data-a="cast" data-r="cast" title="Cast to a TV or speaker" hidden>📺</button>
           <button class="icon-btn" data-a="fs" title="Fullscreen (F)">⛶</button>
         </div>
       </div>
@@ -76,6 +86,7 @@ export function openVideo(item, { start = 0 } = {}) {
     try { info = await api(`/api/items/${item.id}/playback?${qs}`); } catch (e) { return fail(e.message); }
     if (seq !== st.loadSeq || st.closed) return;
     st.method = info.method;
+    st.shareUrl = info.shareUrl;
     st.offset = info.offset;
     r('mode').textContent = { direct: 'Direct play', remux: 'Direct stream (remux)', transcode: `Transcoding${st.maxHeight ? ` to ${st.maxHeight}p` : ''}` }[info.method];
     video.src = info.url;
@@ -161,7 +172,7 @@ export function openVideo(item, { start = 0 } = {}) {
     const now = Date.now();
     if (!force && now - st.lastReport < 10_000) return;
     st.lastReport = now;
-    const body = { position: pos() };
+    const body = { position: pos(), state: st.closed ? 'stopped' : video.paused ? 'paused' : 'playing', method: st.method, quality: st.maxHeight ? `${st.maxHeight}p` : null };
     if (played !== undefined) body.played = played;
     try { await api(`/api/items/${item.id}/progress`, { method: 'POST', body }); } catch { /* ignore */ }
   }
@@ -188,7 +199,7 @@ export function openVideo(item, { start = 0 } = {}) {
     const el = document.createElement('div');
     el.className = 'next-up panel';
     el.innerHTML = `<img src="/api/items/${n.id}/image?w=240" alt="" style="width:120px;border-radius:6px" onerror="this.remove()">
-      <div><div class="muted small">Up next${auto ? ' in <b data-r="cd">8</b>s' : ''}</div><div style="font-weight:600">S${n.parentIndex}E${n.index} · ${esc(n.title)}</div>
+      <div><div class="muted small">Up next${auto ? ' in <b data-r="cd">8</b>s' : ''}</div><div style="font-weight:600">${n.type === 'episode' ? `S${n.parentIndex}E${n.index} · ` : ''}${esc(n.title)}</div>
       <div class="row" style="margin-top:8px"><button class="btn sm primary" data-a="next">▶ Play now</button><button class="btn sm" data-a="dismiss">Dismiss</button></div></div>`;
     $('.vctl', layer).appendChild(el);
     if (auto) {
@@ -205,6 +216,7 @@ export function openVideo(item, { start = 0 } = {}) {
   async function playNext() {
     if (!item.next) return;
     await report(true, true);
+    if (queue) return playQueue(queue, index + 1);
     const next = await api(`/api/items/${item.next.id}`);
     openVideo(next, { start: next.played ? 0 : next.position || 0 });
   }
@@ -243,6 +255,15 @@ export function openVideo(item, { start = 0 } = {}) {
     if (a === 'fwd') seekTo(pos() + 30);
     if (a === 'mute') { video.muted = !video.muted; r('mutebtn').textContent = video.muted ? '🔇' : '🔊'; }
     if (a === 'fs') fs();
+    if (a === 'cast') {
+      if (video.webkitShowPlaybackTargetPicker) video.webkitShowPlaybackTargetPicker();
+      else video.remote?.prompt().catch((err) => { if (err.name !== 'AbortError') toast(err.message, true); });
+    }
+    if (a === 'link') {
+      const link = new URL(st.shareUrl, location.href).href;
+      navigator.clipboard?.writeText(link).then(() => toast('Stream link copied. It works for 12 hours.'), () => showLink(link)) ?? showLink(link);
+      video.pause();
+    }
     if (a === 'next') { clearInterval(st.countdown); playNext(); }
     if (a === 'dismiss') { clearInterval(st.countdown); e.target.closest('.next-up').remove(); }
   });
@@ -281,6 +302,24 @@ export function openVideo(item, { start = 0 } = {}) {
     document.body.style.overflow = '';
     current = null;
     if (refresh) saved.finally(() => document.dispatchEvent(new Event('silo:refresh')));
+  }
+
+  function showLink(link) {
+    const m = modal(`<h3>Stream link</h3><p class="muted small">Open this in VLC (Media > Open Network Stream) or any player. It works for 12 hours, for this title only.</p>
+      <input type="text" readonly value="${esc(link)}" style="width:100%"><div class="row" style="margin-top:14px"><span class="spacer"></span><button class="btn" data-x>Close</button></div>`);
+    const input = $('input', m.el);
+    input.focus();
+    input.select();
+    $('[data-x]', m.el).onclick = m.close;
+  }
+
+  // Casting: the Remote Playback API (Chromecast in Chrome/Android) or AirPlay in Safari.
+  // The cast device fetches the signed URL itself, so it doesn't need the sign-in cookie.
+  const castBtn = r('cast');
+  if (window.WebKitPlaybackTargetAvailabilityEvent) {
+    video.addEventListener('webkitplaybacktargetavailabilitychanged', (e) => { castBtn.hidden = e.availability !== 'available'; });
+  } else if (video.remote?.watchAvailability) {
+    video.remote.watchAvailability((available) => { if (!st.closed) castBtn.hidden = !available; }).catch(() => {});
   }
 
   current = { close };

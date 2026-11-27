@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { q } from './db.js';
+import { q, getSetting, setSetting } from './db.js';
 import { config } from './config.js';
 
 const COOKIE = 'silo_session';
@@ -85,4 +85,40 @@ export function httpError(status, message) {
   const e = new Error(message);
   e.status = status;
   return e;
+}
+
+// ---------- signed stream links ----------
+// Cast devices (Chromecast, AirPlay) and external players fetch media themselves without the
+// browser's sign-in cookie. /playback hands out URLs signed for one user, one item and a time limit.
+
+function secret() {
+  let s = getSetting('url_secret');
+  if (!s) { s = crypto.randomBytes(32).toString('base64url'); setSetting('url_secret', s); }
+  return s;
+}
+
+function signature(userId, itemId, exp) {
+  return crypto.createHmac('sha256', secret()).update(`${userId}.${itemId}.${exp}`).digest('base64url').slice(0, 32);
+}
+
+/** Query string that lets `itemId` be streamed as `userId` until `hours` from now. */
+export function signParams(userId, itemId, hours = 12) {
+  const exp = Math.floor(Date.now() / 1000) + Math.round(hours * 3600);
+  return `u=${userId}&exp=${exp}&sig=${signature(userId, itemId, exp)}`;
+}
+
+/** The user a signed URL was issued to, or null if it's missing, forged or expired. */
+export function userFromSignature(url, itemId) {
+  const u = Number(url.searchParams.get('u'));
+  const exp = Number(url.searchParams.get('exp'));
+  const sig = url.searchParams.get('sig') || '';
+  if (!u || !exp || exp < Date.now() / 1000) return null;
+  const want = Buffer.from(signature(u, Number(itemId), exp));
+  const got = Buffer.from(sig);
+  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
+  const row = q('SELECT id, username, is_admin, library_ids FROM users WHERE id = ?').get(u);
+  if (!row) return null;
+  let libraries = null;
+  if (!row.is_admin && row.library_ids) { try { libraries = JSON.parse(row.library_ids).map(Number); } catch { libraries = []; } }
+  return { id: row.id, username: row.username, isAdmin: false, libraries, token: null, signed: true };
 }

@@ -40,13 +40,21 @@ before(async () => {
   fs.mkdirSync(path.join(media, 'tv', 'Show', 'Season 1'), { recursive: true });
   ff('-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=24', '-f', 'lavfi', '-i', 'sine', '-t', '6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', path.join(media, 'movies', 'Test Movie (2020)', 'Test Movie (2020).mp4'));
   ff('-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=24', '-f', 'lavfi', '-i', 'sine', '-t', '6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'ac3', path.join(media, 'tv', 'Show', 'Season 1', 'Show S01E01.mkv'));
+  // Two movies in one NFO collection
+  for (const [name, year] of [['Saga One', 2001], ['Saga Two', 2003]]) {
+    const dir = path.join(media, 'movies', `${name} (${year})`);
+    fs.mkdirSync(dir, { recursive: true });
+    ff('-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=24', '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', path.join(dir, `${name} (${year}).mp4`));
+    fs.writeFileSync(path.join(dir, 'movie.nfo'), `<movie><title>${name}</title><plot>Part of the saga.</plot><set><name>The Saga</name></set></movie>`);
+  }
   const { createServer } = await import('../src/server.js');
   server = createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
 
-after(() => {
+after(async () => {
+  (await import('../src/watcher.js')).stopWatchers();
   server?.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 });
@@ -62,10 +70,10 @@ test('setup, scan, browse, stream', { skip: !hasFfmpeg && 'ffmpeg not installed'
   await waitScan();
 
   const movies = (await call('/api/libraries/1/items')).data;
-  assert.equal(movies.total, 1);
-  assert.equal(movies.items[0].title, 'Test Movie');
-  assert.equal(movies.items[0].year, 2020);
-  const movie = (await call(`/api/items/${movies.items[0].id}`)).data;
+  assert.equal(movies.total, 3);
+  const tm = movies.items.find((m) => m.title === 'Test Movie');
+  assert.equal(tm.year, 2020);
+  const movie = (await call(`/api/items/${tm.id}`)).data;
   assert.equal(movie.playback.mode, 'direct');
 
   const shows = (await call('/api/libraries/2/items')).data;
@@ -88,6 +96,40 @@ test('setup, scan, browse, stream', { skip: !hasFfmpeg && 'ffmpeg not installed'
   assert.equal(prog.played, true);
 });
 
+test('collections, playlists and signed links', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
+  const cols = (await call('/api/libraries/1/collections')).data;
+  assert.deepEqual(cols.map((c) => [c.name, c.count]), [['The Saga', 2]]);
+  const inSaga = (await call('/api/libraries/1/items?collection=The%20Saga&sort=oldest')).data.items.map((i) => i.title);
+  assert.deepEqual(inSaga, ['Saga One', 'Saga Two']);
+
+  const series = (await call('/api/libraries/2/items')).data.items[0];
+  const pl = (await call('/api/playlists', { method: 'POST', body: { name: 'Mix', itemIds: [series.id] } })).data;
+  assert.equal(pl.added, 1);
+  const sagaIds = (await call('/api/libraries/1/items?collection=The%20Saga')).data.items.map((i) => i.id);
+  await call(`/api/playlists/${pl.id}/items`, { method: 'POST', body: { itemIds: sagaIds } });
+  let full = (await call(`/api/playlists/${pl.id}`)).data;
+  assert.equal(full.count, 3);
+  await call(`/api/playlists/${pl.id}`, { method: 'PUT', body: { order: [...full.items].reverse().map((i) => i.entryId) } });
+  full = (await call(`/api/playlists/${pl.id}`)).data;
+  assert.equal(full.items[2].type, 'episode');
+  await call(`/api/playlists/${pl.id}/items/${full.items[0].entryId}`, { method: 'DELETE' });
+  assert.equal((await call(`/api/playlists/${pl.id}`)).data.count, 2);
+
+  // Signed link works with no cookie or token, only for that item, and not when tampered with.
+  const pb = (await call(`/api/items/${sagaIds[0]}/playback`)).data;
+  assert.equal((await fetch(base + pb.shareUrl, { headers: { range: 'bytes=0-9' } })).status, 206);
+  assert.equal((await fetch(base + pb.shareUrl.replace(`/items/${sagaIds[0]}/`, `/items/${sagaIds[1]}/`))).status, 401);
+  assert.equal((await fetch(base + pb.shareUrl.replace(/sig=./, 'sig=x'))).status, 401);
+  assert.equal((await fetch(base + `/api/items/${sagaIds[0]}?` + pb.shareUrl.split('?')[1])).status, 401);
+
+  // Now playing
+  await call(`/api/items/${sagaIds[0]}/progress`, { method: 'POST', body: { position: 1, state: 'playing', method: 'direct' } });
+  const act = (await call('/api/activity')).data.sessions;
+  assert.equal(act[0].title, 'Saga One');
+  await call(`/api/items/${sagaIds[0]}/progress`, { method: 'POST', body: { position: 1, state: 'stopped' } });
+  assert.equal((await call('/api/activity')).data.sessions.length, 0);
+});
+
 test('library access limits what a user sees', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
   const created = await call('/api/users', { method: 'POST', body: { username: 'kid', password: 'pass1', libraryIds: [2] } });
   assert.equal(created.status, 200);
@@ -97,6 +139,7 @@ test('library access limits what a user sees', { skip: !hasFfmpeg && 'ffmpeg not
   assert.deepEqual((await (await as('/api/libraries')).json()).map((l) => l.id), [2]);
   assert.equal((await as('/api/libraries/1/items')).status, 404);
   const movieId = (await call('/api/libraries/1/items')).data.items[0].id;
+  assert.equal((await as('/api/playlists')).status, 200);
   assert.equal((await as(`/api/items/${movieId}`)).status, 404);
   assert.equal((await as(`/api/items/${movieId}/stream`)).status, 404);
   assert.equal((await (await as('/api/search?q=Test')).json()).results.length, 0);
@@ -117,7 +160,7 @@ test('unplugged drive keeps items', { skip: !hasFfmpeg && 'ffmpeg not installed'
   fs.mkdirSync(path.join(media, 'movies')); // empty mount point, like an unplugged drive
   await call('/api/libraries/1/scan', { method: 'POST', body: {} });
   await waitScan();
-  assert.equal((await call('/api/libraries/1/items')).data.total, 1);
+  assert.equal((await call('/api/libraries/1/items')).data.total, 3);
   const lib = (await call('/api/libraries')).data.find((l) => l.id === 1);
   assert.equal(lib.offline.length, 1);
 });
