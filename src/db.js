@@ -4,6 +4,12 @@ import path from 'node:path';
 import { config } from './config.js';
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS favorites (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, item_id)
+);
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
   username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -99,6 +105,7 @@ db.exec(SCHEMA);
 const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
 const itemCols = db.prepare('PRAGMA table_info(items)').all().map((c) => c.name);
 if (!itemCols.includes('collection')) db.exec('ALTER TABLE items ADD COLUMN collection TEXT'); // movie set, e.g. "The Matrix Collection"
+if (!userCols.includes('prefs')) db.exec('ALTER TABLE users ADD COLUMN prefs TEXT'); // JSON: playback language preferences
 if (!userCols.includes('library_ids')) db.exec('ALTER TABLE users ADD COLUMN library_ids TEXT'); // JSON array, NULL = all libraries
 
 const stmtCache = new Map();

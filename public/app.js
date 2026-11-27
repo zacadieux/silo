@@ -3,7 +3,7 @@ import { openVideo } from './video.js';
 import { music } from './music.js';
 import { playlistsView, playlistView, addToPlaylistDialog } from './playlists.js';
 
-import { $, esc, api, toast, fmtTime, img, state } from './util.js';
+import { $, esc, api, toast, fmtTime, img, state, LANGUAGES } from './util.js';
 
 // ---------- helpers ----------
 
@@ -80,6 +80,7 @@ function renderNav() {
   $('#nav').innerHTML = [
     link('#/', '⌂', 'Home'),
     link('#/playlists', '♫', 'Playlists'),
+    link('#/favorites', '♥', 'Favorites'),
     state.libraries.length ? '<div class="section">Libraries</div>' : '',
     ...state.libraries.map((l) => link(`#/library/${l.id}`, LIB_ICON[l.type], l.name)),
     state.me?.isAdmin ? '<div class="section">Server</div>' + link('#/admin', '⚙', 'Dashboard') : '',
@@ -146,6 +147,7 @@ async function homeView() {
   }
   parts.push(shelf('Continue watching', data.resume, null, true));
   parts.push(shelf('Next up', data.nextUp, null, true));
+  parts.push(shelf('Favorites', data.favorites, '#/favorites', false));
   for (const l of data.latest) {
     parts.push(shelf(`Recently added in ${l.name}`, l.items, `#/library/${l.id}?sort=added`, false));
   }
@@ -184,7 +186,7 @@ async function libraryView(id, params) {
   view().innerHTML = `<div class="row"><h1>${collection ? `<a href="#/library/${lib.id}?type=collection" class="muted" title="All collections">‹</a> ${esc(collection)}` : esc(lib.name)}</h1><span class="spacer"></span>
       <input type="search" id="lib-filter" placeholder="Filter" value="${esc(filter)}" style="width:180px">
       ${genres.length ? `<select id="lib-genre"><option value="">All genres</option>${genres.map((g) => `<option value="${esc(g.name)}" ${g.name === genre ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>` : ''}
-      ${canWatch ? `<select id="lib-watched">${[['', 'Any status'], ['unwatched', 'Unwatched'], ['watched', 'Watched']].map(([v, l]) => `<option value="${v}" ${v === watched ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
+      ${`<select id="lib-watched">${[['', 'Any status'], ...(canWatch ? [['unwatched', 'Unwatched'], ['watched', 'Watched']] : []), ['favorites', '♥ Favorites']].map(([v, l]) => `<option value="${v}" ${v === watched ? 'selected' : ''}>${l}</option>`).join('')}</select>`}
       <select id="lib-sort">${[['title', 'A–Z'], ['added', 'Recently added'], ['year', 'Newest'], ['oldest', 'Oldest'], ['rating', 'Rating'], ['random', 'Random']]
         .map(([v, l]) => `<option value="${v}" ${v === sort ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     ${tabs.length > 1 && !collection ? `<div class="tabs">${tabs.map(([t, l]) => `<a href="#/library/${lib.id}${t === 'collection' ? '?type=collection' : qs({ type: t })}" class="${t === type ? 'active' : ''}">${l}</a>`).join('')}</div>` : '<div style="height:14px"></div>'}
@@ -208,6 +210,7 @@ async function libraryView(id, params) {
     const f = $('#lib-filter').value;
     const p = new URLSearchParams({ ...base(), offset: off, limit: 120 });
     p.delete('q');
+    if (watched === 'favorites') { p.delete('watched'); p.set('favorites', '1'); }
     if (f) p.set('q', f);
     const data = await api(`/api/libraries/${lib.id}/items?${p}`);
     const grid = $('#lib-grid');
@@ -215,7 +218,7 @@ async function libraryView(id, params) {
     if (reset) grid.innerHTML = '';
     grid.insertAdjacentHTML('beforeend', data.items.map(card).join(''));
     offset = off + data.items.length;
-    if (!data.total) grid.outerHTML = `<div class="empty" id="lib-grid">${f ? 'No matches.' : 'This library is empty. If you just added it, the scan may still be running.'}</div>`;
+    if (!data.total) grid.outerHTML = `<div class="empty" id="lib-grid">${f ? 'No matches.' : watched === 'favorites' ? 'No favorites here yet. Use the ♡ button on anything you love.' : 'This library is empty. If you just added it, the scan may still be running.'}</div>`;
     $('#lib-more').innerHTML = offset < data.total ? '<button class="btn">Load more</button>' : '';
     const b = $('#lib-more button');
     if (b) b.onclick = () => load(offset);
@@ -268,6 +271,7 @@ async function itemView(id) {
   if (item.type === 'album' || item.type === 'artist') {
     actions.push('<button class="btn primary" data-act="playall">▶ Play</button><button class="btn" data-act="shuffle">⤮ Shuffle</button><button class="btn" data-act="queue">+ Queue</button>');
   }
+  actions.push(`<button class="btn fav ${item.favorite ? 'on' : ''}" data-act="favorite" title="${item.favorite ? 'Remove from favorites' : 'Add to favorites'}">${item.favorite ? '♥' : '♡'}</button>`);
   actions.push('<button class="btn" data-act="playlist" title="Add to a playlist">+ Playlist</button>');
   if (item.type !== 'artist' && item.type !== 'album' && item.type !== 'track') {
     const watched = item.played || (item.childCount && !item.unplayed);
@@ -293,7 +297,7 @@ async function itemView(id) {
       let head = '';
       if (discs.size > 1 && t.parentIndex !== lastDisc) { lastDisc = t.parentIndex; head = `<tr class="disc"><td colspan="4">Disc ${t.parentIndex || 1}</td></tr>`; }
       return `${head}<tr data-idx="${i}" data-id="${t.id}"><td class="n">${t.index ?? ''}</td><td>${esc(t.title)}${t.artist && t.artist !== item.artist ? `<div class="muted small">${esc(t.artist)}</div>` : ''}</td>
-        <td class="d">${fmtTime(t.duration)}</td><td class="a" style="width:80px;white-space:nowrap"><button class="icon-btn" data-enqueue="${i}" title="Add to queue">+</button><button class="icon-btn" data-addpl="${t.id}" title="Add to a playlist">♫</button></td></tr>`;
+        <td class="d">${fmtTime(t.duration)}</td><td class="a" style="width:110px;white-space:nowrap"><button class="icon-btn fav ${t.favorite ? 'on' : ''}" data-fav="${t.id}" title="Favorite">${t.favorite ? '♥' : '♡'}</button><button class="icon-btn" data-enqueue="${i}" title="Add to queue">+</button><button class="icon-btn" data-addpl="${t.id}" title="Add to a playlist">♫</button></td></tr>`;
     }).join('')}</tbody></table>`;
   } else if (item.type === 'episode' && item.next) {
     body = `<h2>Next episode</h2><div class="shelf wide">${card({ ...item.next, seriesTitle: item.seriesTitle })}</div>`;
@@ -313,6 +317,15 @@ async function itemView(id) {
     if (playBtn) { e.preventDefault(); return playItem(Number(playBtn.dataset.play)); }
     const apl = e.target.closest('[data-addpl]');
     if (apl) { e.stopPropagation(); const t = item.children.find((c) => c.id === Number(apl.dataset.addpl)); return addToPlaylistDialog([t.id], t.title); }
+    const fav = e.target.closest('[data-fav]');
+    if (fav) {
+      e.stopPropagation();
+      const t = item.children.find((c) => c.id === Number(fav.dataset.fav));
+      t.favorite = await toggleFavorite(t);
+      fav.textContent = t.favorite ? '♥' : '♡';
+      fav.classList.toggle('on', t.favorite);
+      return;
+    }
     const enq = e.target.closest('[data-enqueue]');
     if (enq) { e.stopPropagation(); const t = item.children[Number(enq.dataset.enqueue)]; music.enqueue([{ ...t, album: item.title, albumId: item.id }]); return toast('Added to queue'); }
     const row = e.target.closest('tr[data-idx]');
@@ -336,6 +349,13 @@ async function itemView(id) {
         router();
       }
       if (act === 'playlist') return addToPlaylistDialog([item.id], item.title);
+      if (act === 'favorite') {
+        item.favorite = await toggleFavorite(item);
+        const b = e.target.closest('[data-act]');
+        b.textContent = item.favorite ? '♥' : '♡';
+        b.classList.toggle('on', item.favorite);
+        b.title = item.favorite ? 'Remove from favorites' : 'Add to favorites';
+      }
       if (act === 'refresh') {
         toast('Looking up metadata…');
         await api(`/api/items/${item.id}/refresh`, { method: 'POST' });
@@ -344,6 +364,33 @@ async function itemView(id) {
     } catch (err) { toast(err.message, true); }
   };
   if (item.type === 'album') music.highlight();
+}
+
+async function toggleFavorite(item) {
+  const r = await api(`/api/items/${item.id}/favorite`, { method: 'PUT', body: { favorite: !item.favorite } });
+  toast(r.favorite ? `Added “${item.title}” to favorites` : 'Removed from favorites');
+  return r.favorite;
+}
+
+async function favoritesView() {
+  const { items } = await api('/api/favorites');
+  const groups = [['Movies', 'movie'], ['Shows', 'series'], ['Seasons', 'season'], ['Episodes', 'episode'], ['Artists', 'artist'], ['Albums', 'album'], ['Songs', 'track']];
+  const html = groups.map(([label, t]) => {
+    const list = items.filter((r) => r.type === t);
+    if (!list.length) return '';
+    if (t === 'track') {
+      return `<h2>${label} <button class="btn sm" data-act="play-songs" style="margin-left:8px">▶ Play all</button></h2><table class="tracks"><tbody>${list.map((r) => `<tr data-track="${r.id}"><td>${esc(r.title)}<div class="muted small">${esc(r.artist || '')}</div></td><td class="d">${fmtTime(r.duration)}</td></tr>`).join('')}</tbody></table>`;
+    }
+    return `<h2>${label}</h2><div class="grid ${t === 'episode' ? 'wide' : ''}">${list.map(card).join('')}</div>`;
+  }).join('');
+  view().innerHTML = `<h1>Favorites</h1>${html || '<div class="empty">Nothing here yet. Press ♡ on a movie, show, album or song to keep it here.</div>'}`;
+  view().onclick = async (e) => {
+    if (e.target.closest('[data-act="play-songs"]')) {
+      return music.play(items.filter((r) => r.type === 'track'), 0);
+    }
+    const tr = e.target.closest('[data-track]');
+    if (tr) playItem(Number(tr.dataset.track));
+  };
 }
 
 async function playItem(id) {
@@ -374,11 +421,28 @@ async function searchView(params) {
 }
 
 async function accountView() {
-  view().innerHTML = `<h1>Account</h1><div class="panel" style="max-width:420px"><form id="pw-form">
+  const prefs = state.me.prefs || {};
+  const langOpts = (sel, none) => `<option value="">${none}</option>` + LANGUAGES.map(([c, n]) => `<option value="${c}" ${c === sel ? 'selected' : ''}>${n}</option>`).join('');
+  const modes = [['auto', 'Only when the audio is in another language'], ['always', 'Always'], ['forced', 'Only forced subtitles (signs, foreign dialogue)'], ['off', 'Never']];
+  view().innerHTML = `<h1>Account</h1><div class="panel" style="max-width:420px;margin-bottom:18px"><form id="prefs-form">
+    <h3 style="margin-top:0">Playback</h3>
+    <label class="field">Preferred audio language<select name="audioLanguage">${langOpts(prefs.audioLanguage, 'The file’s default track')}</select></label>
+    <label class="field">Subtitle language<select name="subtitleLanguage">${langOpts(prefs.subtitleLanguage, 'Same as audio language')}</select></label>
+    <label class="field">Show subtitles<select name="subtitleMode">${modes.map(([v, l]) => `<option value="${v}" ${v === (prefs.subtitleMode || 'forced') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <p class="muted small" style="margin-top:0">The player picks these tracks when a video starts. You can still change them while watching.</p>
+    <button class="btn primary">Save</button></form></div>
+  <div class="panel" style="max-width:420px"><form id="pw-form">
     <h3 style="margin-top:0">Change password</h3>
     <label class="field">Current password<input type="password" name="current" required autocomplete="current-password"></label>
     <label class="field">New password<input type="password" name="password" required autocomplete="new-password"></label>
     <button class="btn primary">Save</button></form></div>`;
+  $('#prefs-form').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      state.me.prefs = await api('/api/me/prefs', { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) });
+      toast('Playback preferences saved');
+    } catch (err) { toast(err.message, true); }
+  };
   $('#pw-form').onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -425,6 +489,7 @@ async function router() {
     else if (seg[0] === 'search') await searchView(params);
     else if (seg[0] === 'account') await accountView();
     else if (seg[0] === 'playlists') await playlistsView(view());
+    else if (seg[0] === 'favorites') await favoritesView();
     else if (seg[0] === 'playlist') await playlistView(view(), seg[1]);
     else if (seg[0] === 'admin' && state.me.isAdmin) {
       const { adminView } = await import('./admin.js');

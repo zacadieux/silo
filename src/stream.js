@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { config } from './config.js';
 import { q } from './db.js';
+import { burnIndex, videoFilterArgs } from './hls.js';
 
 const MIME = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
@@ -138,7 +139,7 @@ export function keyframeBefore(item, t) {
 export function canCopy(item, opts) {
   const needScale = Number(opts.maxHeight) && item.height && item.height > Number(opts.maxHeight);
   const info = playbackInfo(item);
-  return !needScale && opts.mode !== 'transcode' && (info.mode === 'remux' || info.mode === 'direct') && item.video_codec === 'h264';
+  return !needScale && opts.mode !== 'transcode' && (opts.burn === null || opts.burn === undefined || opts.burn === '') && (info.mode === 'remux' || info.mode === 'direct') && item.video_codec === 'h264';
 }
 
 export function transcodeVideo(req, res, item, opts) {
@@ -151,7 +152,8 @@ export function transcodeVideo(req, res, item, opts) {
   const audio = Math.max(0, Number(opts.audio) || 0);
   const maxHeight = Number(opts.maxHeight) || 0;
   const needScale = maxHeight && item.height && item.height > maxHeight;
-  const copy = canCopy(item, opts);
+  const burn = burnIndex(item, opts.burn);
+  const copy = burn === null && canCopy(item, opts);
 
   const vaapi = !copy && config.videoEncoder.endsWith('_vaapi');
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
@@ -160,18 +162,14 @@ export function transcodeVideo(req, res, item, opts) {
   // and passes it as start; seeking slightly past it with noaccurate_seek makes audio and video both
   // begin exactly there (demuxers like Matroska seek a little before the requested time).
   if (start > 0) args.push(...(copy ? ['-noaccurate_seek', '-ss', String(start + 0.2)] : ['-ss', String(start)]));
-  args.push('-i', item.path, '-map', '0:v:0');
+  if (copy) args.push('-i', item.path, '-map', '0:v:0');
+  else args.push('-i', item.path, ...videoFilterArgs(item, needScale ? maxHeight : 0, burn));
   if (s.audio?.length) args.push('-map', `0:a:${Math.min(audio, s.audio.length - 1)}`);
   args.push('-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1');
   if (copy) {
     args.push('-c:v', 'copy');
   } else {
     args.push(...encoderArgs(maxHeight || item.height));
-    const filters = [];
-    if (needScale) filters.push(`scale=-2:${maxHeight}`);
-    if (config.videoEncoder === 'libx264') filters.push('format=yuv420p');
-    if (vaapi) filters.push('format=nv12', 'hwupload');
-    if (filters.length) args.push('-vf', filters.join(','));
     args.push('-g', '48', '-keyint_min', '48', '-sc_threshold', '0');
   }
   if (s.audio?.length) args.push('-c:a', 'aac', '-ac', '2', '-b:a', '192k');

@@ -6,7 +6,8 @@ import {
 } from './auth.js';
 import { scanState, queueScan, offlineRoots } from './scanner.js';
 import { refreshWatchers, watchState } from './watcher.js';
-import { masterPlaylist, mediaPlaylist, getSegment, stopSession, hlsStats } from './hls.js';
+import { lyricsFor } from './lyrics.js';
+import { masterPlaylist, mediaPlaylist, getSegment, stopSession, hlsStats, burnIndex } from './hls.js';
 import { tmdbKey, refreshItem } from './metadata.js';
 import {
   sendFile, playbackInfo, keyframeBefore, canCopy, previewFrame, transcodeVideo, transcodeAudio, subtitleFile, imageFor, streamsOf, transcodeStats,
@@ -39,6 +40,7 @@ function serialize(item, user, { detail = false } = {}) {
     collection: item.collection || null,
     addedAt: item.added_at,
     hasBackdrop: !!item.backdrop,
+    favorite: !!q('SELECT 1 AS f FROM favorites WHERE user_id = ? AND item_id = ?').get(user.id, item.id),
   };
   if (PLAYABLE.has(item.type)) {
     const p = progressFor(user.id, item.id);
@@ -68,6 +70,8 @@ function serialize(item, user, { detail = false } = {}) {
       out.subtitles = [
         ...(s.subtitles || []).filter((t) => t.text).map((t) => ({ kind: 'embedded', index: t.index, language: t.language, title: t.title, forced: t.forced })),
         ...(s.external || []).map((t, i) => ({ kind: 'external', index: i, language: t.language, title: null, forced: t.forced })),
+        // Picture subtitles (Blu-ray PGS, DVD VobSub, DVB) can't become text; they're drawn into the video.
+        ...(s.subtitles || []).filter((t) => !t.text).map((t) => ({ kind: 'burn', index: t.index, language: t.language, title: t.title, forced: t.forced, codec: t.codec })),
       ];
     }
     if (user.isAdmin) out.path = item.path;
@@ -152,7 +156,7 @@ export function matchRoute(method, pathname) {
 
 // --- auth / setup
 
-route('GET', '/api/status', () => ({ name: 'Silo', version: '0.4.0', setupRequired: userCount() === 0 }), { auth: false });
+route('GET', '/api/status', () => ({ name: 'Silo', version: '0.5.0', setupRequired: userCount() === 0 }), { auth: false });
 
 route('POST', '/api/setup', ({ body, req, res }) => {
   if (userCount() > 0) throw httpError(403, 'Setup is already complete');
@@ -204,7 +208,44 @@ route('POST', '/api/logout', ({ user, req, res }) => {
   return { ok: true };
 });
 
-route('GET', '/api/me', ({ user }) => ({ id: user.id, username: user.username, isAdmin: user.isAdmin }));
+const SUB_MODES = ['auto', 'always', 'forced', 'off'];
+function prefsOf(userId) {
+  let p = {};
+  try { p = JSON.parse(q('SELECT prefs FROM users WHERE id = ?').get(userId)?.prefs || '{}') || {}; } catch { /* default */ }
+  return {
+    audioLanguage: typeof p.audioLanguage === 'string' ? p.audioLanguage : '',
+    subtitleLanguage: typeof p.subtitleLanguage === 'string' ? p.subtitleLanguage : '',
+    subtitleMode: SUB_MODES.includes(p.subtitleMode) ? p.subtitleMode : 'forced',
+  };
+}
+
+route('GET', '/api/me', ({ user }) => ({ id: user.id, username: user.username, isAdmin: user.isAdmin, prefs: prefsOf(user.id) }));
+
+route('PUT', '/api/me/prefs', ({ user, body }) => {
+  const lang = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '').slice(0, 3);
+  const prefs = {
+    audioLanguage: lang(body.audioLanguage),
+    subtitleLanguage: lang(body.subtitleLanguage),
+    subtitleMode: SUB_MODES.includes(body.subtitleMode) ? body.subtitleMode : 'forced',
+  };
+  q('UPDATE users SET prefs = ? WHERE id = ?').run(JSON.stringify(prefs), user.id);
+  return prefs;
+});
+
+// --- favorites
+
+route('PUT', '/api/items/:id/favorite', ({ params, body, user }) => {
+  const item = getItem(params.id, user);
+  if (body.favorite === false) q('DELETE FROM favorites WHERE user_id = ? AND item_id = ?').run(user.id, item.id);
+  else q('INSERT OR IGNORE INTO favorites (user_id, item_id, created_at) VALUES (?, ?, ?)').run(user.id, item.id, Date.now());
+  return { favorite: body.favorite !== false };
+});
+
+route('GET', '/api/favorites', ({ user }) => {
+  const rows = q(`SELECT i.* FROM favorites f JOIN items i ON i.id = f.item_id WHERE f.user_id = ?${libSql(user, 'i.library_id')}
+                  ORDER BY f.created_at DESC LIMIT 500`).all(user.id);
+  return { items: rows.map((r) => decorate(r, user)) };
+});
 
 route('PUT', '/api/me/password', ({ user, body }) => {
   const u = q('SELECT * FROM users WHERE id = ?').get(user.id);
@@ -305,6 +346,7 @@ route('GET', '/api/libraries/:id/items', ({ params, url, user }) => {
   if (genre) { where.push('genres LIKE ?'); args.push(`%${genre}%`); }
   const collection = url.searchParams.get('collection');
   if (collection) { where.push('collection = ?'); args.push(collection); }
+  if (url.searchParams.get('favorites')) { where.push('EXISTS (SELECT 1 FROM favorites f WHERE f.item_id = items.id AND f.user_id = ?)'); args.push(user.id); }
   const watched = url.searchParams.get('watched');
   if (watched === 'unwatched' || watched === 'watched') {
     const playedLeaf = type === 'series'
@@ -453,6 +495,12 @@ route('GET', '/api/items/:id/preview', async ({ user, params, url, req, res }) =
   sendFile(req, res, file, { cache: 'private, max-age=604800' });
 });
 
+route('GET', '/api/items/:id/lyrics', async ({ params, user }) => {
+  const item = getItem(params.id, user);
+  if (item.type !== 'track') throw httpError(400, 'Only songs have lyrics');
+  return (await lyricsFor(item)) || { synced: false, lines: [] };
+});
+
 route('GET', '/api/items/:id/stream', ({ user, params, url, req, res }) => {
   const item = getItem(params.id, user);
   if (!PLAYABLE.has(item.type)) throw httpError(400, 'Not playable');
@@ -469,6 +517,7 @@ route('GET', '/api/items/:id/transcode', ({ user, params, url, req, res }) => {
     audio: url.searchParams.get('audio'),
     maxHeight: url.searchParams.get('maxHeight'),
     mode: url.searchParams.get('mode'),
+    burn: url.searchParams.get('burn'),
   });
 }, { signable: true });
 
@@ -476,7 +525,7 @@ route('GET', '/api/items/:id/transcode', ({ user, params, url, req, res }) => {
 
 function hlsQuery(url) {
   const qs = new URLSearchParams();
-  for (const k of ['s', 'audio', 'u', 'exp', 'sig']) if (url.searchParams.get(k)) qs.set(k, url.searchParams.get(k));
+  for (const k of ['s', 'audio', 'burn', 'u', 'exp', 'sig']) if (url.searchParams.get(k)) qs.set(k, url.searchParams.get(k));
   return qs.toString();
 }
 const M3U8 = { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' };
@@ -499,7 +548,8 @@ route('GET', '/api/items/:id/hls/:height/:seg', async ({ user, params, url, req,
   const m = params.seg.match(/^(\d+)\.ts$/);
   if (!m) throw httpError(404, 'Not found');
   const session = `${user.id}:${String(url.searchParams.get('s') || 'default').slice(0, 64)}`;
-  const file = await getSegment(session, item, Number(params.height), Math.max(0, Number(url.searchParams.get('audio')) || 0), Number(m[1]), config.maxTranscodes);
+  const audio = Math.max(0, Number(url.searchParams.get('audio')) || 0);
+  const file = await getSegment(session, item, Number(params.height), audio, burnIndex(item, url.searchParams.get('burn')), Number(m[1]), config.maxTranscodes);
   sendFile(req, res, file, { type: 'video/mp2t', cache: 'no-store' });
 }, { signable: true });
 
@@ -519,22 +569,24 @@ route('GET', '/api/items/:id/playback', async ({ user, params, url }) => {
   const sig = signParams(user.id, item.id);
   // A link anyone holding it can open for the next 12 hours (VLC, cast devices).
   const shareUrl = `${base}/stream?${sig}`;
-  if (mode === 'direct' || (mode === 'auto' && info.mode === 'direct')) {
+  const burn = burnIndex(item, url.searchParams.get('burn'));
+  if (burn === null && (mode === 'direct' || (mode === 'auto' && info.mode === 'direct'))) {
     return { method: 'direct', url: `${base}/stream?${sig}`, offset: 0, seekable: true, mime: info.mime, shareUrl };
   }
   if (mode === 'hls' && item.video_codec) {
     const qs = new URLSearchParams({ s: String(url.searchParams.get('s') || 'default') });
-    if (url.searchParams.get('audio')) qs.set('audio', url.searchParams.get('audio'));
+    for (const k of ['audio', 'burn']) if (url.searchParams.get(k)) qs.set(k, url.searchParams.get(k));
     return { method: 'hls', url: `${base}/hls/master.m3u8?${qs}&${sig}`, offset: 0, seekable: true, mime: 'application/vnd.apple.mpegurl', shareUrl };
   }
   if (item.type === 'track') {
     return { method: 'transcode', url: `${base}/transcode?start=${start}&${sig}`, offset: start, seekable: false, mime: 'audio/mpeg', shareUrl };
   }
-  const opts = { maxHeight: url.searchParams.get('maxHeight'), mode: mode === 'transcode' ? 'transcode' : undefined };
+  const opts = { maxHeight: url.searchParams.get('maxHeight'), mode: mode === 'transcode' ? 'transcode' : undefined, burn };
   const copy = canCopy(item, opts);
   const offset = copy ? await keyframeBefore(item, start) : start;
   const qs = new URLSearchParams({ start: String(offset) });
   for (const k of ['maxHeight', 'audio']) if (url.searchParams.get(k)) qs.set(k, url.searchParams.get(k));
+  if (burn !== null) qs.set('burn', String(burn));
   if (opts.mode) qs.set('mode', opts.mode);
   return { method: copy ? 'remux' : 'transcode', url: `${base}/transcode?${qs}&${sig}`, offset, seekable: false, mime: 'video/mp4', shareUrl };
 });
@@ -547,6 +599,12 @@ route('GET', '/api/items/:id/subtitles/:kind/:index', async ({ user, params, req
 }, { signable: true });
 
 // --- home + search
+
+function decorate(i, user) {
+  const o = serialize(i, user);
+  if (i.type === 'episode') o.seriesTitle = ancestors(i)[0]?.title;
+  return o;
+}
 
 route('GET', '/api/home', ({ user }) => {
   const resume = q(`SELECT i.* FROM progress p JOIN items i ON i.id = p.item_id
@@ -573,12 +631,10 @@ route('GET', '/api/home', ({ user }) => {
       : q('SELECT * FROM items WHERE library_id = ? AND type = ? ORDER BY added_at DESC, id DESC LIMIT 20').all(l.id, type);
     return { id: l.id, name: l.name, type: l.type, items: rows.map((r) => serialize(r, user)) };
   });
-  const decorate = (i) => {
-    const o = serialize(i, user);
-    if (i.type === 'episode') o.seriesTitle = ancestors(i)[0]?.title;
-    return o;
-  };
-  return { resume: resume.map(decorate), nextUp: nextUp.map(decorate), latest: libs };
+  const favorites = q(`SELECT i.* FROM favorites f JOIN items i ON i.id = f.item_id WHERE f.user_id = ?${libSql(user, 'i.library_id')}
+                       ORDER BY f.created_at DESC LIMIT 20`).all(user.id);
+  const d = (i) => decorate(i, user);
+  return { resume: resume.map(d), nextUp: nextUp.map(d), favorites: favorites.map(d), latest: libs };
 });
 
 route('GET', '/api/search', ({ url, user }) => {

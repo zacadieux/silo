@@ -77,25 +77,45 @@ function killJob(job) {
   setTimeout(() => fs.rm(job.dir, { recursive: true, force: true }, () => {}), 1000);
 }
 
-function startJob(key, item, height, audio, startSeg) {
+/**
+ * Video filters for a re-encode: optional picture-subtitle burn-in, scaling and pixel format.
+ * Returns ffmpeg args (either -vf or -filter_complex + -map).
+ */
+export function videoFilterArgs(item, height, burn) {
+  const vaapi = config.videoEncoder.endsWith('_vaapi');
+  const post = [];
+  if (height && item.height && item.height > height) post.push(`scale=-2:${height}`);
+  if (config.videoEncoder === 'libx264') post.push('format=yuv420p');
+  if (vaapi) post.push('format=nv12', 'hwupload');
+  if (burn === null || burn === undefined) {
+    return ['-map', '0:v:0', ...(post.length ? ['-vf', post.join(',')] : [])];
+  }
+  // Blu-ray/DVD subtitles are pictures: scale them to the video and draw them on top.
+  const graph = `[0:s:${burn}][0:v:0]scale2ref[sub][vid];[vid][sub]overlay=eof_action=pass${post.length ? `,${post.join(',')}` : ''}[v]`;
+  return ['-filter_complex', graph, '-map', '[v]'];
+}
+
+/** Index of a picture subtitle track to burn in, or null. */
+export function burnIndex(item, value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  const sub = streamsOf(item).subtitles?.[n];
+  return Number.isInteger(n) && sub && !sub.text ? n : null;
+}
+
+function startJob(key, item, height, audio, burn, startSeg) {
   const old = jobs.get(key);
   if (old) killJob(old);
   const dir = fs.mkdtempSync(path.join(hlsRoot(), `${item.id}-`));
   const s = streamsOf(item);
   const startT = startSeg * SEG;
-  const needScale = item.height && item.height > height;
   const vaapi = config.videoEncoder.endsWith('_vaapi');
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
   if (vaapi) args.push('-vaapi_device', config.vaapiDevice);
   if (startT > 0) args.push('-ss', String(startT));
-  args.push('-i', item.path, '-map', '0:v:0');
+  args.push('-i', item.path, ...videoFilterArgs(item, height, burn));
   if (s.audio?.length) args.push('-map', `0:a:${Math.min(audio, s.audio.length - 1)}`);
   args.push('-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1', ...encoderArgs(height));
-  const filters = [];
-  if (needScale) filters.push(`scale=-2:${height}`);
-  if (config.videoEncoder === 'libx264') filters.push('format=yuv420p');
-  if (vaapi) filters.push('format=nv12', 'hwupload');
-  if (filters.length) args.push('-vf', filters.join(','));
   args.push('-force_key_frames', `expr:gte(t,n_forced*${SEG})`, '-sc_threshold', '0');
   if (s.audio?.length) args.push('-c:a', 'aac', '-ac', '2', '-b:a', '160k');
   args.push(
@@ -106,7 +126,7 @@ function startJob(key, item, height, audio, startSeg) {
   );
   const proc = spawn(config.ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'] });
   active.add(proc);
-  const job = { key, itemId: item.id, height, audio, start: startSeg, dir, proc, produced: startSeg - 1, wanted: startSeg, lastHit: Date.now(), paused: false, exited: false, error: '' };
+  const job = { key, itemId: item.id, height, audio, burn, start: startSeg, dir, proc, produced: startSeg - 1, wanted: startSeg, lastHit: Date.now(), paused: false, exited: false, error: '' };
   proc.stderr.on('data', (d) => { job.error = (job.error + d).slice(-2000); });
   proc.on('close', (code) => {
     job.exited = true;
@@ -141,15 +161,15 @@ function segmentReady(job, n) {
 }
 
 /** Resolve the file for segment n, starting or restarting the session's encoder as needed. */
-export async function getSegment(sessionKey, item, height, audio, n, maxTranscodes) {
+export async function getSegment(sessionKey, item, height, audio, burn, n, maxTranscodes) {
   const allowed = new Set(variants(item).map((v) => v.height));
   if (!allowed.has(height)) throw Object.assign(new Error('Unknown quality'), { status: 404 });
   let job = jobs.get(sessionKey);
-  const reusable = job && !job.dead && job.itemId === item.id && job.height === height && job.audio === audio && n >= job.start
+  const reusable = job && !job.dead && job.itemId === item.id && job.height === height && job.audio === audio && job.burn === burn && n >= job.start
     && (segmentReady(job, n) || (!job.exited && n > job.produced && n <= Math.max(job.produced, job.wanted) + 4));
   if (!reusable) {
     if (!job && active.size >= maxTranscodes) throw Object.assign(new Error('Too many transcodes running'), { status: 503 });
-    job = startJob(sessionKey, item, height, audio, n);
+    job = startJob(sessionKey, item, height, audio, burn, n);
   }
   job.lastHit = Date.now();
   job.wanted = n;

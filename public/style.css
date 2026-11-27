@@ -240,3 +240,12 @@ input.vol { width: 96px; }
 #toast { position: fixed; left: 50%; bottom: calc(24px + var(--bar)); transform: translateX(-50%) translateY(20px); background: var(--bg-3); border: 1px solid var(--line); padding: 10px 16px; border-radius: 8px; opacity: 0; pointer-events: none; transition: .2s; z-index: 70; font-size: 14px; }
 #toast.show { opacity: 1; transform: translateX(-50%); }
 #toast.err { border-color: var(--danger); }
+.fav.on { color: #ff6b81; }
+.btn.fav { font-size: 17px; padding-left: 12px; padding-right: 12px; }
+.lyrics { position: fixed; right: 16px; bottom: 88px; width: 400px; max-width: calc(100vw - 32px); height: min(64vh, 560px); z-index: 32; padding: 8px; display: flex; flex-direction: column; }
+.lyrics .lhead { padding: 4px 8px 8px; }
+.lyrics .lbody { overflow: auto; flex: 1; padding: 6px 14px 40% 14px; position: relative; }
+.lyrics .lbody p { margin: 0 0 10px; font-size: 18px; line-height: 1.35; white-space: pre-wrap; }
+.lyrics .lbody.synced p { color: var(--muted, #8a8f98); cursor: pointer; transition: color .2s, transform .2s; transform-origin: left center; }
+.lyrics .lbody.synced p:hover { color: #cfd3da; }
+.lyrics .lbody.synced p.on { color: #fff; font-weight: 600; transform: scale(1.04); }

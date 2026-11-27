@@ -49,3 +49,45 @@ export function modal(html) {
   back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
   return { el: $('.modal', root), close };
 }
+
+// Language codes: files use ISO 639-2 ("eng", "fre"/"fra") or 639-1 ("en"). Compare on a common key.
+export const LANGUAGES = [
+  ['eng', 'English', 'en'], ['spa', 'Spanish', 'es'], ['fre', 'French', 'fr', 'fra'], ['ger', 'German', 'de', 'deu'], ['ita', 'Italian', 'it'],
+  ['por', 'Portuguese', 'pt'], ['dut', 'Dutch', 'nl', 'nld'], ['swe', 'Swedish', 'sv'], ['nor', 'Norwegian', 'no', 'nob', 'nno'], ['dan', 'Danish', 'da'],
+  ['fin', 'Finnish', 'fi'], ['pol', 'Polish', 'pl'], ['cze', 'Czech', 'cs', 'ces'], ['hun', 'Hungarian', 'hu'], ['gre', 'Greek', 'el', 'ell'],
+  ['tur', 'Turkish', 'tr'], ['rus', 'Russian', 'ru'], ['ukr', 'Ukrainian', 'uk'], ['ara', 'Arabic', 'ar'], ['heb', 'Hebrew', 'he'],
+  ['hin', 'Hindi', 'hi'], ['jpn', 'Japanese', 'ja'], ['kor', 'Korean', 'ko'], ['chi', 'Chinese', 'zh', 'zho'], ['tha', 'Thai', 'th'], ['vie', 'Vietnamese', 'vi'],
+];
+const LANG_KEY = new Map();
+for (const [code, , ...alts] of LANGUAGES) for (const c of [code, ...alts]) LANG_KEY.set(c, code);
+export const langKey = (c) => (c ? LANG_KEY.get(String(c).toLowerCase()) || String(c).toLowerCase() : '');
+export const sameLang = (a, b) => !!a && !!b && langKey(a) === langKey(b);
+
+/**
+ * Pick audio and subtitle tracks from the user's preferences.
+ * subtitleMode: auto (only when the audio isn't in your language), always, forced (forced subs only), off.
+ */
+export function pickTracks(item, prefs = {}) {
+  const audios = item.audioTracks || [];
+  const subs = item.subtitles || [];
+  let audio = 0;
+  if (prefs.audioLanguage) {
+    const i = audios.findIndex((a) => sameLang(a.language, prefs.audioLanguage));
+    if (i >= 0) audio = i;
+  } else {
+    const i = audios.findIndex((a) => a.default);
+    if (i > 0) audio = i;
+  }
+  const mode = prefs.subtitleMode || 'forced';
+  const subLang = prefs.subtitleLanguage || prefs.audioLanguage;
+  const audioLang = audios[audio]?.language;
+  // Text subtitles first: they cost nothing. Picture subtitles need the video re-encoded.
+  const rank = (s) => (s.kind === 'burn' ? 1 : 0);
+  const inLang = subs.filter((s) => !subLang || sameLang(s.language, subLang)).sort((a, b) => rank(a) - rank(b));
+  const forced = inLang.find((s) => s.forced) || (!subLang ? subs.find((s) => s.forced) : null);
+  let sub = null;
+  if (mode === 'always') sub = inLang.find((s) => !s.forced) || forced;
+  else if (mode === 'auto') sub = audioLang && subLang && !sameLang(audioLang, subLang) ? inLang.find((s) => !s.forced) || forced : forced;
+  else if (mode === 'forced') sub = forced;
+  return { audio, sub: sub ? `${sub.kind}:${sub.index}` : '' };
+}

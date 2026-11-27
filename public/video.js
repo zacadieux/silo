@@ -1,5 +1,5 @@
 // Full-screen video player with direct play, remux/transcode fallback, subtitles and resume.
-import { $, esc, api, toast, fmtTime, modal } from './util.js';
+import { $, esc, api, toast, fmtTime, modal, state, pickTracks } from './util.js';
 import { music } from './music.js';
 
 // hls.js (Apache-2.0) is loaded on first use for adaptive streaming in browsers without native HLS.
@@ -91,7 +91,8 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   const ctl = $('.vctl', layer);
   const r = (n) => $(`[data-r="${n}"]`, layer);
   const duration = item.duration || 0;
-  const st = { offset: 0, method: null, mode: 'auto', maxHeight: '', audio: 0, cues: [], track: null, lastReport: 0, closed: false, loadSeq: 0 };
+  const st = { offset: 0, method: null, mode: 'auto', maxHeight: '', audio: 0, burn: null, cues: [], track: null, lastReport: 0, closed: false, loadSeq: 0 };
+  const picked = pickTracks(item, state.me?.prefs);
 
   // Prefer direct play only when this browser says it can handle the file.
   if (item.playback?.mode === 'direct' && !video.canPlayType(item.playback.mime)) st.mode = 'nodirect';
@@ -100,6 +101,11 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   st.session = Math.random().toString(36).slice(2, 12);
   st.quality = item.playback?.mode === 'transcode' ? 'auto' : 'orig';
   if (st.quality === 'auto') st.mode = 'hls';
+  // Preferred audio language: browsers can't switch tracks in a direct-played file, so remux instead.
+  st.audio = picked.audio;
+  if (st.audio && st.mode !== 'hls') st.mode = 'nodirect';
+  // Picture subtitles are drawn into the picture, which needs the adaptive (re-encoded) stream.
+  if (picked.sub.startsWith('burn:')) { st.burn = Number(picked.sub.split(':')[1]); st.quality = 'auto'; st.mode = 'hls'; }
   r('quality').value = st.quality;
 
   const pos = () => st.offset + (video.currentTime || 0);
@@ -109,6 +115,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     const qs = new URLSearchParams({ start: String(Math.max(0, t)), mode: st.mode, s: st.session });
     if (st.maxHeight) qs.set('maxHeight', st.maxHeight);
     if (st.audio) qs.set('audio', String(st.audio));
+    if (st.burn !== null) qs.set('burn', String(st.burn));
     r('center').innerHTML = '<div class="spinner" style="margin:0"></div>';
     let info;
     try { info = await api(`/api/items/${item.id}/playback?${qs}`); } catch (e) { return fail(e.message); }
@@ -208,9 +215,17 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
       if (e > 0) st.track.addCue(new VTTCue(Math.max(0, s), e, c.text));
     }
   }
-  async function setSubs(value) {
+  async function setSubs(value, initial = false) {
     if (!st.track) { st.track = video.addTextTrack('subtitles', 'Subtitles'); }
+    // Turning picture subtitles on or off changes the video itself, so reload at the same spot.
+    const burn = value.startsWith('burn:') ? Number(value.split(':')[1]) : null;
+    if (burn !== st.burn) {
+      st.burn = burn;
+      if (burn !== null && st.method !== 'hls' && st.method !== 'transcode') { st.quality = 'auto'; st.mode = 'hls'; r('quality').value = 'auto'; }
+      if (!initial) load(pos());
+    }
     st.cues = [];
+    if (burn !== null) { st.track.mode = 'hidden'; return applyCues(); }
     st.track.mode = value ? 'showing' : 'hidden';
     if (value) {
       const [kind, index] = value.split(':');
@@ -227,22 +242,28 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   if (subs.length) {
     const s = r('subs');
     s.hidden = false;
-    s.innerHTML = '<option value="">Subtitles off</option>' + subs.map((x) => `<option value="${x.kind}:${x.index}">${esc([x.language?.toUpperCase(), x.title, x.forced && 'forced', x.kind === 'external' && 'external'].filter(Boolean).join(' · ') || `Track ${x.index + 1}`)}</option>`).join('');
+    s.innerHTML = '<option value="">Subtitles off</option>' + subs.map((x) => `<option value="${x.kind}:${x.index}">${esc([x.language?.toUpperCase(), x.title, x.forced && 'forced', x.kind === 'external' && 'external', x.kind === 'burn' && 'image'].filter(Boolean).join(' · ') || `Track ${x.index + 1}`)}</option>`).join('');
     s.onchange = () => setSubs(s.value);
-    const forced = subs.find((x) => x.forced);
-    if (forced) { s.value = `${forced.kind}:${forced.index}`; setSubs(s.value); }
+    if (picked.sub) { s.value = picked.sub; setSubs(picked.sub, true); }
   }
   const audios = item.audioTracks || [];
   if (audios.length > 1) {
     const a = r('audio');
     a.hidden = false;
     a.innerHTML = audios.map((x, i) => `<option value="${i}">${esc([x.language?.toUpperCase(), x.title, x.codec, x.channels && `${x.channels}ch`].filter(Boolean).join(' · '))}</option>`).join('');
+    a.value = String(st.audio);
     a.onchange = () => { st.audio = Number(a.value); if (st.method === 'direct') st.mode = 'nodirect'; load(pos()); };
   }
   r('quality').onchange = (e) => {
     const prev = st.quality;
     st.quality = e.target.value;
     st.maxHeight = '';
+    if (st.quality === 'orig' && st.burn !== null) {
+      toast('Picture subtitles need a converted stream. Turn them off to play the original.');
+      st.quality = prev;
+      e.target.value = prev;
+      return;
+    }
     if (st.quality === 'orig') {
       st.mode = item.playback?.mode === 'direct' && video.canPlayType(item.playback.mime) ? 'auto' : 'nodirect';
       return load(pos());

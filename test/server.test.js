@@ -47,6 +47,19 @@ before(async () => {
     ff('-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=24', '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', path.join(dir, `${name} (${year}).mp4`));
     fs.writeFileSync(path.join(dir, 'movie.nfo'), `<movie><title>${name}</title><plot>Part of the saga.</plot><set><name>The Saga</name></set></movie>`);
   }
+  // A Blu-ray style rip with a picture subtitle track (a white box from 0.5 s to 5 s), with Spanish and English audio.
+  const extras = path.join(media, 'extras', 'Subbed (2021)');
+  fs.mkdirSync(extras, { recursive: true });
+  const { writeSup } = await import('./pgs.js');
+  writeSup(path.join(tmp, 'subs.sup'), { width: 320, height: 240, box: [40, 40, 120, 60], from: 0.5, to: 5 });
+  ff('-f', 'lavfi', '-i', 'color=c=black:size=320x240:rate=24', '-f', 'lavfi', '-i', 'sine', '-f', 'lavfi', '-i', 'sine=f=880', '-i', path.join(tmp, 'subs.sup'), '-t', '6',
+    '-map', '0', '-map', '1', '-map', '2', '-map', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-c:s', 'copy',
+    '-metadata:s:a:0', 'language=spa', '-metadata:s:a:1', 'language=eng', '-metadata:s:s:0', 'language=eng', path.join(extras, 'Subbed (2021).mkv'));
+  // A song with synced lyrics next to it.
+  const album = path.join(media, 'music', 'Band', 'Album');
+  fs.mkdirSync(album, { recursive: true });
+  ff('-f', 'lavfi', '-i', 'sine', '-t', '4', '-c:a', 'libmp3lame', '-metadata', 'title=Song', '-metadata', 'artist=Band', '-metadata', 'album=Album', path.join(album, '01 Song.mp3'));
+  fs.writeFileSync(path.join(album, '01 Song.lrc'), '[ar:Band]\n[00:00.50]First line\n[00:02.00]Second line\n');
   const { createServer } = await import('../src/server.js');
   server = createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -190,4 +203,60 @@ test('unplugged drive keeps items', { skip: !hasFfmpeg && 'ffmpeg not installed'
   assert.equal((await call('/api/libraries/1/items')).data.total, 3);
   const lib = (await call('/api/libraries')).data.find((l) => l.id === 1);
   assert.equal(lib.offline.length, 1);
+});
+
+test('picture subtitles, language preferences, favorites and lyrics', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
+  const lib = (await call('/api/libraries', { method: 'POST', body: { name: 'X', type: 'movies', paths: [path.join(media, 'extras')] } })).data;
+  const mus = (await call('/api/libraries', { method: 'POST', body: { name: 'Music', type: 'music', paths: [path.join(media, 'music')] } })).data;
+  await waitScan();
+  const mv = (await call(`/api/libraries/${lib.id}/items`)).data.items[0];
+  const info = (await call(`/api/items/${mv.id}`)).data;
+  const sub = info.subtitles.find((x) => x.kind === 'burn');
+  assert.ok(sub, 'picture subtitle is offered');
+  assert.equal(sub.language, 'eng');
+
+  // Burned into an adaptive stream: segment 0 at 1 s shows the white box, a stream without it doesn't.
+  const frameAt = async (burn) => {
+    const pb = (await call(`/api/items/${mv.id}/playback?mode=hls&s=b${burn ?? 'n'}${burn !== undefined ? `&burn=${burn}` : ''}`)).data;
+    const master = new TextDecoder().decode((await call(pb.url)).data);
+    const variant = master.split('\n').find((l) => l.startsWith('240/'));
+    const segUrl = `/api/items/${mv.id}/hls/${variant.replace('index.m3u8', '0.ts')}`;
+    const segRes = await call(segUrl);
+    assert.ok(segRes.data instanceof ArrayBuffer, JSON.stringify(segRes.data));
+    const ts = Buffer.from(segRes.data);
+    await call('/api/hls/stop', { method: 'POST', body: { s: `b${burn ?? 'n'}` } });
+    const f = path.join(tmp, `seg-${burn ?? 'n'}.ts`);
+    fs.writeFileSync(f, ts);
+    const raw = execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', f, '-ss', '1', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-']);
+    let white = 0;
+    for (let y = 50; y < 90; y++) for (let x = 50; x < 150; x++) if (raw[y * 320 + x] > 200) white++;
+    return white;
+  };
+  assert.ok((await frameAt(sub.index)) > 3500, 'subtitle drawn into the picture');
+  assert.equal(await frameAt(undefined), 0);
+  // Progressive transcode honours it too, and never stream-copies when burning.
+  const pt = (await call(`/api/items/${mv.id}/playback?burn=${sub.index}`)).data;
+  assert.equal(pt.method, 'transcode');
+  assert.match(pt.url, /burn=0/);
+
+  // Language preferences are stored per user and validated.
+  const prefs = (await call('/api/me/prefs', { method: 'PUT', body: { audioLanguage: 'ENG', subtitleMode: 'bogus' } })).data;
+  assert.deepEqual(prefs, { audioLanguage: 'eng', subtitleLanguage: '', subtitleMode: 'forced' });
+  assert.equal((await call('/api/me')).data.prefs.audioLanguage, 'eng');
+
+  // Favorites: toggle, flag on items, home shelf, library filter.
+  assert.equal((await call(`/api/items/${mv.id}/favorite`, { method: 'PUT', body: { favorite: true } })).data.favorite, true);
+  assert.equal((await call(`/api/items/${mv.id}`)).data.favorite, true);
+  assert.deepEqual((await call('/api/home')).data.favorites.map((f) => f.id), [mv.id]);
+  assert.equal((await call(`/api/libraries/1/items?favorites=1`)).data.total, 0);
+  assert.equal((await call(`/api/libraries/${lib.id}/items?favorites=1`)).data.total, 1);
+  await call(`/api/items/${mv.id}/favorite`, { method: 'PUT', body: { favorite: false } });
+  assert.equal((await call('/api/favorites')).data.items.length, 0);
+
+  // Lyrics from a sidecar .lrc.
+  const artist = (await call(`/api/libraries/${mus.id}/items`)).data.items[0];
+  const track = (await call(`/api/items/${artist.id}/tracks`)).data[0];
+  const ly = (await call(`/api/items/${track.id}/lyrics`)).data;
+  assert.equal(ly.synced, true);
+  assert.deepEqual(ly.lines.map((l) => [l.t, l.text]), [[0.5, 'First line'], [2, 'Second line']]);
 });

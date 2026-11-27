@@ -26,7 +26,7 @@ function createMusic() {
         </div>
         <div class="seek"><span data-r="pos">0:00</span><input type="range" data-r="seek" min="0" max="1000" value="0"><span data-r="dur">0:00</span></div>
       </div>
-      <div class="side"><button class="icon-btn hide-sm" data-a="queue" title="Queue">☰</button><input type="range" class="vol" data-r="vol" min="0" max="1" step="0.02"><button class="icon-btn" data-a="close" title="Stop and close">✕</button></div>`;
+      <div class="side"><button class="icon-btn" data-a="lyrics" title="Lyrics">🎤</button><button class="icon-btn hide-sm" data-a="queue" title="Queue">☰</button><input type="range" class="vol" data-r="vol" min="0" max="1" step="0.02"><button class="icon-btn" data-a="close" title="Stop and close">✕</button></div>`;
     const r = (n) => $(`[data-r="${n}"]`, bar);
     r('vol').value = audio.volume;
     r('vol').oninput = (e) => { audio.volume = Number(e.target.value); localStorage.setItem('silo.volume', audio.volume); };
@@ -39,6 +39,7 @@ function createMusic() {
       if (a === 'prev') prev();
       if (a === 'close') stop();
       if (a === 'queue') toggleQueue();
+      if (a === 'lyrics') toggleLyrics();
       if (a === 'shuffle') { st.shuffle = !st.shuffle; paintModes(); }
       if (a === 'repeat') { st.repeat = { off: 'all', all: 'one', one: 'off' }[st.repeat]; paintModes(); }
       if (e.target.closest('.now') && cur()?.albumId) location.hash = `#/item/${cur().albumId}`;
@@ -88,6 +89,7 @@ function createMusic() {
     r('dur').textContent = fmtTime(t.duration);
     paintModes();
     renderQueue();
+    loadLyrics();
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: t.title, artist: t.artist || '', album: t.album || '',
@@ -136,12 +138,74 @@ function createMusic() {
     if (bar) bar.hidden = true;
     document.body.classList.remove('has-bar');
     $('.queue')?.remove();
+    $('.lyrics')?.remove();
     highlight();
+  }
+
+  // --- lyrics: a sidecar .lrc/.txt or embedded tags. Synced lines follow the song and can be clicked to seek.
+  const ly = { id: null, data: null, line: -1 };
+  async function loadLyrics() {
+    const t = cur();
+    if (!t || ly.id === t.id) return;
+    ly.id = t.id;
+    ly.data = null;
+    ly.line = -1;
+    renderLyrics();
+    try {
+      const data = await api(`/api/items/${t.id}/lyrics`);
+      if (ly.id === t.id) { ly.data = data; renderLyrics(); }
+    } catch { if (ly.id === t.id) { ly.data = { lines: [] }; renderLyrics(); } }
+  }
+  function toggleLyrics() {
+    const el = $('.lyrics');
+    if (el) return el.remove();
+    $('.queue')?.remove();
+    const p = document.createElement('div');
+    p.className = 'lyrics panel';
+    document.body.appendChild(p);
+    renderLyrics();
+  }
+  function renderLyrics() {
+    const el = $('.lyrics');
+    if (!el) return;
+    const t = cur();
+    const head = `<div class="row lhead"><b>${esc(t?.title || 'Lyrics')}</b><span class="spacer"></span><button class="icon-btn" data-close title="Close">✕</button></div>`;
+    if (!ly.data) { el.innerHTML = head + '<div class="spinner" style="margin:30px auto"></div>'; }
+    else if (!ly.data.lines.length) {
+      el.innerHTML = head + '<div class="empty" style="padding:30px 10px">No lyrics for this song.<div class="muted small" style="margin-top:8px">Put an .lrc or .txt file with the same name next to the song, or embed lyrics in its tags.</div></div>';
+    } else {
+      el.innerHTML = head + `<div class="lbody ${ly.data.synced ? 'synced' : ''}">${ly.data.lines.map((l, i) => `<p data-li="${i}">${esc(l.text) || '&nbsp;'}</p>`).join('')}</div>`;
+      ly.line = -1;
+      syncLyrics();
+    }
+    el.onclick = (e) => {
+      if (e.target.closest('[data-close]')) return el.remove();
+      const p = e.target.closest('[data-li]');
+      const line = p && ly.data?.synced ? ly.data.lines[Number(p.dataset.li)] : null;
+      if (line) seekTo(line.t);
+    };
+  }
+  function syncLyrics() {
+    if (!ly.data?.synced) return;
+    const el = $('.lyrics .lbody');
+    if (!el) return;
+    const p = pos() + 0.25;
+    let i = -1;
+    for (let k = 0; k < ly.data.lines.length && ly.data.lines[k].t <= p; k++) i = k;
+    if (i === ly.line) return;
+    ly.line = i;
+    el.querySelector('.on')?.classList.remove('on');
+    const row = i >= 0 ? el.querySelector(`[data-li="${i}"]`) : null;
+    if (row) {
+      row.classList.add('on');
+      el.scrollTo({ top: row.offsetTop - el.clientHeight / 2 + row.clientHeight / 2, behavior: 'smooth' });
+    }
   }
 
   function toggleQueue() {
     const q = $('.queue');
     if (q) return q.remove();
+    $('.lyrics')?.remove();
     const el = document.createElement('div');
     el.className = 'queue panel';
     document.body.appendChild(el);
@@ -179,6 +243,7 @@ function createMusic() {
     const t = cur();
     const p = pos();
     $('[data-r="pos"]', bar).textContent = fmtTime(p);
+    syncLyrics();
     $('[data-r="seek"]', bar).value = t?.duration ? Math.round((p / t.duration) * 1000) : 0;
   });
   audio.addEventListener('play', () => { if (bar) $('[data-r="play"]', bar).textContent = '❚❚'; });

@@ -4,8 +4,10 @@ A self-hosted media server for your movies, TV shows and music. Point it at fold
 
 - **Movies, TV and music libraries** with automatic scanning of local folders and drives
 - **Metadata** from `.nfo` files (written by Jellyfin, Kodi, tinyMediaManager, Radarr/Sonarr), file names, folder artwork (`poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`), embedded music tags and cover art, and optionally [TMDB](https://www.themoviedb.org/) for posters, plots, genres and episode titles
-- **Web player** with resume, seeking, subtitles (embedded text tracks and `.srt`/`.vtt`/`.ass` files next to the video), audio track choice, quality selection, next-episode countdown
-- **Music player** bar with queue, shuffle, repeat, and media keys / lock screen controls
+- **Web player** with resume, seeking, subtitles (embedded text tracks, `.srt`/`.vtt`/`.ass` files next to the video, and Blu-ray/DVD picture subtitles drawn into the video), audio track choice, quality selection, next-episode countdown
+- **Language preferences** per user: pick your audio language and when subtitles should come on, and every video starts with the right tracks
+- **Music player** bar with queue, shuffle, repeat, **synced lyrics**, and media keys / lock screen controls
+- **Favorites**: ♡ any movie, show, album or song; they get a shelf on Home, a page of their own, and a library filter
 - **Playlists** of songs, episodes and movies, and **movie collections** from `.nfo` sets
 - **New files show up on their own**: Silo watches your library folders and scans about 20 seconds after something changes
 - **Cast** to Chromecast (Chrome, Android) or AirPlay (Safari, iPhone), and **copy a stream link** for VLC or any other player
@@ -108,6 +110,7 @@ Music/
     Album/
       cover.jpg                  ← or embedded artwork
       01 - Track.flac            ← tags are read from the file first
+      01 - Track.lrc             ← optional lyrics (synced .lrc or plain .txt)
 ```
 
 A library can have several folders, for example one on each drive.
@@ -159,6 +162,21 @@ Hovering the seek bar shows a thumbnail of that moment, so you can find a scene 
 
 The 🔗 button in the player copies a signed stream link for VLC or another player. It works for 12 hours and only for that title. Cast devices use the same kind of link, so they don't need your sign-in. API clients can also pass `?api_key=<token>` (the token comes from `POST /api/login`).
 
+## Subtitles and languages
+
+Text subtitles (SRT, ASS, WebVTT, embedded or next to the file) are shown by the browser and cost nothing. Blu-ray (PGS) and DVD (VobSub) subtitles are pictures, so Silo draws them into the video while it converts it: picking one switches to the adaptive stream. That takes about as much CPU as any other transcode.
+
+Under **Account → Playback** each user can choose a preferred audio language, a subtitle language, and when subtitles appear:
+
+- **Only when the audio is in another language**: watch an English film in English with no subtitles, but a Japanese one with English subtitles.
+- **Always**, **Only forced subtitles** (the default: signs and foreign-language lines) or **Never**.
+
+The player picks those tracks when a video starts; you can still switch while watching. Files need language tags on their tracks (most rips have them) or a language code in the subtitle file name (`Movie.en.srt`).
+
+## Lyrics
+
+Press 🎤 in the music bar. Silo looks for a `.lrc` or `.txt` file with the same name as the song, then for lyrics embedded in the file's tags. Synced `.lrc` lyrics highlight the current line as the song plays, and clicking a line jumps there.
+
 ## Installing it as an app, and casting
 
 Browsers only offer "Install app" / "Add to Home Screen" (and only allow casting from some devices) when the site is served over **HTTPS**. On your home network the easiest way is a reverse proxy with a certificate, such as Nginx Proxy Manager or Caddy (both run fine as Portainer stacks), or Tailscale's `tailscale serve`. Over plain `http://192.168.x.x:8096` everything else still works.
@@ -177,7 +195,7 @@ Everything Silo knows (users, libraries, watch progress, playlists) lives in one
 
 ## Not in this version yet
 
-Burned-in image subtitles (PGS/VobSub), native mobile/TV apps, and DLNA. The API is plain JSON under `/api`, so clients can be added later.
+Native mobile/TV apps, DLNA, and intro skipping. The API is plain JSON under `/api`, so clients can be added later.
 
 ## Third-party code
 
