@@ -7,6 +7,7 @@ import {
   parseMovie, parseEpisode, parseTitleYear, parseTrackFile, parseIndex, sortTitle, yearFrom, cleanTitle,
 } from './parse.js';
 import { enrichLibrary } from './metadata.js';
+import { readNfo, nfoFields, clearNfoCache } from './nfo.js';
 
 /** Library id -> folders that were unreachable at the last scan. */
 export const offlineRoots = new Map();
@@ -116,9 +117,11 @@ function addMovie(lib, root, file, st, info) {
   const poster = findImage(dir, [`${base}-poster`, base, ...(ownFolder ? ['poster', 'folder', 'cover', 'movie'] : [])]);
   const backdrop = findImage(dir, [`${base}-fanart`, `${base}-backdrop`, ...(ownFolder ? ['fanart', 'backdrop', 'background'] : [])]);
   const t = info.tags.title && !info.tags.title.match(/\.(mkv|mp4|avi)$/i) && !title ? info.tags.title : title;
+  const nfo = nfoFields(readNfo([path.join(dir, `${base}.nfo`), ownFolder ? path.join(dir, 'movie.nfo') : null]));
+  const finalTitle = nfo.title || t;
   return upsert(lib.id, `file:${file}`, {
-    type: 'movie', parent_id: null, title: t, sort_title: sortTitle(t), year: year || yearFrom(info.tags.date),
-    poster, backdrop, ...fileFields(file, st, info),
+    type: 'movie', parent_id: null, title: finalTitle, sort_title: sortTitle(finalTitle), year: year || yearFrom(info.tags.date),
+    poster, backdrop, ...fileFields(file, st, info), ...nfo,
   });
 }
 
@@ -135,8 +138,11 @@ function addEpisode(lib, root, file, st, info) {
     seriesName = ep.series || cleanTitle(path.basename(file, path.extname(file)));
   }
   const seriesKey = `series:${(seriesDir || seriesName).toLowerCase()}`;
+  const showNfo = nfoFields(seriesDir ? readNfo([path.join(seriesDir, 'tvshow.nfo')]) : null);
+  if (showNfo.title) seriesName = showNfo.title;
   const seriesId = upsert(lib.id, seriesKey, {
-    type: 'series', parent_id: null, title: seriesName, sort_title: sortTitle(seriesName), year: seriesYear,
+    ...showNfo,
+    type: 'series', parent_id: null, title: seriesName, sort_title: sortTitle(seriesName), year: showNfo.year || seriesYear,
     path: seriesDir,
     poster: seriesDir ? findImage(seriesDir, ['poster', 'folder', 'cover', 'show']) : null,
     backdrop: seriesDir ? findImage(seriesDir, ['fanart', 'backdrop', 'background']) : null,
@@ -152,13 +158,15 @@ function addEpisode(lib, root, file, st, info) {
       || (seasonDir !== seriesDir && seasonDir !== root ? findImage(seasonDir, ['poster', 'folder', 'cover']) : null),
   });
   const base = path.basename(file, path.extname(file));
-  const epTitle = ep.title || (ep.episode != null ? `Episode ${ep.episode}` : cleanTitle(base));
+  const epNfo = nfoFields(readNfo([path.join(path.dirname(file), `${base}.nfo`)]));
+  const epTitle = epNfo.title || ep.title || (ep.episode != null ? `Episode ${ep.episode}` : cleanTitle(base));
   return upsert(lib.id, `file:${file}`, {
     type: 'episode', parent_id: seasonId, title: epTitle,
     sort_title: `${String(sn).padStart(4, '0')}-${String(ep.episode ?? 9999).padStart(5, '0')}`,
     index_number: ep.episode, parent_index: sn, year: yearFrom(info.tags.date),
     poster: findImage(path.dirname(file), [`${base}-thumb`, base]),
     ...fileFields(file, st, info),
+    ...epNfo, title: epTitle,
   });
 }
 
@@ -207,6 +215,7 @@ export async function scanLibrary(libraryId) {
   const [exts, handler] = HANDLERS[lib.type];
   const roots = JSON.parse(lib.paths);
   dirCache.clear();
+  clearNfoCache();
   const files = [];
   // An unplugged external drive usually leaves an empty or missing folder behind. Treat that as
   // offline and keep its items (and everyone's watch history) instead of deleting them.

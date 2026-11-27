@@ -215,6 +215,21 @@ function ffmpegToFile(args, out) {
   });
 }
 
+/** Run at most `n` jobs at once; the rest wait in order. */
+function limiter(n) {
+  let running = 0;
+  const waiting = [];
+  const next = () => {
+    if (running >= n || !waiting.length) return;
+    running++;
+    const { fn, resolve, reject } = waiting.shift();
+    fn().then(resolve, reject).finally(() => { running--; next(); });
+  };
+  return (fn) => new Promise((resolve, reject) => { waiting.push({ fn, resolve, reject }); next(); });
+}
+// A library grid can request hundreds of posters at once; keep artwork work from swamping the CPU.
+const imageJob = limiter(Number(process.env.SILO_IMAGE_JOBS || 3));
+
 const inflight = new Map();
 function once(key, fn) {
   if (!inflight.has(key)) inflight.set(key, fn().finally(() => inflight.delete(key)));
@@ -249,7 +264,7 @@ async function resized(src, width) {
   const out = path.join(cacheDir('img'), `${hashName(src, st.mtimeMs, width)}.jpg`);
   if (fs.existsSync(out)) return out;
   try {
-    return await once(out, () => ffmpegToFile(['-i', src, '-vf', `scale='min(${width},iw)':-2`, '-frames:v', '1', '-q:v', '3'], out));
+    return await once(out, () => imageJob(() => ffmpegToFile(['-i', src, '-vf', `scale='min(${width},iw)':-2`, '-frames:v', '1', '-q:v', '3'], out)));
   } catch {
     return src;
   }
@@ -259,7 +274,7 @@ async function embeddedCover(item, file) {
   const out = path.join(cacheDir('img'), `cover-${hashName(file)}.jpg`);
   if (fs.existsSync(out)) return out;
   try {
-    return await once(out, () => ffmpegToFile(['-i', file, '-an', '-map', '0:v:0', '-frames:v', '1', '-q:v', '2'], out));
+    return await once(out, () => imageJob(() => ffmpegToFile(['-i', file, '-an', '-map', '0:v:0', '-frames:v', '1', '-q:v', '2'], out)));
   } catch { return null; }
 }
 
@@ -269,7 +284,7 @@ async function frameThumb(item) {
   if (fs.existsSync(out)) return out;
   const at = item.duration ? Math.min(item.duration * 0.15, 600) : 10;
   try {
-    return await once(out, () => ffmpegToFile(['-ss', String(at), '-i', item.path, '-frames:v', '1', '-vf', "scale='min(640,iw)':-2", '-q:v', '3'], out));
+    return await once(out, () => imageJob(() => ffmpegToFile(['-ss', String(at), '-i', item.path, '-frames:v', '1', '-vf', "scale='min(640,iw)':-2", '-q:v', '3'], out)));
   } catch { return null; }
 }
 

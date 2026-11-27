@@ -20,7 +20,7 @@ services:
     environment:
       - TZ=${TZ:-UTC}
       - TMDB_API_KEY=${TMDB_API_KEY:-}
-      - SILO_SCAN_INTERVAL_MINUTES=${SILO_SCAN_INTERVAL_MINUTES:-360}
+      - SILO_SCAN_INTERVAL_MINUTES=${SILO_SCAN_INTERVAL_MINUTES:-60}
       - SILO_VIDEO_ENCODER=${SILO_VIDEO_ENCODER:-libx264}
     user: "${PUID:-1000}:${PGID:-1000}"
     volumes:

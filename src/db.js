@@ -81,6 +81,10 @@ export const db = new DatabaseSync(path.join(config.dataDir, 'silo.db'));
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 db.exec(SCHEMA);
 
+// Migrations for databases created by older versions.
+const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+if (!userCols.includes('library_ids')) db.exec('ALTER TABLE users ADD COLUMN library_ids TEXT'); // JSON array, NULL = all libraries
+
 const stmtCache = new Map();
 /** Cached prepared statement. */
 export function q(sql) {

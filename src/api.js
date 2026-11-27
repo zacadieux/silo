@@ -82,9 +82,19 @@ function leafCounts(item, userId) {
             LEFT JOIN progress p ON p.item_id = x.id AND p.user_id = ?`).get(item.id, userId);
 }
 
-function getItem(id) {
+function canSee(user, libraryId) {
+  return !user || !user.libraries || user.libraries.includes(Number(libraryId));
+}
+
+/** SQL fragment limiting rows to the libraries this user may see. Ids are integers, so inlining is safe. */
+function libSql(user, col = 'library_id') {
+  if (!user?.libraries) return '';
+  return user.libraries.length ? ` AND ${col} IN (${user.libraries.map(Number).join(',')})` : ' AND 0';
+}
+
+function getItem(id, user) {
   const item = q('SELECT * FROM items WHERE id = ?').get(Number(id));
-  if (!item) throw httpError(404, 'Item not found');
+  if (!item || !canSee(user, item.library_id)) throw httpError(404, 'Item not found');
   return item;
 }
 
@@ -139,7 +149,7 @@ export function matchRoute(method, pathname) {
 
 // --- auth / setup
 
-route('GET', '/api/status', () => ({ name: 'Silo', version: '0.1.0', setupRequired: userCount() === 0 }), { auth: false });
+route('GET', '/api/status', () => ({ name: 'Silo', version: '0.2.0', setupRequired: userCount() === 0 }), { auth: false });
 
 route('POST', '/api/setup', ({ body, req, res }) => {
   if (userCount() > 0) throw httpError(403, 'Setup is already complete');
@@ -149,12 +159,37 @@ route('POST', '/api/setup', ({ body, req, res }) => {
   return { ok: true, token };
 }, { auth: false });
 
+// Failed sign-ins per client address. 10 failures lock that address out for 15 minutes.
+const loginFailures = new Map();
+const LOGIN_WINDOW = 15 * 60_000;
+function clientIp(req) {
+  if (config.trustProxy) {
+    const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (fwd) return fwd;
+  }
+  return req.socket.remoteAddress || 'unknown';
+}
+
 route('POST', '/api/login', async ({ body, req, res }) => {
+  const ip = clientIp(req);
+  const now = Date.now();
+  const rec = loginFailures.get(ip);
+  if (rec && now - rec.first > LOGIN_WINDOW) loginFailures.delete(ip);
+  const fails = loginFailures.get(ip);
+  if (fails && fails.count >= 10) {
+    const mins = Math.ceil((LOGIN_WINDOW - (now - fails.first)) / 60_000);
+    throw httpError(429, `Too many failed sign-ins. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`);
+  }
   const u = q('SELECT * FROM users WHERE username = ?').get(String(body.username || '').trim());
   if (!u || !verifyPassword(String(body.password || ''), u.password_hash)) {
+    const f = loginFailures.get(ip) || { count: 0, first: now };
+    f.count++;
+    loginFailures.set(ip, f);
+    if (loginFailures.size > 10_000) loginFailures.clear();
     await new Promise((r) => setTimeout(r, 400));
     throw httpError(401, 'Wrong username or password');
   }
+  loginFailures.delete(ip);
   const token = createSession(u.id);
   res.setHeader('Set-Cookie', sessionCookie(token, req));
   return { ok: true, token };
@@ -186,7 +221,7 @@ function libOut(l) {
   return { id: l.id, name: l.name, type: l.type, paths: JSON.parse(l.paths), offline: offlineRoots.get(l.id) || [], lastScan: l.last_scan, topType, counts };
 }
 
-route('GET', '/api/libraries', ({ user }) => q('SELECT * FROM libraries ORDER BY name').all().map((l) => {
+route('GET', '/api/libraries', ({ user }) => q('SELECT * FROM libraries ORDER BY name').all().filter((l) => canSee(user, l.id)).map((l) => {
   const o = libOut(l);
   if (!user.isAdmin) delete o.paths;
   return o;
@@ -236,7 +271,7 @@ route('DELETE', '/api/libraries/:id', ({ params }) => {
 
 route('POST', '/api/libraries/:id/scan', ({ params }) => { queueScan([Number(params.id)]); return { ok: true }; }, { admin: true });
 route('POST', '/api/scan', () => { queueScan(q('SELECT id FROM libraries').all().map((r) => r.id)); return { ok: true }; }, { admin: true });
-route('GET', '/api/scan/status', () => ({ ...scanState, queue: [...scanState.queue] }));
+route('GET', '/api/scan/status', () => ({ ...scanState, queue: [...scanState.queue] }), { admin: true });
 
 const SORTS = {
   title: 'sort_title COLLATE NOCASE ASC',
@@ -248,7 +283,7 @@ const SORTS = {
 
 route('GET', '/api/libraries/:id/items', ({ params, url, user }) => {
   const lib = q('SELECT * FROM libraries WHERE id = ?').get(Number(params.id));
-  if (!lib) throw httpError(404, 'Library not found');
+  if (!lib || !canSee(user, lib.id)) throw httpError(404, 'Library not found');
   const defType = { movies: 'movie', tv: 'series', music: 'artist' }[lib.type];
   const allowed = { movies: ['movie'], tv: ['series', 'episode'], music: ['artist', 'album', 'track'] }[lib.type];
   const type = allowed.includes(url.searchParams.get('type')) ? url.searchParams.get('type') : defType;
@@ -261,15 +296,36 @@ route('GET', '/api/libraries/:id/items', ({ params, url, user }) => {
   const args = [lib.id, type];
   if (filter) { where.push('title LIKE ?'); args.push(`%${filter}%`); }
   if (genre) { where.push('genres LIKE ?'); args.push(`%${genre}%`); }
+  const watched = url.searchParams.get('watched');
+  if (watched === 'unwatched' || watched === 'watched') {
+    const playedLeaf = type === 'series'
+      ? `NOT EXISTS (SELECT 1 FROM items se JOIN items e ON e.parent_id = se.id LEFT JOIN progress p ON p.item_id = e.id AND p.user_id = ?
+           WHERE se.parent_id = items.id AND COALESCE(p.played, 0) = 0)`
+      : type === 'artist' || type === 'album' ? null
+        : 'EXISTS (SELECT 1 FROM progress p WHERE p.item_id = items.id AND p.user_id = ? AND p.played = 1)';
+    if (playedLeaf) { where.push(watched === 'watched' ? playedLeaf : `NOT ${playedLeaf}`); args.push(user.id); }
+  }
   const total = q(`SELECT COUNT(*) AS n FROM items WHERE ${where.join(' AND ')}`).get(...args).n;
   const rows = q(`SELECT * FROM items WHERE ${where.join(' AND ')} ORDER BY ${sort} LIMIT ? OFFSET ?`).all(...args, limit, offset);
   return { total, items: rows.map((r) => serialize(r, user)) };
 });
 
+route('GET', '/api/libraries/:id/genres', ({ params, user }) => {
+  if (!canSee(user, params.id)) throw httpError(404, 'Library not found');
+  const counts = new Map();
+  for (const r of q("SELECT genres FROM items WHERE library_id = ? AND genres IS NOT NULL AND type IN ('movie','series','album')").all(Number(params.id))) {
+    for (const g of r.genres.split(/[,;/]\s*/)) {
+      const t = g.trim();
+      if (t) counts.set(t, (counts.get(t) || 0) + 1);
+    }
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([name, count]) => ({ name, count }));
+});
+
 // --- items
 
 route('GET', '/api/items/:id', ({ params, user }) => {
-  const item = getItem(params.id);
+  const item = getItem(params.id, user);
   const out = serialize(item, user, { detail: true });
   out.ancestors = ancestors(item).map((a) => ({ id: a.id, type: a.type, title: a.title }));
   out.library = (() => { const l = q('SELECT id, name, type FROM libraries WHERE id = ?').get(item.library_id); return l && { ...l }; })();
@@ -291,7 +347,7 @@ route('GET', '/api/items/:id', ({ params, user }) => {
 });
 
 route('GET', '/api/items/:id/tracks', ({ params, user }) => {
-  const item = getItem(params.id);
+  const item = getItem(params.id, user);
   return leaves(item).filter((l) => l.type === 'track').map((t) => {
     const o = serialize(t, user, { detail: true });
     const album = q('SELECT id, title FROM items WHERE id = ?').get(t.parent_id);
@@ -302,7 +358,7 @@ route('GET', '/api/items/:id/tracks', ({ params, user }) => {
 });
 
 route('POST', '/api/items/:id/progress', ({ params, body, user }) => {
-  const item = getItem(params.id);
+  const item = getItem(params.id, user);
   if (!PLAYABLE.has(item.type)) throw httpError(400, 'Not playable');
   const pos = Math.max(0, Number(body.position) || 0);
   // Mark watched when past 90% (or within 2 minutes of the end for long video).
@@ -320,7 +376,7 @@ route('POST', '/api/items/:id/progress', ({ params, body, user }) => {
 });
 
 route('POST', '/api/items/:id/played', ({ params, body, user }) => {
-  const item = getItem(params.id);
+  const item = getItem(params.id, user);
   const played = body.played === false ? 0 : 1;
   tx(() => {
     for (const leaf of leaves(item)) {
@@ -332,28 +388,29 @@ route('POST', '/api/items/:id/played', ({ params, body, user }) => {
   return { ok: true };
 });
 
-route('POST', '/api/items/:id/refresh', async ({ params }) => {
-  const item = getItem(params.id);
+route('POST', '/api/items/:id/refresh', async ({ user, params }) => {
+  const item = getItem(params.id, user);
   if (!tmdbKey()) throw httpError(400, 'Add a TMDB API key in Settings first');
   await refreshItem(item);
   return { ok: true };
 }, { admin: true });
 
-route('GET', '/api/items/:id/image', async ({ params, url, req, res }) => {
-  const item = getItem(params.id);
+route('GET', '/api/items/:id/image', async ({ user, params, url, req, res }) => {
+  const item = getItem(params.id, user);
   const file = await imageFor(item, url.searchParams.get('type') === 'backdrop' ? 'backdrop' : 'poster', url.searchParams.get('w'));
   if (!file) { res.writeHead(404, { 'Cache-Control': 'private, max-age=600' }); res.end(); return; }
   sendFile(req, res, file, { cache: 'private, max-age=86400' });
 });
 
-route('GET', '/api/items/:id/stream', ({ params, req, res }) => {
-  const item = getItem(params.id);
+route('GET', '/api/items/:id/stream', ({ user, params, url, req, res }) => {
+  const item = getItem(params.id, user);
   if (!PLAYABLE.has(item.type)) throw httpError(400, 'Not playable');
+  if (url.searchParams.get('download')) res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(item.path))}`);
   sendFile(req, res, item.path, { cache: 'private, no-transform' });
 });
 
-route('GET', '/api/items/:id/transcode', ({ params, url, req, res }) => {
-  const item = getItem(params.id);
+route('GET', '/api/items/:id/transcode', ({ user, params, url, req, res }) => {
+  const item = getItem(params.id, user);
   if (item.type === 'track') return transcodeAudio(req, res, item, { start: url.searchParams.get('start'), bitrate: url.searchParams.get('bitrate') });
   if (!PLAYABLE.has(item.type)) throw httpError(400, 'Not playable');
   transcodeVideo(req, res, item, {
@@ -365,8 +422,8 @@ route('GET', '/api/items/:id/transcode', ({ params, url, req, res }) => {
 });
 
 // Tells the player which URL to load for a given start time and how far into the file it begins.
-route('GET', '/api/items/:id/playback', async ({ params, url }) => {
-  const item = getItem(params.id);
+route('GET', '/api/items/:id/playback', async ({ user, params, url }) => {
+  const item = getItem(params.id, user);
   if (!PLAYABLE.has(item.type)) throw httpError(400, 'Not playable');
   const start = Math.max(0, Number(url.searchParams.get('start')) || 0);
   const mode = url.searchParams.get('mode') || 'auto';
@@ -387,8 +444,8 @@ route('GET', '/api/items/:id/playback', async ({ params, url }) => {
   return { method: copy ? 'remux' : 'transcode', url: `${base}/transcode?${qs}`, offset, seekable: false, mime: 'video/mp4' };
 });
 
-route('GET', '/api/items/:id/subtitles/:kind/:index', async ({ params, req, res }) => {
-  const item = getItem(params.id);
+route('GET', '/api/items/:id/subtitles/:kind/:index', async ({ user, params, req, res }) => {
+  const item = getItem(params.id, user);
   const file = await subtitleFile(item, params.kind === 'external' ? 'external' : 'embedded', parseInt(params.index, 10));
   if (!file) throw httpError(404, 'Subtitle not found');
   sendFile(req, res, file, { type: 'text/vtt; charset=utf-8' });
@@ -398,12 +455,12 @@ route('GET', '/api/items/:id/subtitles/:kind/:index', async ({ params, req, res 
 
 route('GET', '/api/home', ({ user }) => {
   const resume = q(`SELECT i.* FROM progress p JOIN items i ON i.id = p.item_id
-                    WHERE p.user_id = ? AND p.played = 0 AND p.position > 30 AND i.type IN ('movie','episode')
+                    WHERE p.user_id = ? AND p.played = 0 AND p.position > 30 AND i.type IN ('movie','episode')${libSql(user, 'i.library_id')}
                     ORDER BY p.updated_at DESC LIMIT 20`).all(user.id);
   // Next up: for series watched recently, the episode after the last one finished.
   const recentSeries = q(`SELECT s.parent_id AS series_id, MAX(p.updated_at) AS t, MAX(e.sort_title) AS last
                           FROM progress p JOIN items e ON e.id = p.item_id JOIN items s ON s.id = e.parent_id
-                          WHERE p.user_id = ? AND p.played = 1 AND e.type = 'episode'
+                          WHERE p.user_id = ? AND p.played = 1 AND e.type = 'episode'${libSql(user, 'e.library_id')}
                           GROUP BY s.parent_id ORDER BY t DESC LIMIT 20`).all(user.id);
   const resumeIds = new Set(resume.map((r) => r.id));
   const nextUp = [];
@@ -412,7 +469,7 @@ route('GET', '/api/home', ({ user }) => {
                  WHERE s.parent_id = ? AND e.sort_title > ? AND COALESCE(p.played, 0) = 0 ORDER BY e.sort_title LIMIT 1`).get(user.id, r.series_id, r.last);
     if (n && !resumeIds.has(n.id)) nextUp.push(n);
   }
-  const libs = q('SELECT * FROM libraries ORDER BY name').all().map((l) => {
+  const libs = q('SELECT * FROM libraries ORDER BY name').all().filter((l) => canSee(user, l.id)).map((l) => {
     const type = { movies: 'movie', tv: 'episode', music: 'album' }[l.type];
     const rows = l.type === 'tv'
       // One entry per series, newest episode first.
@@ -434,7 +491,7 @@ route('GET', '/api/search', ({ url, user }) => {
   if (term.length < 1) return { results: [] };
   const like = `%${term}%`;
   const rows = q(`SELECT * FROM items WHERE type IN ('movie','series','episode','artist','album','track')
-                  AND (title LIKE ? OR artist LIKE ?)
+                  AND (title LIKE ? OR artist LIKE ?)${libSql(user)}
                   ORDER BY CASE WHEN title LIKE ? THEN 0 ELSE 1 END,
                            CASE type WHEN 'movie' THEN 0 WHEN 'series' THEN 0 WHEN 'artist' THEN 1 WHEN 'album' THEN 2 ELSE 3 END, sort_title
                   LIMIT 80`).all(like, like, `${term}%`);
@@ -449,10 +506,17 @@ route('GET', '/api/search', ({ url, user }) => {
 
 // --- users (admin)
 
-route('GET', '/api/users', () => q('SELECT id, username, is_admin, created_at FROM users ORDER BY username').all()
-  .map((u) => ({ id: u.id, username: u.username, isAdmin: !!u.is_admin, createdAt: u.created_at })), { admin: true });
+const parseLibIds = (v) => { try { return v ? JSON.parse(v) : null; } catch { return []; } };
+function normLibIds(v) {
+  if (v === null || v === undefined || v === 'all') return null;
+  if (!Array.isArray(v)) throw httpError(400, 'libraryIds must be a list or null');
+  return v.map(Number).filter(Number.isInteger);
+}
 
-route('POST', '/api/users', ({ body }) => ({ id: createUser(body.username, body.password, !!body.isAdmin) }), { admin: true });
+route('GET', '/api/users', () => q('SELECT id, username, is_admin, created_at, library_ids FROM users ORDER BY username').all()
+  .map((u) => ({ id: u.id, username: u.username, isAdmin: !!u.is_admin, createdAt: u.created_at, libraryIds: parseLibIds(u.library_ids) })), { admin: true });
+
+route('POST', '/api/users', ({ body }) => ({ id: createUser(body.username, body.password, !!body.isAdmin, normLibIds(body.libraryIds)) }), { admin: true });
 
 route('PUT', '/api/users/:id', ({ params, body, user }) => {
   const id = Number(params.id);
@@ -462,6 +526,10 @@ route('PUT', '/api/users/:id', ({ params, body, user }) => {
     if (String(body.password).length < 4) throw httpError(400, 'Password must be at least 4 characters');
     q('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(String(body.password)), id);
     if (id !== user.id) q('DELETE FROM sessions WHERE user_id = ?').run(id);
+  }
+  if (body.libraryIds !== undefined) {
+    const ids = normLibIds(body.libraryIds);
+    q('UPDATE users SET library_ids = ? WHERE id = ?').run(ids ? JSON.stringify(ids) : null, id);
   }
   if (body.isAdmin !== undefined) {
     if (id === user.id && !body.isAdmin) throw httpError(400, "You can't remove your own admin rights");

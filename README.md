@@ -3,11 +3,11 @@
 A self-hosted media server for your movies, TV shows and music. Point it at folders (including external hard drives), and it scans them, pulls artwork and details, and streams everything to any browser on your network: direct play when the browser can handle the file, and on-the-fly ffmpeg transcoding when it can't.
 
 - **Movies, TV and music libraries** with automatic scanning of local folders and drives
-- **Metadata** from file names, folder artwork (`poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`), embedded music tags and cover art, and optionally [TMDB](https://www.themoviedb.org/) for posters, plots, genres and episode titles
+- **Metadata** from `.nfo` files (written by Jellyfin, Kodi, tinyMediaManager, Radarr/Sonarr), file names, folder artwork (`poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`), embedded music tags and cover art, and optionally [TMDB](https://www.themoviedb.org/) for posters, plots, genres and episode titles
 - **Web player** with resume, seeking, subtitles (embedded text tracks and `.srt`/`.vtt`/`.ass` files next to the video), audio track choice, quality selection, next-episode countdown
 - **Music player** bar with queue, shuffle, repeat, and media keys / lock screen controls
 - **Streaming**: direct play with HTTP range requests, remuxing (copy the video, convert audio/container) and full transcoding to H.264/AAC, with optional Intel/AMD (VAAPI) or NVIDIA hardware encoding
-- **Accounts**: an admin plus as many users as you like, each with their own watch history and "continue watching"
+- **Accounts**: an admin plus as many users as you like, each with their own watch history and "continue watching". Admins can limit a user to certain libraries (for example a kids account that only sees Kids Movies)
 - **Safe with external drives**: if a drive is unplugged when a scan runs, Silo marks the folder offline and keeps its items and watch history instead of deleting them
 - **Small**: Node.js 22, built-in SQLite, ffmpeg. No other dependencies.
 
@@ -107,6 +107,8 @@ Music/
 
 A library can have several folders, for example one on each drive.
 
+If you're coming from Jellyfin, Kodi or Plex with a metadata manager, Silo reads the `.nfo` files next to your media (`Movie (Year).nfo` or `movie.nfo`, `tvshow.nfo`, and one per episode) for titles, plots, genres and ratings. A movie or show with a plot in its NFO skips the online lookup.
+
 ## Configuration
 
 All settings are environment variables:
@@ -117,11 +119,13 @@ All settings are environment variables:
 | `SILO_DATA_DIR` | `/config` in Docker, `./data` otherwise | Database and caches |
 | `SILO_MEDIA_ROOT` | `/media` | Where the folder picker starts |
 | `TMDB_API_KEY` | | TMDB v3 key or v4 read token. Can also be set in Dashboard > Settings |
-| `SILO_SCAN_INTERVAL_MINUTES` | `360` | Automatic rescans; `0` turns them off. Silo also scans 5 s after starting |
+| `SILO_SCAN_INTERVAL_MINUTES` | `60` | Automatic rescans; `0` turns them off. Silo also scans 5 s after starting |
 | `SILO_MAX_TRANSCODES` | `4` | Concurrent ffmpeg streams |
 | `SILO_VIDEO_ENCODER` | `libx264` | `h264_vaapi` (Intel/AMD, pass `/dev/dri`), `h264_nvenc` (NVIDIA, needs the NVIDIA container toolkit), `h264_qsv` |
 | `SILO_VAAPI_DEVICE` | `/dev/dri/renderD128` | Render node for VAAPI |
 | `SILO_SESSION_DAYS` | `30` | How long sign-ins last |
+| `SILO_TRUST_PROXY` | off | Set to `1` behind a reverse proxy so the sign-in limit (10 failures per 15 minutes per address) sees real client addresses |
+| `SILO_IMAGE_JOBS` | `3` | How many artwork thumbnails ffmpeg makes at once |
 
 ## Running without Docker
 
@@ -152,4 +156,4 @@ Stream URLs accept `?api_key=<token>` so you can open them in VLC or another pla
 
 ## Not in this version yet
 
-Per-user library restrictions, burned-in image subtitles (PGS/VobSub), HLS adaptive bitrate, playlists, native mobile/TV apps, and DLNA. The API is plain JSON under `/api`, so clients can be added later.
+Burned-in image subtitles (PGS/VobSub), HLS adaptive bitrate, playlists, native mobile/TV apps, and DLNA. The API is plain JSON under `/api`, so clients can be added later.

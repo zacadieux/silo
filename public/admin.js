@@ -150,29 +150,45 @@ async function librariesTab(el, ctx) {
   }
 }
 
+function accessPicker(libs, ids) {
+  const all = ids === null || ids === undefined;
+  return `<div class="field">Libraries this user can see</div>
+    <label class="check" style="margin-bottom:8px"><input type="checkbox" name="all" ${all ? 'checked' : ''}> All libraries, including ones added later</label>
+    <div data-r="libs" style="display:grid;gap:6px;margin:0 0 16px 26px;${all ? 'opacity:.45;pointer-events:none' : ''}">
+      ${libs.map((l) => `<label class="check"><input type="checkbox" name="lib" value="${l.id}" ${all || ids.includes(l.id) ? 'checked' : ''}> ${esc(l.name)}</label>`).join('')}</div>`;
+}
+function wireAccess(form) {
+  const box = $('[data-r="libs"]', form);
+  form.all.onchange = () => { box.style.opacity = form.all.checked ? '.45' : ''; box.style.pointerEvents = form.all.checked ? 'none' : ''; };
+  return () => (form.all.checked ? null : [...form.querySelectorAll('input[name=lib]:checked')].map((i) => Number(i.value)));
+}
+
 async function usersTab(el) {
-  const [users, me] = await Promise.all([api('/api/users'), api('/api/me')]);
+  const [users, me, libs] = await Promise.all([api('/api/users'), api('/api/me'), api('/api/libraries')]);
+  const libNames = (ids) => (ids === null ? 'All' : ids.map((id) => libs.find((l) => l.id === id)?.name).filter(Boolean).join(', ') || 'None');
   el.innerHTML = `<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add user</button></div>
-    <table class="list"><thead><tr><th>User</th><th>Role</th><th>Created</th><th></th></tr></thead><tbody>
-    ${users.map((u) => `<tr><td><b>${esc(u.username)}</b>${u.id === me.id ? ' <span class="badge">you</span>' : ''}</td><td>${u.isAdmin ? 'Admin' : 'User'}</td><td class="small">${new Date(u.createdAt).toLocaleDateString()}</td>
-      <td style="white-space:nowrap;text-align:right"><button class="btn sm" data-pw="${u.id}">Reset password</button>
+    <table class="list"><thead><tr><th>User</th><th>Role</th><th>Libraries</th><th>Created</th><th></th></tr></thead><tbody>
+    ${users.map((u) => `<tr><td><b>${esc(u.username)}</b>${u.id === me.id ? ' <span class="badge">you</span>' : ''}</td><td>${u.isAdmin ? 'Admin' : 'User'}</td><td class="small">${u.isAdmin ? 'All' : esc(libNames(u.libraryIds))}</td><td class="small">${new Date(u.createdAt).toLocaleDateString()}</td>
+      <td style="white-space:nowrap;text-align:right">${u.isAdmin ? '' : `<button class="btn sm" data-access="${u.id}">Access</button> `}<button class="btn sm" data-pw="${u.id}">Reset password</button>
       ${u.id !== me.id ? `<button class="btn sm" data-role="${u.id}">${u.isAdmin ? 'Make user' : 'Make admin'}</button> <button class="btn sm danger" data-del="${u.id}">Delete</button>` : ''}</td></tr>`).join('')}
     </tbody></table>`;
   el.onclick = async (e) => {
     const t = e.target.closest('button');
     if (!t) return;
-    const u = users.find((x) => x.id === Number(t.dataset.pw || t.dataset.role || t.dataset.del));
+    const u = users.find((x) => x.id === Number(t.dataset.pw || t.dataset.role || t.dataset.del || t.dataset.access));
     try {
       if (t.dataset.a === 'add') {
         const m = modal(`<h3>Add user</h3><form><label class="field">Username<input type="text" name="username" required></label>
           <label class="field">Password<input type="password" name="password" required autocomplete="new-password"></label>
           <label class="check" style="margin-bottom:16px"><input type="checkbox" name="admin"> Administrator (can manage libraries and users)</label>
+          ${accessPicker(libs, null)}
           <div class="row"><span class="spacer"></span><button type="button" class="btn" data-x>Cancel</button><button class="btn primary">Add</button></div></form>`);
         $('[data-x]', m.el).onclick = m.close;
+        const getIds = wireAccess($('form', m.el));
         $('form', m.el).onsubmit = async (ev) => {
           ev.preventDefault();
           const f = ev.target;
-          try { await api('/api/users', { method: 'POST', body: { username: f.username.value, password: f.password.value, isAdmin: f.admin.checked } }); m.close(); usersTab(el); } catch (err) { toast(err.message, true); }
+          try { await api('/api/users', { method: 'POST', body: { username: f.username.value, password: f.password.value, isAdmin: f.admin.checked, libraryIds: getIds() } }); m.close(); usersTab(el); } catch (err) { toast(err.message, true); }
         };
       }
       if (t.dataset.pw) {
@@ -182,6 +198,16 @@ async function usersTab(el) {
         $('form', m.el).onsubmit = async (ev) => {
           ev.preventDefault();
           try { await api(`/api/users/${u.id}`, { method: 'PUT', body: { password: ev.target.password.value } }); m.close(); toast('Password updated'); } catch (err) { toast(err.message, true); }
+        };
+      }
+      if (t.dataset.access) {
+        const m = modal(`<h3>Library access for ${esc(u.username)}</h3><form>${accessPicker(libs, u.libraryIds)}
+          <div class="row"><span class="spacer"></span><button type="button" class="btn" data-x>Cancel</button><button class="btn primary">Save</button></div></form>`);
+        $('[data-x]', m.el).onclick = m.close;
+        const getIds = wireAccess($('form', m.el));
+        $('form', m.el).onsubmit = async (ev) => {
+          ev.preventDefault();
+          try { await api(`/api/users/${u.id}`, { method: 'PUT', body: { libraryIds: getIds() } }); m.close(); toast('Access updated'); usersTab(el); } catch (err) { toast(err.message, true); }
         };
       }
       if (t.dataset.role) { await api(`/api/users/${u.id}`, { method: 'PUT', body: { isAdmin: !u.isAdmin } }); usersTab(el); }

@@ -22,13 +22,13 @@ export function userCount() {
   return q('SELECT COUNT(*) AS n FROM users').get().n;
 }
 
-export function createUser(username, password, isAdmin = false) {
+export function createUser(username, password, isAdmin = false, libraryIds = null) {
   username = String(username || '').trim();
   if (!/^[\w.@-]{1,64}$/.test(username)) throw httpError(400, 'Username may contain letters, numbers and . _ @ - (max 64)');
   if (!password || String(password).length < 4) throw httpError(400, 'Password must be at least 4 characters');
   if (q('SELECT 1 FROM users WHERE username = ?').get(username)) throw httpError(409, 'That username is taken');
-  const r = q('INSERT INTO users (username, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?)')
-    .run(username, hashPassword(String(password)), isAdmin ? 1 : 0, Date.now());
+  const r = q('INSERT INTO users (username, password_hash, is_admin, created_at, library_ids) VALUES (?, ?, ?, ?, ?)')
+    .run(username, hashPassword(String(password)), isAdmin ? 1 : 0, Date.now(), Array.isArray(libraryIds) ? JSON.stringify(libraryIds.map(Number)) : null);
   return Number(r.lastInsertRowid);
 }
 
@@ -72,10 +72,13 @@ export function tokenFromRequest(req, url) {
 export function userFromRequest(req, url) {
   const token = tokenFromRequest(req, url);
   if (!token) return null;
-  const row = q(`SELECT u.id, u.username, u.is_admin, s.token FROM sessions s JOIN users u ON u.id = s.user_id
+  const row = q(`SELECT u.id, u.username, u.is_admin, u.library_ids, s.token FROM sessions s JOIN users u ON u.id = s.user_id
                  WHERE s.token = ? AND s.expires_at > ?`).get(token, Date.now());
   if (!row) return null;
-  return { id: row.id, username: row.username, isAdmin: !!row.is_admin, token: row.token };
+  let libraries = null;
+  if (!row.is_admin && row.library_ids) { try { libraries = JSON.parse(row.library_ids).map(Number); } catch { libraries = []; } }
+  // libraries: null = can see every library; otherwise the ids this user may browse and play.
+  return { id: row.id, username: row.username, isAdmin: !!row.is_admin, libraries, token: row.token };
 }
 
 export function httpError(status, message) {

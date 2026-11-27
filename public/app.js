@@ -162,20 +162,30 @@ async function libraryView(id, params) {
   const tabs = LIB_TABS[lib.type];
   const type = params.get('type') || tabs[0][0];
   const sort = params.get('sort') || 'title';
+  const genre = params.get('genre') || '';
+  const watched = params.get('watched') || '';
   const filter = params.get('q') || '';
-  const qs = (o) => '?' + new URLSearchParams({ type, sort, ...(filter ? { q: filter } : {}), ...o });
+  const base = () => Object.fromEntries(Object.entries({ type, sort, q: filter, genre, watched }).filter(([, v]) => v));
+  const qs = (o) => '?' + new URLSearchParams({ ...base(), ...o });
+  const genres = await api(`/api/libraries/${lib.id}/genres`).catch(() => []);
+  const canWatch = lib.type !== 'music';
   view().innerHTML = `<div class="row"><h1>${esc(lib.name)}</h1><span class="spacer"></span>
       <input type="search" id="lib-filter" placeholder="Filter" value="${esc(filter)}" style="width:180px">
+      ${genres.length ? `<select id="lib-genre"><option value="">All genres</option>${genres.map((g) => `<option value="${esc(g.name)}" ${g.name === genre ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>` : ''}
+      ${canWatch ? `<select id="lib-watched">${[['', 'Any status'], ['unwatched', 'Unwatched'], ['watched', 'Watched']].map(([v, l]) => `<option value="${v}" ${v === watched ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
       <select id="lib-sort">${[['title', 'A–Z'], ['added', 'Recently added'], ['year', 'Year'], ['rating', 'Rating'], ['random', 'Random']]
         .map(([v, l]) => `<option value="${v}" ${v === sort ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     ${tabs.length > 1 ? `<div class="tabs">${tabs.map(([t, l]) => `<a href="#/library/${lib.id}${qs({ type: t })}" class="${t === type ? 'active' : ''}">${l}</a>`).join('')}</div>` : '<div style="height:14px"></div>'}
     <div class="grid" id="lib-grid"></div><div id="lib-more" style="text-align:center;margin-top:24px"></div>`;
   $('#lib-sort').onchange = (e) => { location.hash = `#/library/${lib.id}${qs({ sort: e.target.value })}`; };
+  if ($('#lib-genre')) $('#lib-genre').onchange = (e) => { const o = base(); delete o.genre; if (e.target.value) o.genre = e.target.value; location.hash = `#/library/${lib.id}?${new URLSearchParams(o)}`; };
+  if ($('#lib-watched')) $('#lib-watched').onchange = (e) => { const o = base(); delete o.watched; if (e.target.value) o.watched = e.target.value; location.hash = `#/library/${lib.id}?${new URLSearchParams(o)}`; };
   let ft;
   $('#lib-filter').oninput = (e) => {
     clearTimeout(ft);
     ft = setTimeout(() => {
-      const p = new URLSearchParams({ type, sort });
+      const p = new URLSearchParams({ ...base() });
+      p.delete('q');
       if (e.target.value) p.set('q', e.target.value);
       history.replaceState(null, '', `#/library/${lib.id}?${p}`);
       load(0, true);
@@ -184,7 +194,8 @@ async function libraryView(id, params) {
   let offset = 0;
   const load = async (off, reset) => {
     const f = $('#lib-filter').value;
-    const p = new URLSearchParams({ type, sort, offset: off, limit: 120 });
+    const p = new URLSearchParams({ ...base(), offset: off, limit: 120 });
+    p.delete('q');
     if (f) p.set('q', f);
     const data = await api(`/api/libraries/${lib.id}/items?${p}`);
     const grid = $('#lib-grid');
@@ -249,6 +260,7 @@ async function itemView(id) {
     const watched = item.played || (item.childCount && !item.unplayed);
     actions.push(`<button class="btn" data-act="toggle-played">${watched ? 'Mark unwatched' : 'Mark watched'}</button>`);
   }
+  if (isVideo || item.type === 'track') actions.push(`<a class="btn ghost" href="/api/items/${item.id}/stream?download=1" download title="Download the original file">⤓ Download</a>`);
   if (state.me.isAdmin && (item.type === 'movie' || item.type === 'series')) actions.push('<button class="btn ghost" data-act="refresh" title="Look up metadata online">↻ Refresh metadata</button>');
 
   let body = '';

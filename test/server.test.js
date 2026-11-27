@@ -88,6 +88,29 @@ test('setup, scan, browse, stream', { skip: !hasFfmpeg && 'ffmpeg not installed'
   assert.equal(prog.played, true);
 });
 
+test('library access limits what a user sees', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
+  const created = await call('/api/users', { method: 'POST', body: { username: 'kid', password: 'pass1', libraryIds: [2] } });
+  assert.equal(created.status, 200);
+  const login = await fetch(base + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kid', password: 'pass1' }) });
+  const kid = (await login.json()).token;
+  const as = (p) => fetch(base + p, { headers: { authorization: `Bearer ${kid}` } });
+  assert.deepEqual((await (await as('/api/libraries')).json()).map((l) => l.id), [2]);
+  assert.equal((await as('/api/libraries/1/items')).status, 404);
+  const movieId = (await call('/api/libraries/1/items')).data.items[0].id;
+  assert.equal((await as(`/api/items/${movieId}`)).status, 404);
+  assert.equal((await as(`/api/items/${movieId}/stream`)).status, 404);
+  assert.equal((await (await as('/api/search?q=Test')).json()).results.length, 0);
+  assert.equal((await as('/api/users')).status, 403);
+});
+
+test('sign-in rate limit', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
+  const attempt = () => fetch(base + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'wrong' }) });
+  const codes = [];
+  for (let i = 0; i < 11; i++) codes.push((await attempt()).status);
+  assert.equal(codes[0], 401);
+  assert.equal(codes[10], 429);
+});
+
 test('unplugged drive keeps items', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
   const moved = path.join(tmp, 'moved');
   fs.renameSync(path.join(media, 'movies'), moved);

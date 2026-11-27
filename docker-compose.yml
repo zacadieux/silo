@@ -17,7 +17,7 @@ services:
     environment:
       - TZ=${TZ:-UTC}
       - TMDB_API_KEY=${TMDB_API_KEY:-}
-      - SILO_SCAN_INTERVAL_MINUTES=${SILO_SCAN_INTERVAL_MINUTES:-360}
+      - SILO_SCAN_INTERVAL_MINUTES=${SILO_SCAN_INTERVAL_MINUTES:-60}
       - SILO_MAX_TRANSCODES=${SILO_MAX_TRANSCODES:-4}
       - SILO_VIDEO_ENCODER=${SILO_VIDEO_ENCODER:-libx264}
     # Runs as this user/group. It needs read access to your media. Use `id` on the host to find yours.

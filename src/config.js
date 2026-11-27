@@ -11,7 +11,7 @@ export const config = {
   ffmpeg: env.SILO_FFMPEG || 'ffmpeg',
   ffprobe: env.SILO_FFPROBE || 'ffprobe',
   // Minutes between automatic library rescans. 0 disables.
-  scanIntervalMinutes: Number(env.SILO_SCAN_INTERVAL_MINUTES ?? 360),
+  scanIntervalMinutes: Number(env.SILO_SCAN_INTERVAL_MINUTES ?? 60),
   // Optional: TMDB API key (v3) or read access token (v4) for movie/TV metadata.
   tmdbKey: env.TMDB_API_KEY || '',
   // Extra ffmpeg args for the video encoder, e.g. hardware acceleration.
@@ -22,5 +22,7 @@ export const config = {
   maxTranscodes: Number(env.SILO_MAX_TRANSCODES || 4),
   // Where the folder picker starts. In Docker, mount drives under /media.
   mediaRoot: env.SILO_MEDIA_ROOT || (fs.existsSync('/media') ? '/media' : os.homedir()),
+  // Set to 1 behind a reverse proxy so sign-in rate limits use the real client address (X-Forwarded-For).
+  trustProxy: env.SILO_TRUST_PROXY === '1' || env.SILO_TRUST_PROXY === 'true',
   sessionDays: Number(env.SILO_SESSION_DAYS || 30),
 };
