@@ -1,0 +1,290 @@
+// Full-screen video player with direct play, remux/transcode fallback, subtitles and resume.
+import { $, esc, api, toast, fmtTime } from './util.js';
+import { music } from './music.js';
+
+const QUALITIES = [['', 'Original'], ['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['360', '360p']];
+
+function parseVtt(text) {
+  const toSec = (t) => {
+    const p = t.trim().replace(',', '.').split(':').map(Number);
+    return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1];
+  };
+  const cues = [];
+  for (const block of text.replace(/\r/g, '').split(/\n\n+/)) {
+    const lines = block.split('\n');
+    const i = lines.findIndex((l) => l.includes('-->'));
+    if (i < 0) continue;
+    const [a, b] = lines[i].split('-->');
+    const body = lines.slice(i + 1).join('\n').trim();
+    if (body) cues.push({ start: toSec(a), end: toSec(b.trim().split(/\s+/)[0]), text: body });
+  }
+  return cues;
+}
+
+let current = null;
+
+export function openVideo(item, { start = 0 } = {}) {
+  if (current) current.close(false);
+  music.pause();
+  const layer = $('#video-layer');
+  layer.hidden = false;
+  document.body.style.overflow = 'hidden';
+  const showSeries = item.seriesTitle ? `${esc(item.seriesTitle)} · S${item.parentIndex}E${item.index} · ` : '';
+  layer.innerHTML = `
+    <video playsinline preload="auto"></video>
+    <div class="vctl">
+      <div class="top"><button class="icon-btn big" data-a="close" title="Back (Esc)">←</button>
+        <div><div class="title">${showSeries}${esc(item.title)}</div><div class="muted small" data-r="mode"></div></div></div>
+      <div class="center" data-r="center"></div>
+      <div class="bottom">
+        <div class="seekbar" data-r="seek"><div class="track"><div class="buf" data-r="buf"></div><div class="fill" data-r="fill"></div></div><div class="knob" data-r="knob"></div><div class="hover-t" data-r="hover"></div></div>
+        <div class="row">
+          <button class="icon-btn big" data-a="toggle" data-r="playbtn" title="Play/pause (Space)">▶</button>
+          <button class="icon-btn" data-a="back" title="Back 10s (←)">⟲ 10</button>
+          <button class="icon-btn" data-a="fwd" title="Forward 30s (→)">30 ⟳</button>
+          <button class="icon-btn" data-a="mute" data-r="mutebtn" title="Mute (M)">🔊</button>
+          <input type="range" class="vol" data-r="vol" min="0" max="1" step="0.05" value="1" style="width:90px">
+          <span class="time" data-r="time">0:00 / ${fmtTime(item.duration)}</span>
+          <span class="spacer"></span>
+          <select data-r="audio" title="Audio track" hidden></select>
+          <select data-r="subs" title="Subtitles" hidden></select>
+          <select data-r="quality" title="Quality">${QUALITIES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+          ${item.next ? '<button class="icon-btn" data-a="next" title="Next episode">⏭</button>' : ''}
+          <button class="icon-btn" data-a="fs" title="Fullscreen (F)">⛶</button>
+        </div>
+      </div>
+    </div>`;
+  const video = $('video', layer);
+  const ctl = $('.vctl', layer);
+  const r = (n) => $(`[data-r="${n}"]`, layer);
+  const duration = item.duration || 0;
+  const st = { offset: 0, method: null, mode: 'auto', maxHeight: '', audio: 0, cues: [], track: null, lastReport: 0, closed: false, loadSeq: 0 };
+
+  // Prefer direct play only when this browser says it can handle the file.
+  if (item.playback?.mode === 'direct' && !video.canPlayType(item.playback.mime)) st.mode = 'nodirect';
+  if (item.playback?.mode !== 'direct') st.mode = 'nodirect';
+
+  const pos = () => st.offset + (video.currentTime || 0);
+
+  async function load(t) {
+    const seq = ++st.loadSeq;
+    const qs = new URLSearchParams({ start: String(Math.max(0, t)), mode: st.mode });
+    if (st.maxHeight) qs.set('maxHeight', st.maxHeight);
+    if (st.audio) qs.set('audio', String(st.audio));
+    r('center').innerHTML = '<div class="spinner" style="margin:0"></div>';
+    let info;
+    try { info = await api(`/api/items/${item.id}/playback?${qs}`); } catch (e) { return fail(e.message); }
+    if (seq !== st.loadSeq || st.closed) return;
+    st.method = info.method;
+    st.offset = info.offset;
+    r('mode').textContent = { direct: 'Direct play', remux: 'Direct stream (remux)', transcode: `Transcoding${st.maxHeight ? ` to ${st.maxHeight}p` : ''}` }[info.method];
+    video.src = info.url;
+    if (info.method === 'direct' && t > 0) {
+      video.addEventListener('loadedmetadata', () => { video.currentTime = t; }, { once: true });
+    }
+    applyCues();
+    video.play().catch(() => { r('center').innerHTML = ''; });
+  }
+
+  function fail(msg) {
+    r('center').innerHTML = `<div class="vmsg">${esc(msg)}</div>`;
+  }
+
+  function fallback() {
+    if (st.closed) return;
+    const t = pos();
+    if (st.method === 'direct') { st.mode = 'nodirect'; return load(t); }
+    if (st.method === 'remux') { st.mode = 'transcode'; return load(t); }
+    fail('This file could not be played. Check the server log for ffmpeg errors.');
+  }
+
+  function seekTo(t) {
+    t = Math.max(0, Math.min(duration || Infinity, t));
+    if (st.method === 'direct') video.currentTime = t;
+    else load(t);
+    report(true);
+  }
+
+  // --- subtitles
+  function applyCues() {
+    if (!st.track) return;
+    // A fresh track per load: browsers can keep showing removed cues after the source changes.
+    const showing = st.track.mode === 'showing';
+    st.track.mode = 'disabled';
+    st.track = video.addTextTrack('subtitles', 'Subtitles');
+    st.track.mode = showing ? 'showing' : 'hidden';
+    for (const c of st.cues) {
+      const s = c.start - st.offset;
+      const e = c.end - st.offset;
+      if (e > 0) st.track.addCue(new VTTCue(Math.max(0, s), e, c.text));
+    }
+  }
+  async function setSubs(value) {
+    if (!st.track) { st.track = video.addTextTrack('subtitles', 'Subtitles'); }
+    st.cues = [];
+    st.track.mode = value ? 'showing' : 'hidden';
+    if (value) {
+      const [kind, index] = value.split(':');
+      try {
+        const res = await fetch(`/api/items/${item.id}/subtitles/${kind}/${index}`);
+        if (!res.ok) throw new Error('Subtitle could not be loaded');
+        st.cues = parseVtt(await res.text());
+      } catch (e) { toast(e.message, true); }
+    }
+    applyCues();
+  }
+
+  const subs = item.subtitles || [];
+  if (subs.length) {
+    const s = r('subs');
+    s.hidden = false;
+    s.innerHTML = '<option value="">Subtitles off</option>' + subs.map((x) => `<option value="${x.kind}:${x.index}">${esc([x.language?.toUpperCase(), x.title, x.forced && 'forced', x.kind === 'external' && 'external'].filter(Boolean).join(' · ') || `Track ${x.index + 1}`)}</option>`).join('');
+    s.onchange = () => setSubs(s.value);
+    const forced = subs.find((x) => x.forced);
+    if (forced) { s.value = `${forced.kind}:${forced.index}`; setSubs(s.value); }
+  }
+  const audios = item.audioTracks || [];
+  if (audios.length > 1) {
+    const a = r('audio');
+    a.hidden = false;
+    a.innerHTML = audios.map((x, i) => `<option value="${i}">${esc([x.language?.toUpperCase(), x.title, x.codec, x.channels && `${x.channels}ch`].filter(Boolean).join(' · '))}</option>`).join('');
+    a.onchange = () => { st.audio = Number(a.value); if (st.method === 'direct') st.mode = 'nodirect'; load(pos()); };
+  }
+  r('quality').onchange = (e) => {
+    st.maxHeight = e.target.value;
+    st.mode = st.maxHeight ? 'nodirect' : item.playback?.mode === 'direct' && video.canPlayType(item.playback.mime) ? 'auto' : 'nodirect';
+    load(pos());
+  };
+
+  // --- progress reporting
+  async function report(force = false, played) {
+    const now = Date.now();
+    if (!force && now - st.lastReport < 10_000) return;
+    st.lastReport = now;
+    const body = { position: pos() };
+    if (played !== undefined) body.played = played;
+    try { await api(`/api/items/${item.id}/progress`, { method: 'POST', body }); } catch { /* ignore */ }
+  }
+
+  // --- UI updates
+  function paint() {
+    if (st.closed) return;
+    const p = pos();
+    const pct = duration ? Math.min(100, (p / duration) * 100) : 0;
+    r('fill').style.width = `${pct}%`;
+    r('knob').style.left = `${pct}%`;
+    r('time').textContent = `${fmtTime(p)} / ${fmtTime(duration)}`;
+    if (video.buffered.length && duration) {
+      const end = st.offset + video.buffered.end(video.buffered.length - 1);
+      r('buf').style.left = `${(st.offset / duration) * 100}%`;
+      r('buf').style.width = `${Math.max(0, ((end - st.offset) / duration) * 100)}%`;
+    }
+    if (item.next && duration && duration - p < 40 && duration > 120 && !$('.next-up', layer)) showNextUp(false);
+  }
+
+  function showNextUp(auto) {
+    const n = item.next;
+    if (!n) return;
+    const el = document.createElement('div');
+    el.className = 'next-up panel';
+    el.innerHTML = `<img src="/api/items/${n.id}/image?w=240" alt="" style="width:120px;border-radius:6px" onerror="this.remove()">
+      <div><div class="muted small">Up next${auto ? ' in <b data-r="cd">8</b>s' : ''}</div><div style="font-weight:600">S${n.parentIndex}E${n.index} · ${esc(n.title)}</div>
+      <div class="row" style="margin-top:8px"><button class="btn sm primary" data-a="next">▶ Play now</button><button class="btn sm" data-a="dismiss">Dismiss</button></div></div>`;
+    $('.vctl', layer).appendChild(el);
+    if (auto) {
+      let n2 = 8;
+      st.countdown = setInterval(() => {
+        n2--;
+        const cd = $('[data-r="cd"]', el);
+        if (cd) cd.textContent = n2;
+        if (n2 <= 0) { clearInterval(st.countdown); playNext(); }
+      }, 1000);
+    }
+  }
+
+  async function playNext() {
+    if (!item.next) return;
+    await report(true, true);
+    const next = await api(`/api/items/${item.next.id}`);
+    openVideo(next, { start: next.played ? 0 : next.position || 0 });
+  }
+
+  video.addEventListener('timeupdate', () => { paint(); report(); });
+  video.addEventListener('playing', () => { r('center').innerHTML = ''; r('playbtn').textContent = '❚❚'; });
+  video.addEventListener('waiting', () => { r('center').innerHTML = '<div class="spinner" style="margin:0"></div>'; });
+  video.addEventListener('pause', () => { r('playbtn').textContent = '▶'; report(true); });
+  video.addEventListener('loadedmetadata', () => {
+    // Some browsers "play" unsupported video as audio-only. Treat a missing picture as a failure.
+    if (item.videoCodec && video.videoWidth === 0 && st.method === 'direct') fallback();
+  });
+  video.addEventListener('error', () => { if (video.getAttribute('src')) fallback(); });
+  video.addEventListener('ended', async () => {
+    // A transcode ending well before the real end means ffmpeg stopped early; resume from there.
+    if (st.method !== 'direct' && duration && duration - pos() > 15) return load(pos());
+    await report(true, true);
+    if (item.next) { $('.next-up', layer)?.remove(); showNextUp(true); } else close();
+  });
+
+  // --- controls
+  const seek = r('seek');
+  const tAt = (e) => { const b = seek.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * duration; };
+  seek.onclick = (e) => seekTo(tAt(e));
+  seek.onmousemove = (e) => { const h = r('hover'); h.textContent = fmtTime(tAt(e)); h.style.left = `${(tAt(e) / duration) * 100}%`; };
+  r('vol').oninput = (e) => { video.volume = Number(e.target.value); video.muted = false; r('mutebtn').textContent = '🔊'; };
+
+  const toggle = () => (video.paused ? video.play().catch(() => {}) : video.pause());
+  const fs = () => (document.fullscreenElement ? document.exitFullscreen() : layer.requestFullscreen?.().catch(() => {}));
+  ctl.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (!a) { if (e.target === ctl || e.target.classList.contains('center')) toggle(); return; }
+    if (a === 'close') close();
+    if (a === 'toggle') toggle();
+    if (a === 'back') seekTo(pos() - 10);
+    if (a === 'fwd') seekTo(pos() + 30);
+    if (a === 'mute') { video.muted = !video.muted; r('mutebtn').textContent = video.muted ? '🔇' : '🔊'; }
+    if (a === 'fs') fs();
+    if (a === 'next') { clearInterval(st.countdown); playNext(); }
+    if (a === 'dismiss') { clearInterval(st.countdown); e.target.closest('.next-up').remove(); }
+  });
+  ctl.addEventListener('dblclick', (e) => { if (e.target === ctl) fs(); });
+
+  let idle;
+  const wake = () => { ctl.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => { if (!video.paused) ctl.classList.add('idle'); }, 3000); };
+  layer.onmousemove = wake;
+  layer.ontouchstart = wake;
+  const onKey = (e) => {
+    if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+    const k = e.key.toLowerCase();
+    if (k === ' ' || k === 'k') { e.preventDefault(); toggle(); }
+    else if (k === 'arrowleft') seekTo(pos() - 10);
+    else if (k === 'arrowright') seekTo(pos() + 30);
+    else if (k === 'f') fs();
+    else if (k === 'm') { video.muted = !video.muted; }
+    else if (k === 'escape' && !document.fullscreenElement) close();
+    else return;
+    wake();
+  };
+  document.addEventListener('keydown', onKey);
+
+  function close(refresh = true) {
+    if (st.closed) return;
+    st.closed = true;
+    clearInterval(st.countdown);
+    const saved = report(true);
+    document.removeEventListener('keydown', onKey);
+    video.pause();
+    video.removeAttribute('src');
+    video.load(); // aborts the request so the server stops ffmpeg
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    layer.hidden = true;
+    layer.innerHTML = '';
+    document.body.style.overflow = '';
+    current = null;
+    if (refresh) saved.finally(() => document.dispatchEvent(new Event('silo:refresh')));
+  }
+
+  current = { close };
+  wake();
+  load(start || 0);
+  return current;
+}

@@ -1,0 +1,238 @@
+// Admin dashboard: libraries, users, settings.
+import { $, esc, api, toast } from './util.js';
+
+const TYPES = { movies: 'Movies', tv: 'TV shows', music: 'Music' };
+let pollTimer = null;
+
+function modal(html) {
+  const root = $('#modal-root');
+  root.innerHTML = `<div class="modal-back"><div class="modal panel">${html}</div></div>`;
+  const back = $('.modal-back', root);
+  const close = () => { root.innerHTML = ''; };
+  back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+  return { el: $('.modal', root), close };
+}
+
+function ago(ts) {
+  if (!ts) return 'never';
+  const s = (Date.now() - ts) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(ts).toLocaleDateString();
+}
+
+/** Folder picker that browses the server's filesystem (inside Docker: the container's view, e.g. /media). */
+function pickFolder(start) {
+  return new Promise((resolve) => {
+    const m = modal(`<h3>Choose a folder</h3>
+      <div class="muted small" style="margin-bottom:8px">Drives and folders you mounted into Silo:</div>
+      <div class="row" data-r="roots" style="margin-bottom:10px"></div>
+      <div class="path-row"><input type="text" data-r="path"><button class="btn sm" data-a="go">Go</button></div>
+      <div class="fs-list" data-r="list"></div>
+      <div class="row"><span class="spacer"></span><button class="btn" data-a="cancel">Cancel</button><button class="btn primary" data-a="pick">Use this folder</button></div>`);
+    const r = (n) => $(`[data-r="${n}"]`, m.el);
+    let cur = start;
+    const go = async (p) => {
+      try {
+        const d = await api(`/api/fs?path=${encodeURIComponent(p)}`);
+        cur = d.path;
+        r('path').value = d.path;
+        r('list').innerHTML = (d.parent ? `<div data-p="${esc(d.parent)}">⬑ ..</div>` : '') +
+          (d.dirs.map((n) => `<div data-p="${esc(d.path.replace(/\/$/, '') + '/' + n)}">📁 ${esc(n)}</div>`).join('') || '<div class="muted" style="cursor:default">No sub-folders</div>');
+      } catch (e) { toast(e.message, true); }
+    };
+    api('/api/fs/roots').then((roots) => {
+      r('roots').innerHTML = roots.map((x) => `<button class="btn sm" data-p="${esc(x.path)}" title="${esc(x.path)}">💽 ${esc(x.label)}</button>`).join('') || '<span class="muted small">None found. See the README for mounting drives.</span>';
+    }).catch(() => {});
+    m.el.addEventListener('click', (e) => {
+      const p = e.target.closest('[data-p]')?.dataset.p;
+      if (p) return go(p);
+      const a = e.target.closest('[data-a]')?.dataset.a;
+      if (a === 'go') go(r('path').value);
+      if (a === 'cancel') { m.close(); resolve(null); }
+      if (a === 'pick') { m.close(); resolve(cur); }
+    });
+    r('path').onkeydown = (e) => { if (e.key === 'Enter') go(r('path').value); };
+    go(start);
+  });
+}
+
+function libraryForm(lib, settings, done) {
+  const m = modal(`<h3>${lib?.id ? 'Edit library' : 'Add library'}</h3><form>
+    <label class="field">Type<select name="type" ${lib?.id ? 'disabled' : ''}>${Object.entries(TYPES).map(([v, l]) => `<option value="${v}" ${lib?.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label class="field">Name<input type="text" name="name" value="${esc(lib?.name || '')}" placeholder="Movies" required></label>
+    <div class="field">Folders <span class="small">(you can add several, e.g. one per external drive)</span></div>
+    <div data-r="paths"></div>
+    <button type="button" class="btn sm" data-a="add">+ Add folder</button>
+    <p class="muted small" data-r="hint"></p>
+    <div class="row" style="margin-top:16px"><span class="spacer"></span><button type="button" class="btn" data-a="cancel">Cancel</button><button class="btn primary">${lib?.id ? 'Save and rescan' : 'Add and scan'}</button></div></form>`);
+  const paths = [...(lib?.paths || [])];
+  const form = $('form', m.el);
+  const hint = () => {
+    const t = form.type.value;
+    $('[data-r="hint"]', m.el).textContent = {
+      movies: 'Movies: one file per movie, ideally "Title (Year).ext", optionally in its own folder with poster.jpg.',
+      tv: 'TV: Show Name/Season 1/Show Name S01E01.ext. Put poster.jpg in the show folder for artwork.',
+      music: 'Music: tags are read from the files. Artist/Album/01 - Track.ext folders are used when tags are missing.',
+    }[t];
+    if (!lib && !form.name.value) form.name.placeholder = TYPES[t];
+  };
+  const paint = () => {
+    $('[data-r="paths"]', m.el).innerHTML = paths.map((p, i) => `<div class="path-row"><input type="text" value="${esc(p)}" data-i="${i}"><button type="button" class="btn sm" data-browse="${i}">Browse</button><button type="button" class="btn sm danger" data-rm="${i}">✕</button></div>`).join('')
+      || '<div class="muted small" style="margin-bottom:8px">No folders yet.</div>';
+  };
+  paint();
+  hint();
+  form.type.onchange = hint;
+  m.el.addEventListener('input', (e) => { if (e.target.dataset.i !== undefined) paths[Number(e.target.dataset.i)] = e.target.value; });
+  m.el.addEventListener('click', async (e) => {
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (a === 'cancel') return m.close();
+    if (a === 'add' || e.target.dataset.browse !== undefined) {
+      const i = a === 'add' ? paths.length : Number(e.target.dataset.browse);
+      const picked = await pickFolder(paths[i] || settings.mediaRoot || '/');
+      if (picked) { paths[i] = picked; paint(); }
+      // pickFolder replaced the modal content; reopen this form with state preserved.
+      return libraryForm({ ...(lib || {}), _draft: true, type: form.type.value, name: form.name.value, paths: paths.filter(Boolean) }, settings, done);
+    }
+    if (e.target.dataset.rm !== undefined) { paths.splice(Number(e.target.dataset.rm), 1); paint(); }
+  });
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const body = { name: form.name.value.trim() || TYPES[form.type.value], type: form.type.value, paths: paths.filter((p) => p.trim()) };
+    try {
+      if (lib?.id) await api(`/api/libraries/${lib.id}`, { method: 'PUT', body });
+      else await api('/api/libraries', { method: 'POST', body });
+      m.close();
+      toast(lib?.id ? 'Saved. Rescanning…' : 'Library added. Scanning…');
+      done();
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
+async function librariesTab(el, ctx) {
+  const [libs, settings, scan] = await Promise.all([api('/api/libraries'), api('/api/settings'), api('/api/scan/status')]);
+  const scanLine = scan.running
+    ? `<div class="panel" style="margin-bottom:16px">Scanning <b>${esc(scan.libraryName)}</b>… ${scan.done} / ${scan.total} files${scan.queue.length ? ` · ${scan.queue.length} more queued` : ''}</div>`
+    : scan.lastError ? `<div class="panel" style="margin-bottom:16px;color:var(--danger)">Last scan error: ${esc(scan.lastError)}</div>` : '';
+  el.innerHTML = `${scanLine}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add library</button><button class="btn" data-a="scanall" ${libs.length ? '' : 'disabled'}>↻ Scan all</button></div>
+    ${libs.length ? `<table class="list"><thead><tr><th>Name</th><th>Type</th><th>Folders</th><th>Items</th><th>Last scan</th><th></th></tr></thead><tbody>
+      ${libs.map((l) => `<tr><td><a href="#/library/${l.id}"><b>${esc(l.name)}</b></a></td><td>${TYPES[l.type]}</td>
+        <td class="small">${l.paths.map((p) => esc(p) + (l.offline.includes(p) ? ' <span class="badge" style="color:var(--danger)" title="Folder missing or empty at last scan. Items kept.">offline</span>' : '')).join('<br>')}</td>
+        <td class="small">${esc(Object.entries(l.counts).map(([k, v]) => `${v} ${k}${v === 1 ? '' : k === 'series' ? '' : 's'}`).join(', ') || '—')}</td>
+        <td class="small">${ago(l.lastScan)}</td>
+        <td style="white-space:nowrap"><button class="btn sm" data-scan="${l.id}">Scan</button> <button class="btn sm" data-edit="${l.id}">Edit</button> <button class="btn sm danger" data-del="${l.id}">Delete</button></td></tr>`).join('')}
+      </tbody></table>` : '<div class="empty">Add a library and point it at a folder of movies, TV shows or music.</div>'}`;
+  el.onclick = async (e) => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    try {
+      if (t.dataset.a === 'add') libraryForm(null, settings, () => { ctx.onLibrariesChanged(); librariesTab(el, ctx); });
+      if (t.dataset.a === 'scanall') { await api('/api/scan', { method: 'POST' }); toast('Scan started'); librariesTab(el, ctx); }
+      if (t.dataset.scan) { await api(`/api/libraries/${t.dataset.scan}/scan`, { method: 'POST' }); toast('Scan started'); librariesTab(el, ctx); }
+      if (t.dataset.edit) libraryForm(libs.find((l) => l.id === Number(t.dataset.edit)), settings, () => { ctx.onLibrariesChanged(); librariesTab(el, ctx); });
+      if (t.dataset.del) {
+        const l = libs.find((x) => x.id === Number(t.dataset.del));
+        const m = modal(`<h3>Delete “${esc(l.name)}”?</h3><p class="muted">This removes the library and watch history for it from Silo. Your media files are not touched.</p>
+          <div class="row"><span class="spacer"></span><button class="btn" data-x="no">Cancel</button><button class="btn primary" data-x="yes">Delete</button></div>`);
+        m.el.onclick = async (ev) => {
+          const x = ev.target.dataset.x;
+          if (x === 'no') m.close();
+          if (x === 'yes') { await api(`/api/libraries/${l.id}`, { method: 'DELETE' }); m.close(); ctx.onLibrariesChanged(); librariesTab(el, ctx); }
+        };
+      }
+    } catch (err) { toast(err.message, true); }
+  };
+  clearTimeout(pollTimer);
+  if (scan.running || scan.queue.length) {
+    pollTimer = setTimeout(() => { if (location.hash.startsWith('#/admin') && !$('.modal')) librariesTab(el, ctx).then(ctx.onLibrariesChanged); }, 2000);
+  }
+}
+
+async function usersTab(el) {
+  const [users, me] = await Promise.all([api('/api/users'), api('/api/me')]);
+  el.innerHTML = `<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add user</button></div>
+    <table class="list"><thead><tr><th>User</th><th>Role</th><th>Created</th><th></th></tr></thead><tbody>
+    ${users.map((u) => `<tr><td><b>${esc(u.username)}</b>${u.id === me.id ? ' <span class="badge">you</span>' : ''}</td><td>${u.isAdmin ? 'Admin' : 'User'}</td><td class="small">${new Date(u.createdAt).toLocaleDateString()}</td>
+      <td style="white-space:nowrap;text-align:right"><button class="btn sm" data-pw="${u.id}">Reset password</button>
+      ${u.id !== me.id ? `<button class="btn sm" data-role="${u.id}">${u.isAdmin ? 'Make user' : 'Make admin'}</button> <button class="btn sm danger" data-del="${u.id}">Delete</button>` : ''}</td></tr>`).join('')}
+    </tbody></table>`;
+  el.onclick = async (e) => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    const u = users.find((x) => x.id === Number(t.dataset.pw || t.dataset.role || t.dataset.del));
+    try {
+      if (t.dataset.a === 'add') {
+        const m = modal(`<h3>Add user</h3><form><label class="field">Username<input type="text" name="username" required></label>
+          <label class="field">Password<input type="password" name="password" required autocomplete="new-password"></label>
+          <label class="check" style="margin-bottom:16px"><input type="checkbox" name="admin"> Administrator (can manage libraries and users)</label>
+          <div class="row"><span class="spacer"></span><button type="button" class="btn" data-x>Cancel</button><button class="btn primary">Add</button></div></form>`);
+        $('[data-x]', m.el).onclick = m.close;
+        $('form', m.el).onsubmit = async (ev) => {
+          ev.preventDefault();
+          const f = ev.target;
+          try { await api('/api/users', { method: 'POST', body: { username: f.username.value, password: f.password.value, isAdmin: f.admin.checked } }); m.close(); usersTab(el); } catch (err) { toast(err.message, true); }
+        };
+      }
+      if (t.dataset.pw) {
+        const m = modal(`<h3>New password for ${esc(u.username)}</h3><form><label class="field">Password<input type="password" name="password" required autocomplete="new-password"></label>
+          <div class="row"><span class="spacer"></span><button type="button" class="btn" data-x>Cancel</button><button class="btn primary">Save</button></div></form>`);
+        $('[data-x]', m.el).onclick = m.close;
+        $('form', m.el).onsubmit = async (ev) => {
+          ev.preventDefault();
+          try { await api(`/api/users/${u.id}`, { method: 'PUT', body: { password: ev.target.password.value } }); m.close(); toast('Password updated'); } catch (err) { toast(err.message, true); }
+        };
+      }
+      if (t.dataset.role) { await api(`/api/users/${u.id}`, { method: 'PUT', body: { isAdmin: !u.isAdmin } }); usersTab(el); }
+      if (t.dataset.del) {
+        const m = modal(`<h3>Delete ${esc(u.username)}?</h3><p class="muted">Their account and watch history will be removed.</p><div class="row"><span class="spacer"></span><button class="btn" data-x="no">Cancel</button><button class="btn primary" data-x="yes">Delete</button></div>`);
+        m.el.onclick = async (ev) => {
+          if (ev.target.dataset.x === 'no') m.close();
+          if (ev.target.dataset.x === 'yes') { await api(`/api/users/${u.id}`, { method: 'DELETE' }); m.close(); usersTab(el); }
+        };
+      }
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
+async function settingsTab(el) {
+  const [s, sys] = await Promise.all([api('/api/settings'), api('/api/system')]);
+  el.innerHTML = `<div class="panel" style="max-width:640px;margin-bottom:18px"><form id="tmdb">
+      <h3 style="margin-top:0">Online metadata (optional)</h3>
+      <p class="muted small">Silo works fully offline using file names, folder artwork and embedded tags. Add a free <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener" style="color:var(--accent)">TMDB API key</a> to also fetch posters, backdrops, plots, genres and episode titles for movies and TV.</p>
+      <label class="field">TMDB API key or read access token<input type="password" name="key" placeholder="${s.tmdbKeySet ? '•••••••• (saved)' : 'Paste key'}" autocomplete="off"></label>
+      ${s.tmdbFromEnv ? '<p class="muted small">A key is set through the TMDB_API_KEY environment variable.</p>' : ''}
+      <div class="row"><button class="btn primary">Save</button>${s.tmdbKeySet ? '<button type="button" class="btn danger" data-clear>Remove key</button>' : ''}</div></form></div>
+    <div class="panel" style="max-width:640px"><h3 style="margin-top:0">Server</h3>
+      <table class="list"><tbody>
+        <tr><td class="muted">Active transcodes</td><td>${sys.transcodes.active} of ${sys.transcodes.max} max</td></tr>
+        <tr><td class="muted">Video encoder</td><td>${esc(s.videoEncoder)}</td></tr>
+        <tr><td class="muted">Automatic rescan</td><td>${s.scanIntervalMinutes ? `every ${s.scanIntervalMinutes} minutes` : 'off'}</td></tr>
+        <tr><td class="muted">Media root</td><td>${esc(s.mediaRoot)}</td></tr>
+        <tr><td class="muted">Data folder</td><td>${esc(s.dataDir)}</td></tr>
+        <tr><td class="muted">Items</td><td>${esc(Object.entries(sys.items).map(([k, v]) => `${v} ${k}`).join(', ') || 'none')}</td></tr>
+      </tbody></table></div>`;
+  $('#tmdb').onsubmit = async (e) => {
+    e.preventDefault();
+    const key = e.target.key.value.trim();
+    if (!key) return;
+    await api('/api/settings', { method: 'PUT', body: { tmdbKey: key } });
+    toast('Saved. Run a scan to fetch metadata.');
+    settingsTab(el);
+  };
+  const c = $('[data-clear]', el);
+  if (c) c.onclick = async () => { await api('/api/settings', { method: 'PUT', body: { tmdbKey: '' } }); settingsTab(el); };
+}
+
+export async function adminView(params, ctx) {
+  const tab = params.get('tab') || 'libraries';
+  const view = $('#view');
+  view.innerHTML = `<h1>Dashboard</h1><div class="tabs">
+    ${[['libraries', 'Libraries'], ['users', 'Users'], ['settings', 'Settings']].map(([t, l]) => `<a href="#/admin?tab=${t}" class="${t === tab ? 'active' : ''}">${l}</a>`).join('')}
+    </div><div id="admin-body"><div class="spinner"></div></div>`;
+  const el = $('#admin-body');
+  if (tab === 'users') await usersTab(el);
+  else if (tab === 'settings') await settingsTab(el);
+  else await librariesTab(el, ctx);
+}

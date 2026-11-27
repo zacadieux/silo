@@ -1,0 +1,46 @@
+# Silo media server. Works with `docker compose up -d` and as a Portainer stack.
+#
+# Portainer: Stacks > Add stack > Repository (points at this repo, builds the image), or
+#            Stacks > Add stack > Web editor with docker-compose.portainer.yml (uses a prebuilt image).
+#
+# External hard drives: mount each drive (or a parent folder that holds them) under /media in the
+# container. Then add libraries in Silo's Dashboard and pick folders with the "Browse" button.
+
+services:
+  silo:
+    build: .
+    image: silo:latest
+    container_name: silo
+    restart: unless-stopped
+    ports:
+      - "${SILO_PORT:-8096}:8096"
+    environment:
+      - TZ=${TZ:-UTC}
+      - TMDB_API_KEY=${TMDB_API_KEY:-}
+      - SILO_SCAN_INTERVAL_MINUTES=${SILO_SCAN_INTERVAL_MINUTES:-360}
+      - SILO_MAX_TRANSCODES=${SILO_MAX_TRANSCODES:-4}
+      - SILO_VIDEO_ENCODER=${SILO_VIDEO_ENCODER:-libx264}
+    # Runs as this user/group. It needs read access to your media. Use `id` on the host to find yours.
+    user: "${PUID:-1000}:${PGID:-1000}"
+    volumes:
+      # Database, sessions and image cache. Keep this.
+      - ${SILO_CONFIG_DIR:-./silo-config}:/config
+      # Media drives, read-only. Change the left side to where each drive is mounted on the host.
+      - ${MEDIA_DRIVE_1:-/mnt}:/media/drive1:ro
+      # More drives: uncomment and set MEDIA_DRIVE_2, MEDIA_DRIVE_3 ...
+      # - ${MEDIA_DRIVE_2}:/media/drive2:ro
+      # - ${MEDIA_DRIVE_3}:/media/drive3:ro
+      # Hot-plug: to see drives plugged in after Silo starts, mount their parent folder instead,
+      # e.g. /media/<you> or /mnt, with mount propagation (Linux hosts with shared mounts only):
+      # - type: bind
+      #   source: /media/zac
+      #   target: /media/usb
+      #   read_only: true
+      #   bind:
+      #     propagation: rslave
+    # Optional: AMD/Intel GPU transcoding. Uncomment, then set SILO_VIDEO_ENCODER=h264_vaapi
+    # and add the render group id from `getent group render` to group_add.
+    # devices:
+    #   - /dev/dri:/dev/dri
+    # group_add:
+    #   - "105"

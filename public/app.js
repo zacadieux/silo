@@ -1,0 +1,420 @@
+// Silo web client. Plain ES modules, no build step.
+import { openVideo } from './video.js';
+import { music } from './music.js';
+
+import { $, esc, api, toast, fmtTime, img, state } from './util.js';
+
+// ---------- helpers ----------
+
+function fmtRuntime(s) {
+  if (!s) return '';
+  if (s < 60) return `${Math.round(s)}s`;
+  const m = Math.round(s / 60);
+  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+}
+
+function fmtSize(b) {
+  if (!b) return '';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return `${b.toFixed(i > 1 ? 1 : 0)} ${u[i]}`;
+}
+
+
+function initials(t) {
+  return esc(String(t || '?').split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase());
+}
+
+/** Image with a text placeholder when the server has no artwork. */
+function art(item, w, type = 'poster') {
+  return `<img loading="lazy" src="${img(item.id, w, type)}" alt="" onerror="this.remove()"><div class="ph" style="z-index:-1">${initials(item.title)}</div>`;
+}
+
+function shape(item) {
+  if (item.type === 'episode') return 'landscape';
+  if (item.type === 'album' || item.type === 'track') return 'square';
+  if (item.type === 'artist') return 'square round';
+  return '';
+}
+
+function subtitleFor(item) {
+  switch (item.type) {
+    case 'episode': return `${item.seriesTitle ? esc(item.seriesTitle) + ' · ' : ''}S${item.parentIndex ?? '?'}E${item.index ?? '?'}`;
+    case 'season': return item.childCount ? `${item.childCount} episodes` : '';
+    case 'series': return [item.year, item.childCount ? `${item.childCount} episodes` : ''].filter(Boolean).join(' · ');
+    case 'album': return esc(item.artist || '') + (item.year ? ` · ${item.year}` : '');
+    case 'artist': return item.childCount ? `${item.childCount} tracks` : '';
+    case 'track': return esc(item.artist || '');
+    default: return item.year || '';
+  }
+}
+
+export function card(item) {
+  const pct = item.duration && item.position ? Math.min(100, (item.position / item.duration) * 100) : 0;
+  const badge = item.played ? '<span class="seen">✓</span>'
+    : item.unplayed && item.type !== 'artist' && item.type !== 'album' ? `<span class="count">${item.unplayed}</span>` : '';
+  return `<a class="card ${shape(item)}" href="#/item/${item.id}">
+    <div class="art">${art(item, item.type === 'episode' ? 480 : 320)}${badge}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>
+    <div class="t" title="${esc(item.title)}">${esc(item.title)}</div>
+    <div class="s">${subtitleFor(item) || '&nbsp;'}</div>
+  </a>`;
+}
+
+// ---------- app state + shell ----------
+
+const view = () => $('#view');
+
+function setShell(show) {
+  $('#sidebar').hidden = !show;
+  $('#topbar').hidden = !show;
+  document.body.classList.toggle('bare', !show);
+}
+
+const LIB_ICON = { movies: '🎬', tv: '📺', music: '🎵' };
+
+function renderNav() {
+  const r = location.hash || '#/';
+  const link = (href, ico, label) => `<a href="${href}" class="${r === href || (href !== '#/' && r.startsWith(href + '/')) || r.startsWith(href + '?') ? 'active' : ''}"><span class="ico">${ico}</span>${esc(label)}</a>`;
+  $('#nav').innerHTML = [
+    link('#/', '⌂', 'Home'),
+    state.libraries.length ? '<div class="section">Libraries</div>' : '',
+    ...state.libraries.map((l) => link(`#/library/${l.id}`, LIB_ICON[l.type], l.name)),
+    state.me?.isAdmin ? '<div class="section">Server</div>' + link('#/admin', '⚙', 'Dashboard') : '',
+  ].join('');
+  $('#side-foot').innerHTML = state.me
+    ? `<a href="#/account" title="Account">👤 ${esc(state.me.username)}</a><a href="#" id="logout">Sign out</a>`
+    : '';
+  const lo = $('#logout');
+  if (lo) lo.onclick = async (e) => {
+    e.preventDefault();
+    await api('/api/logout', { method: 'POST' }).catch(() => {});
+    music.stop();
+    state.me = null;
+    location.hash = '#/login';
+  };
+}
+
+async function loadLibraries() {
+  state.libraries = await api('/api/libraries');
+}
+
+// ---------- views ----------
+
+function authView(kind) {
+  setShell(false);
+  const setup = kind === 'setup';
+  view().innerHTML = `<div class="auth"><form class="panel" id="auth-form">
+    <div class="brand"><img src="/icon.svg" alt=""><span>Silo</span></div>
+    ${setup ? '<p class="muted small" style="margin-top:0">Welcome! Create the administrator account to get started.</p>' : ''}
+    <label class="field">Username<input type="text" name="username" autocomplete="username" required autofocus></label>
+    <label class="field">Password<input type="password" name="password" autocomplete="${setup ? 'new-password' : 'current-password'}" required></label>
+    ${setup ? '<label class="field">Confirm password<input type="password" name="confirm" autocomplete="new-password" required></label>' : ''}
+    <div class="error" id="auth-err"></div>
+    <button class="btn primary" type="submit">${setup ? 'Create account' : 'Sign in'}</button>
+  </form></div>`;
+  $('#auth-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    if (setup && f.get('password') !== f.get('confirm')) { $('#auth-err').textContent = 'Passwords do not match'; return; }
+    try {
+      await api(setup ? '/api/setup' : '/api/login', { method: 'POST', body: { username: f.get('username'), password: f.get('password') } });
+      state.me = await api('/api/me');
+      state.status.setupRequired = false;
+      await loadLibraries();
+      location.hash = setup ? '#/admin' : '#/';
+    } catch (err) {
+      $('#auth-err').textContent = err.message;
+    }
+  };
+}
+
+function shelf(title, items, href, wide) {
+  if (!items?.length) return '';
+  return `<h2>${esc(title)} ${href ? `<a class="more" href="${href}">See all ›</a>` : ''}</h2>
+    <div class="shelf ${wide ? 'wide' : ''}">${items.map(card).join('')}</div>`;
+}
+
+async function homeView() {
+  const data = await api('/api/home');
+  const parts = [];
+  if (!state.libraries.length) {
+    parts.push(`<h1>Welcome to Silo</h1><div class="empty">No libraries yet.${state.me.isAdmin
+      ? '<br><a class="btn primary" href="#/admin">Add a library</a>' : ' Ask your server admin to add one.'}</div>`);
+  }
+  parts.push(shelf('Continue watching', data.resume, null, true));
+  parts.push(shelf('Next up', data.nextUp, null, true));
+  for (const l of data.latest) {
+    parts.push(shelf(`Recently added in ${l.name}`, l.items, `#/library/${l.id}?sort=added`, false));
+  }
+  view().innerHTML = parts.join('') || '<div class="empty">Nothing here yet. Libraries are still scanning.</div>';
+}
+
+const LIB_TABS = {
+  movies: [['movie', 'Movies']],
+  tv: [['series', 'Shows']],
+  music: [['artist', 'Artists'], ['album', 'Albums']],
+};
+
+async function libraryView(id, params) {
+  const lib = state.libraries.find((l) => l.id === Number(id)) || (await loadLibraries(), state.libraries.find((l) => l.id === Number(id)));
+  if (!lib) { view().innerHTML = '<div class="empty">Library not found.</div>'; return; }
+  const tabs = LIB_TABS[lib.type];
+  const type = params.get('type') || tabs[0][0];
+  const sort = params.get('sort') || 'title';
+  const filter = params.get('q') || '';
+  const qs = (o) => '?' + new URLSearchParams({ type, sort, ...(filter ? { q: filter } : {}), ...o });
+  view().innerHTML = `<div class="row"><h1>${esc(lib.name)}</h1><span class="spacer"></span>
+      <input type="search" id="lib-filter" placeholder="Filter" value="${esc(filter)}" style="width:180px">
+      <select id="lib-sort">${[['title', 'A–Z'], ['added', 'Recently added'], ['year', 'Year'], ['rating', 'Rating'], ['random', 'Random']]
+        .map(([v, l]) => `<option value="${v}" ${v === sort ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    ${tabs.length > 1 ? `<div class="tabs">${tabs.map(([t, l]) => `<a href="#/library/${lib.id}${qs({ type: t })}" class="${t === type ? 'active' : ''}">${l}</a>`).join('')}</div>` : '<div style="height:14px"></div>'}
+    <div class="grid" id="lib-grid"></div><div id="lib-more" style="text-align:center;margin-top:24px"></div>`;
+  $('#lib-sort').onchange = (e) => { location.hash = `#/library/${lib.id}${qs({ sort: e.target.value })}`; };
+  let ft;
+  $('#lib-filter').oninput = (e) => {
+    clearTimeout(ft);
+    ft = setTimeout(() => {
+      const p = new URLSearchParams({ type, sort });
+      if (e.target.value) p.set('q', e.target.value);
+      history.replaceState(null, '', `#/library/${lib.id}?${p}`);
+      load(0, true);
+    }, 250);
+  };
+  let offset = 0;
+  const load = async (off, reset) => {
+    const f = $('#lib-filter').value;
+    const p = new URLSearchParams({ type, sort, offset: off, limit: 120 });
+    if (f) p.set('q', f);
+    const data = await api(`/api/libraries/${lib.id}/items?${p}`);
+    const grid = $('#lib-grid');
+    if (!grid) return;
+    if (reset) grid.innerHTML = '';
+    grid.insertAdjacentHTML('beforeend', data.items.map(card).join(''));
+    offset = off + data.items.length;
+    if (!data.total) grid.outerHTML = `<div class="empty" id="lib-grid">${f ? 'No matches.' : 'This library is empty. If you just added it, the scan may still be running.'}</div>`;
+    $('#lib-more').innerHTML = offset < data.total ? '<button class="btn">Load more</button>' : '';
+    const b = $('#lib-more button');
+    if (b) b.onclick = () => load(offset);
+  };
+  await load(0, true);
+}
+
+function heroMeta(item) {
+  const bits = [];
+  if (item.year) bits.push(item.year);
+  if (item.duration && item.type !== 'track') bits.push(fmtRuntime(item.duration));
+  if (item.rating) bits.push(`★ ${item.rating.toFixed(1)}`);
+  if (item.height) bits.push(item.height >= 2000 ? '4K' : item.height >= 1000 ? '1080p' : item.height >= 700 ? '720p' : 'SD');
+  if (item.played) bits.push('<span style="color:var(--ok)">✓ Watched</span>');
+  const genres = (item.genres || '').split(/[,;/]\s*/).filter(Boolean).slice(0, 4).map((g) => `<span class="chip">${esc(g)}</span>`).join('');
+  return `<div class="meta">${bits.map((b) => `<span>${b}</span>`).join('<span class="muted">·</span>')}${genres}</div>`;
+}
+
+function crumbs(item) {
+  const links = [];
+  if (item.library) links.push(`<a href="#/library/${item.library.id}">${esc(item.library.name)}</a>`);
+  for (const a of item.ancestors || []) links.push(`<a href="#/item/${a.id}">${esc(a.title)}</a>`);
+  return `<div class="crumbs">${links.join('<span>›</span>')}</div>`;
+}
+
+function techInfo(item) {
+  if (!state.me.isAdmin || !item.path) return '';
+  const bits = [item.container, item.videoCodec, item.audioCodec, item.width && `${item.width}×${item.height}`, fmtSize(item.size),
+    item.bitrate && `${Math.round(item.bitrate / 1000)} kbps`, item.playback && `plays as: ${item.playback.mode}`].filter(Boolean);
+  return `<div class="tech">${esc(bits.join(' · '))}<br>${esc(item.path)}</div>`;
+}
+
+async function itemView(id) {
+  const item = await api(`/api/items/${id}`);
+  const isVideo = item.type === 'movie' || item.type === 'episode';
+  const sq = ['album', 'artist', 'track'].includes(item.type);
+  const actions = [];
+  if (isVideo) {
+    const resume = item.position > 30 && !item.played;
+    actions.push(`<button class="btn primary" data-act="play">▶ ${resume ? `Resume from ${fmtTime(item.position)}` : 'Play'}</button>`);
+    if (resume) actions.push('<button class="btn" data-act="restart">Play from start</button>');
+  }
+  if (item.type === 'series' && item.nextUp) {
+    actions.push(`<a class="btn primary" href="#/item/${item.nextUp.id}" data-play="${item.nextUp.id}">▶ ${item.nextUp.position > 30 ? 'Resume' : 'Play'} S${item.nextUp.parentIndex}E${item.nextUp.index}</a>`);
+  }
+  if (item.type === 'season' && item.children?.length) {
+    const nx = item.children.find((c) => !c.played) || item.children[0];
+    actions.push(`<button class="btn primary" data-play="${nx.id}">▶ Play E${nx.index ?? ''}</button>`);
+  }
+  if (item.type === 'album' || item.type === 'artist') {
+    actions.push('<button class="btn primary" data-act="playall">▶ Play</button><button class="btn" data-act="shuffle">⤮ Shuffle</button><button class="btn" data-act="queue">+ Queue</button>');
+  }
+  if (item.type !== 'artist' && item.type !== 'album' && item.type !== 'track') {
+    const watched = item.played || (item.childCount && !item.unplayed);
+    actions.push(`<button class="btn" data-act="toggle-played">${watched ? 'Mark unwatched' : 'Mark watched'}</button>`);
+  }
+  if (state.me.isAdmin && (item.type === 'movie' || item.type === 'series')) actions.push('<button class="btn ghost" data-act="refresh" title="Look up metadata online">↻ Refresh metadata</button>');
+
+  let body = '';
+  if (item.type === 'series' || item.type === 'artist') {
+    body = `<h2>${item.type === 'series' ? 'Seasons' : 'Albums'}</h2><div class="grid">${item.children.map(card).join('')}</div>`;
+  } else if (item.type === 'season') {
+    body = `<h2>Episodes</h2><div class="episodes">${item.children.map((e) => `
+      <div class="ep"><a class="art" href="#/item/${e.id}">${art(e, 400)}${e.played ? '<span class="seen" style="position:absolute;top:6px;right:6px">✓</span>' : ''}
+        ${e.position && e.duration ? `<div class="bar" style="position:absolute;left:0;right:0;bottom:0;height:4px;background:#0008"><i style="display:block;height:100%;background:var(--accent);width:${Math.min(100, (e.position / e.duration) * 100)}%"></i></div>` : ''}</a>
+        <div><a href="#/item/${e.id}" class="t">${e.index != null ? `${e.index}. ` : ''}${esc(e.title)}</a>
+          <div class="muted small">${fmtRuntime(e.duration)}</div></div>
+        <div class="act"><button class="btn sm" data-play="${e.id}">▶ Play</button></div></div>`).join('')}</div>`;
+  } else if (item.type === 'album') {
+    const discs = new Set(item.children.map((t) => t.parentIndex || 1));
+    let lastDisc = null;
+    body = `<table class="tracks"><tbody>${item.children.map((t, i) => {
+      let head = '';
+      if (discs.size > 1 && t.parentIndex !== lastDisc) { lastDisc = t.parentIndex; head = `<tr class="disc"><td colspan="4">Disc ${t.parentIndex || 1}</td></tr>`; }
+      return `${head}<tr data-idx="${i}" data-id="${t.id}"><td class="n">${t.index ?? ''}</td><td>${esc(t.title)}${t.artist && t.artist !== item.artist ? `<div class="muted small">${esc(t.artist)}</div>` : ''}</td>
+        <td class="d">${fmtTime(t.duration)}</td><td class="a"><button class="icon-btn" data-enqueue="${i}" title="Add to queue">+</button></td></tr>`;
+    }).join('')}</tbody></table>`;
+  } else if (item.type === 'episode' && item.next) {
+    body = `<h2>Next episode</h2><div class="shelf wide">${card({ ...item.next, seriesTitle: item.seriesTitle })}</div>`;
+  }
+
+  const sub = item.type === 'episode' ? `<div class="muted">S${item.parentIndex}E${item.index}${item.seriesTitle ? ` · <a href="#/item/${item.ancestors[0].id}">${esc(item.seriesTitle)}</a>` : ''}</div>`
+    : item.type === 'album' ? `<div class="muted">${item.ancestors[0] ? `<a href="#/item/${item.ancestors[0].id}">${esc(item.artist || item.ancestors[0].title)}</a>` : esc(item.artist || '')}${item.childCount ? ` · ${item.childCount} tracks` : ''}</div>` : '';
+  const backdropSrc = item.type === 'artist' || item.type === 'album' ? img(item.id, 800) : img(item.id, 1280, 'backdrop');
+  view().innerHTML = `<section class="hero"><div class="bg" style="background-image:url('${backdropSrc}')"></div>
+      <div class="poster ${item.type === 'episode' ? 'landscape' : ''} ${sq ? 'square' : ''}"><div class="card ${shape(item)}"><div class="art">${art(item, 480)}</div></div></div>
+      <div class="info">${crumbs(item)}<h1>${esc(item.title)}</h1>${sub}${heroMeta(item)}
+        ${item.overview ? `<p class="overview">${esc(item.overview)}</p>` : ''}
+        <div class="row">${actions.join('')}</div>${techInfo(item)}</div></section>${body}`;
+
+  view().onclick = async (e) => {
+    const playBtn = e.target.closest('[data-play]');
+    if (playBtn) { e.preventDefault(); return playItem(Number(playBtn.dataset.play)); }
+    const enq = e.target.closest('[data-enqueue]');
+    if (enq) { e.stopPropagation(); const t = item.children[Number(enq.dataset.enqueue)]; music.enqueue([{ ...t, album: item.title, albumId: item.id }]); return toast('Added to queue'); }
+    const row = e.target.closest('tr[data-idx]');
+    if (row && item.type === 'album') {
+      const tracks = await api(`/api/items/${item.id}/tracks`);
+      return music.play(tracks, Number(row.dataset.idx));
+    }
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (!act) return;
+    try {
+      if (act === 'play') openVideo(item, { start: item.played ? 0 : item.position || 0 });
+      if (act === 'restart') openVideo(item, { start: 0 });
+      if (act === 'playall' || act === 'shuffle' || act === 'queue') {
+        let tracks = await api(`/api/items/${item.id}/tracks`);
+        if (act === 'shuffle') tracks = tracks.map((t) => [Math.random(), t]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+        if (act === 'queue') { music.enqueue(tracks); toast(`Queued ${tracks.length} tracks`); } else music.play(tracks, 0);
+      }
+      if (act === 'toggle-played') {
+        const watched = item.played || (item.childCount && !item.unplayed);
+        await api(`/api/items/${item.id}/played`, { method: 'POST', body: { played: !watched } });
+        router();
+      }
+      if (act === 'refresh') {
+        toast('Looking up metadata…');
+        await api(`/api/items/${item.id}/refresh`, { method: 'POST' });
+        router();
+      }
+    } catch (err) { toast(err.message, true); }
+  };
+  if (item.type === 'album') music.highlight();
+}
+
+async function playItem(id) {
+  const item = await api(`/api/items/${id}`);
+  if (item.type === 'track') return music.play([item], 0);
+  openVideo(item, { start: item.played ? 0 : item.position || 0 });
+}
+
+async function searchView(params) {
+  const term = params.get('q') || '';
+  $('#search-input').value = term;
+  if (!term) { view().innerHTML = '<div class="empty">Type to search.</div>'; return; }
+  const { results } = await api(`/api/search?q=${encodeURIComponent(term)}`);
+  const groups = [['Movies', 'movie'], ['Shows', 'series'], ['Episodes', 'episode'], ['Artists', 'artist'], ['Albums', 'album'], ['Songs', 'track']];
+  const html = groups.map(([label, t]) => {
+    const items = results.filter((r) => r.type === t);
+    if (!items.length) return '';
+    if (t === 'track') {
+      return `<h2>${label}</h2><table class="tracks"><tbody>${items.map((r) => `<tr data-track="${r.id}"><td>${esc(r.title)}<div class="muted small">${esc(r.artist || '')}</div></td><td class="d">${fmtTime(r.duration)}</td></tr>`).join('')}</tbody></table>`;
+    }
+    return `<h2>${label}</h2><div class="grid ${t === 'episode' ? 'wide' : ''}">${items.map(card).join('')}</div>`;
+  }).join('');
+  view().innerHTML = `<h1>Results for “${esc(term)}”</h1>${html || '<div class="empty">No results.</div>'}`;
+  view().onclick = (e) => {
+    const tr = e.target.closest('[data-track]');
+    if (tr) playItem(Number(tr.dataset.track));
+  };
+}
+
+async function accountView() {
+  view().innerHTML = `<h1>Account</h1><div class="panel" style="max-width:420px"><form id="pw-form">
+    <h3 style="margin-top:0">Change password</h3>
+    <label class="field">Current password<input type="password" name="current" required autocomplete="current-password"></label>
+    <label class="field">New password<input type="password" name="password" required autocomplete="new-password"></label>
+    <button class="btn primary">Save</button></form></div>`;
+  $('#pw-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      await api('/api/me/password', { method: 'PUT', body: { current: f.get('current'), password: f.get('password') } });
+      toast('Password changed');
+      e.target.reset();
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
+// ---------- router ----------
+
+let routeToken = 0;
+async function router() {
+  const token = ++routeToken;
+  document.body.classList.remove('nav-open');
+  const hash = location.hash.slice(1) || '/';
+  const [pathPart, queryPart] = hash.split('?');
+  const params = new URLSearchParams(queryPart || '');
+  const seg = pathPart.split('/').filter(Boolean);
+
+  if (!state.status) state.status = await api('/api/status');
+  if (state.status.setupRequired && seg[0] !== 'setup') { location.hash = '#/setup'; return; }
+  if (seg[0] === 'setup') {
+    if (state.status.setupRequired) state.status = await api('/api/status');
+    if (state.status.setupRequired) return authView('setup');
+    location.hash = '#/';
+    return;
+  }
+  if (seg[0] === 'login') return authView('login');
+  if (!state.me) {
+    try { state.me = await api('/api/me'); await loadLibraries(); } catch { return; }
+  }
+  setShell(true);
+  renderNav();
+  view().onclick = null;
+  view().innerHTML = '<div class="spinner"></div>';
+  window.scrollTo(0, 0);
+  try {
+    if (!seg.length) await homeView();
+    else if (seg[0] === 'library') await libraryView(seg[1], params);
+    else if (seg[0] === 'item') await itemView(seg[1]);
+    else if (seg[0] === 'search') await searchView(params);
+    else if (seg[0] === 'account') await accountView();
+    else if (seg[0] === 'admin' && state.me.isAdmin) {
+      const { adminView } = await import('./admin.js');
+      await adminView(params, { onLibrariesChanged: async () => { await loadLibraries(); renderNav(); } });
+    } else view().innerHTML = '<div class="empty">Page not found.</div>';
+  } catch (err) {
+    if (token === routeToken) view().innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+  }
+}
+
+window.addEventListener('hashchange', router);
+$('#menu-btn').onclick = () => document.body.classList.toggle('nav-open');
+let st;
+$('#search-input').oninput = (e) => {
+  clearTimeout(st);
+  st = setTimeout(() => {
+    const v = e.target.value.trim();
+    if (v) location.hash = `#/search?q=${encodeURIComponent(v)}`;
+  }, 300);
+};
+$('#search-form').onsubmit = (e) => { e.preventDefault(); const v = $('#search-input').value.trim(); if (v) location.hash = `#/search?q=${encodeURIComponent(v)}`; };
+document.addEventListener('silo:refresh', () => { if (!location.hash.startsWith('#/admin')) router(); });
+router();

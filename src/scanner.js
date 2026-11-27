@@ -1,0 +1,308 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { q, tx } from './db.js';
+import { ffprobe, summarize, mapLimit } from './probe.js';
+import {
+  VIDEO_EXT, AUDIO_EXT, SUB_EXT, IMAGE_EXT,
+  parseMovie, parseEpisode, parseTitleYear, parseTrackFile, parseIndex, sortTitle, yearFrom, cleanTitle,
+} from './parse.js';
+import { enrichLibrary } from './metadata.js';
+
+/** Library id -> folders that were unreachable at the last scan. */
+export const offlineRoots = new Map();
+
+export const scanState = { running: false, libraryId: null, libraryName: null, done: 0, total: 0, startedAt: null, lastError: null, queue: [] };
+
+async function walk(dir, exts, out = []) {
+  let entries;
+  try {
+    entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  } catch (e) {
+    console.warn(`[scan] cannot read ${dir}: ${e.message}`);
+    return out;
+  }
+  for (const ent of entries) {
+    if (ent.name.startsWith('.') || ent.name === '@eaDir' || ent.name === '#recycle') continue;
+    const full = path.join(dir, ent.name);
+    let isDir = ent.isDirectory();
+    let isFile = ent.isFile();
+    if (ent.isSymbolicLink()) {
+      try { const st = await fs.promises.stat(full); isDir = st.isDirectory(); isFile = st.isFile(); } catch { continue; }
+    }
+    if (isDir) {
+      if (/^(extras|featurettes|behind the scenes|deleted scenes|trailers|samples?)$/i.test(ent.name)) continue;
+      await walk(full, exts, out);
+    } else if (isFile && exts.has(path.extname(ent.name).toLowerCase())) {
+      if (/(^|[\s._-])sample([\s._-]|$)/i.test(path.basename(ent.name, path.extname(ent.name)))) continue;
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+const dirCache = new Map();
+function listDir(dir) {
+  if (!dirCache.has(dir)) {
+    try { dirCache.set(dir, fs.readdirSync(dir)); } catch { dirCache.set(dir, []); }
+  }
+  return dirCache.get(dir);
+}
+
+/** First existing image in dir whose base name (case-insensitive) is in names. */
+function findImage(dir, names) {
+  const files = listDir(dir);
+  for (const n of names) {
+    for (const f of files) {
+      const ext = path.extname(f).toLowerCase();
+      if (IMAGE_EXT.includes(ext) && path.basename(f, path.extname(f)).toLowerCase() === n.toLowerCase()) return path.join(dir, f);
+    }
+  }
+  return null;
+}
+
+function externalSubs(file) {
+  const dir = path.dirname(file);
+  const base = path.basename(file, path.extname(file)).toLowerCase();
+  const out = [];
+  for (const f of listDir(dir)) {
+    const ext = path.extname(f).toLowerCase();
+    if (!SUB_EXT.has(ext)) continue;
+    const b = path.basename(f, ext);
+    if (b.toLowerCase() === base || b.toLowerCase().startsWith(base + '.')) {
+      const tag = b.slice(base.length + 1) || null;
+      out.push({ file: path.join(dir, f), language: tag ? tag.split('.')[0] : null, forced: /forced/i.test(tag || ''), codec: ext.slice(1) });
+    }
+  }
+  return out;
+}
+
+function upsert(libraryId, key, fields) {
+  const existing = q('SELECT id FROM items WHERE library_id = ? AND key = ?').get(libraryId, key);
+  if (existing) {
+    const cols = Object.keys(fields);
+    const set = cols.map((c) => (c === 'poster' || c === 'backdrop' ? `${c} = COALESCE(?, ${c})` : `${c} = ?`)).join(', ');
+    q(`UPDATE items SET ${set} WHERE id = ?`).run(...cols.map((c) => fields[c] ?? null), existing.id);
+    return existing.id;
+  }
+  const cols = ['library_id', 'key', 'added_at', ...Object.keys(fields)];
+  const vals = [libraryId, key, Date.now(), ...Object.values(fields).map((v) => v ?? null)];
+  const r = q(`INSERT INTO items (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...vals);
+  return Number(r.lastInsertRowid);
+}
+
+function fileFields(file, st, info) {
+  return {
+    path: file,
+    size: st.size,
+    mtime: Math.floor(st.mtimeMs),
+    duration: info.duration,
+    container: info.formatNames,
+    video_codec: info.videoCodec,
+    audio_codec: info.audioCodec,
+    width: info.width,
+    height: info.height,
+    bitrate: info.bitrate,
+    streams: JSON.stringify({ ...info.tracks, external: info.external || [] }),
+  };
+}
+
+// ---------- per-type handlers ----------
+
+function addMovie(lib, root, file, st, info) {
+  const { title, year } = parseMovie(file);
+  const dir = path.dirname(file);
+  const base = path.basename(file, path.extname(file));
+  const ownFolder = dir !== root;
+  const poster = findImage(dir, [`${base}-poster`, base, ...(ownFolder ? ['poster', 'folder', 'cover', 'movie'] : [])]);
+  const backdrop = findImage(dir, [`${base}-fanart`, `${base}-backdrop`, ...(ownFolder ? ['fanart', 'backdrop', 'background'] : [])]);
+  const t = info.tags.title && !info.tags.title.match(/\.(mkv|mp4|avi)$/i) && !title ? info.tags.title : title;
+  return upsert(lib.id, `file:${file}`, {
+    type: 'movie', parent_id: null, title: t, sort_title: sortTitle(t), year: year || yearFrom(info.tags.date),
+    poster, backdrop, ...fileFields(file, st, info),
+  });
+}
+
+function addEpisode(lib, root, file, st, info) {
+  const rel = path.relative(root, file).split(path.sep);
+  const ep = parseEpisode(file) || { series: null, season: 1, episode: null, title: null };
+  let seriesDir = null;
+  let seriesName;
+  let seriesYear = null;
+  if (rel.length > 1) {
+    seriesDir = path.join(root, rel[0]);
+    ({ title: seriesName, year: seriesYear } = parseTitleYear(rel[0]));
+  } else {
+    seriesName = ep.series || cleanTitle(path.basename(file, path.extname(file)));
+  }
+  const seriesKey = `series:${(seriesDir || seriesName).toLowerCase()}`;
+  const seriesId = upsert(lib.id, seriesKey, {
+    type: 'series', parent_id: null, title: seriesName, sort_title: sortTitle(seriesName), year: seriesYear,
+    path: seriesDir,
+    poster: seriesDir ? findImage(seriesDir, ['poster', 'folder', 'cover', 'show']) : null,
+    backdrop: seriesDir ? findImage(seriesDir, ['fanart', 'backdrop', 'background']) : null,
+  });
+  const sn = ep.season ?? 1;
+  const seasonDir = path.dirname(file);
+  const pad = String(sn).padStart(2, '0');
+  const seasonTitle = sn === 0 ? 'Specials' : `Season ${sn}`;
+  const seasonId = upsert(lib.id, `season:${seriesKey}:${sn}`, {
+    type: 'season', parent_id: seriesId, title: seasonTitle, sort_title: String(sn).padStart(4, '0'), index_number: sn,
+    path: seasonDir !== seriesDir ? seasonDir : null,
+    poster: (seriesDir && findImage(seriesDir, [`season${pad}-poster`, `season${sn}-poster`, sn === 0 ? 'season-specials-poster' : '_none_']))
+      || (seasonDir !== seriesDir && seasonDir !== root ? findImage(seasonDir, ['poster', 'folder', 'cover']) : null),
+  });
+  const base = path.basename(file, path.extname(file));
+  const epTitle = ep.title || (ep.episode != null ? `Episode ${ep.episode}` : cleanTitle(base));
+  return upsert(lib.id, `file:${file}`, {
+    type: 'episode', parent_id: seasonId, title: epTitle,
+    sort_title: `${String(sn).padStart(4, '0')}-${String(ep.episode ?? 9999).padStart(5, '0')}`,
+    index_number: ep.episode, parent_index: sn, year: yearFrom(info.tags.date),
+    poster: findImage(path.dirname(file), [`${base}-thumb`, base]),
+    ...fileFields(file, st, info),
+  });
+}
+
+function addTrack(lib, root, file, st, info) {
+  const t = info.tags;
+  const fromName = parseTrackFile(file);
+  const rel = path.relative(root, file).split(path.sep);
+  const albumDir = path.dirname(file);
+  // Folder fallbacks: Artist/Album/track or Album/track
+  const folderAlbum = rel.length >= 2 ? rel[rel.length - 2] : null;
+  const folderArtist = rel.length >= 3 ? rel[rel.length - 3] : null;
+  const discFolder = folderAlbum && /^(cd|disc|disk)\s*\d+$/i.test(folderAlbum);
+  const albumName = t.album || (discFolder ? folderArtist : folderAlbum) || 'Unknown Album';
+  const artistName = t.album_artist || t.albumartist || t['album artist'] || t.artist || (discFolder ? rel[rel.length - 4] : folderArtist) || fromName.artist || 'Unknown Artist';
+  const trackArtist = t.artist || artistName;
+  const artistId = upsert(lib.id, `artist:${artistName.toLowerCase()}`, {
+    type: 'artist', parent_id: null, title: artistName, sort_title: sortTitle(artistName),
+    poster: rel.length >= 3 ? findImage(path.dirname(discFolder ? path.dirname(albumDir) : albumDir), ['artist']) : null,
+  });
+  const coverDir = discFolder ? path.dirname(albumDir) : albumDir;
+  const cover = findImage(albumDir, ['cover', 'folder', 'front', 'album', 'albumart']) || findImage(coverDir, ['cover', 'folder', 'front', 'album']);
+  const albumId = upsert(lib.id, `album:${artistName.toLowerCase()}:${albumName.toLowerCase()}`, {
+    type: 'album', parent_id: artistId, title: albumName, sort_title: sortTitle(albumName),
+    year: yearFrom(t.date || t.year || t.originaldate), genres: t.genre || null, artist: artistName,
+    path: coverDir,
+    poster: cover || (info.hasCover ? `embedded:${file}` : null),
+  });
+  const title = t.title || fromName.title;
+  const disc = parseIndex(t.disc || t.discnumber) ?? fromName.disc ?? (discFolder ? parseIndex(folderAlbum.replace(/\D+/g, '')) : null) ?? 1;
+  const track = parseIndex(t.track || t.tracknumber) ?? fromName.track;
+  return upsert(lib.id, `file:${file}`, {
+    type: 'track', parent_id: albumId, title, artist: trackArtist,
+    sort_title: `${String(disc).padStart(3, '0')}-${String(track ?? 999).padStart(4, '0')}-${sortTitle(title)}`,
+    index_number: track, parent_index: disc, year: yearFrom(t.date), genres: t.genre || null,
+    ...fileFields(file, st, info),
+  });
+}
+
+const HANDLERS = { movies: [VIDEO_EXT, addMovie], tv: [VIDEO_EXT, addEpisode], music: [AUDIO_EXT, addTrack] };
+const FILE_TYPES = { movies: ['movie'], tv: ['episode'], music: ['track'] };
+const CONTAINER_TYPES = { movies: [], tv: ['season', 'series'], music: ['album', 'artist'] };
+
+export async function scanLibrary(libraryId) {
+  const lib = q('SELECT * FROM libraries WHERE id = ?').get(libraryId);
+  if (!lib) throw new Error('Library not found');
+  const [exts, handler] = HANDLERS[lib.type];
+  const roots = JSON.parse(lib.paths);
+  dirCache.clear();
+  const files = [];
+  // An unplugged external drive usually leaves an empty or missing folder behind. Treat that as
+  // offline and keep its items (and everyone's watch history) instead of deleting them.
+  const offline = [];
+  for (const root of roots) {
+    let entries = null;
+    try { entries = await fs.promises.readdir(root); } catch { /* missing */ }
+    if (!entries || entries.length === 0) { offline.push(root); continue; }
+    for (const f of await walk(root, exts)) files.push([root, f]);
+  }
+  if (offline.length) console.warn(`[scan] ${lib.name}: folder offline or empty, keeping its items: ${offline.join(', ')}`);
+  const isOffline = (p) => offline.some((r) => p && (p === r || p.startsWith(r.endsWith(path.sep) ? r : r + path.sep)));
+  scanState.total = files.length;
+  scanState.done = 0;
+  const seen = new Set();
+  const existing = new Map(q('SELECT id, path, size, mtime, poster FROM items WHERE library_id = ? AND path IS NOT NULL AND size IS NOT NULL').all(lib.id).map((r) => [r.path, r]));
+  let added = 0;
+  let updated = 0;
+  let failed = 0;
+
+  await mapLimit(files, 4, async ([root, file]) => {
+    try {
+      const st = await fs.promises.stat(file);
+      const prev = existing.get(file);
+      if (prev && prev.size === st.size && prev.mtime === Math.floor(st.mtimeMs)) {
+        seen.add(prev.id);
+        return;
+      }
+      const info = summarize(await ffprobe(file));
+      if (lib.type !== 'music' && !info.videoCodec) return; // not actually a video
+      if (lib.type === 'music' && !info.audioCodec) return;
+      if (lib.type !== 'music') info.external = externalSubs(file);
+      const id = tx(() => handler(lib, root, file, st, info));
+      seen.add(id);
+      prev ? updated++ : added++;
+    } catch (e) {
+      failed++;
+      console.warn(`[scan] failed ${file}: ${e.message}`);
+    } finally {
+      scanState.done++;
+    }
+  });
+
+  // Remove files that disappeared, then containers left empty.
+  let removed = 0;
+  tx(() => {
+    for (const type of FILE_TYPES[lib.type]) {
+      for (const row of q('SELECT id, path FROM items WHERE library_id = ? AND type = ?').all(lib.id, type)) {
+        if (!seen.has(row.id) && !isOffline(row.path)) { q('DELETE FROM items WHERE id = ?').run(row.id); removed++; }
+      }
+    }
+    for (const type of CONTAINER_TYPES[lib.type]) {
+      q(`DELETE FROM items WHERE library_id = ? AND type = ? AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id)`).run(lib.id, type);
+    }
+    q('UPDATE libraries SET last_scan = ? WHERE id = ?').run(Date.now(), lib.id);
+    offlineRoots.set(lib.id, offline);
+  });
+  dirCache.clear();
+  console.log(`[scan] ${lib.name}: ${files.length} files, ${added} added, ${updated} updated, ${removed} removed, ${failed} failed`);
+
+  try {
+    await enrichLibrary(lib);
+  } catch (e) {
+    console.warn(`[metadata] ${lib.name}: ${e.message}`);
+  }
+  return { files: files.length, added, updated, removed, failed, offline };
+}
+
+/** Queue scans so only one runs at a time. */
+export function queueScan(libraryIds) {
+  for (const id of libraryIds) if (!scanState.queue.includes(id) && scanState.libraryId !== id) scanState.queue.push(id);
+  if (!scanState.running) runQueue();
+}
+
+async function runQueue() {
+  scanState.running = true;
+  while (scanState.queue.length) {
+    const id = scanState.queue.shift();
+    const lib = q('SELECT name FROM libraries WHERE id = ?').get(id);
+    if (!lib) continue;
+    scanState.libraryId = id;
+    scanState.libraryName = lib.name;
+    scanState.startedAt = Date.now();
+    try {
+      await scanLibrary(id);
+      scanState.lastError = null;
+    } catch (e) {
+      scanState.lastError = `${lib.name}: ${e.message}`;
+      console.error('[scan]', e);
+    }
+  }
+  scanState.running = false;
+  scanState.libraryId = null;
+  scanState.libraryName = null;
+}
+
+export function scanAll() {
+  queueScan(q('SELECT id FROM libraries').all().map((r) => r.id));
+}

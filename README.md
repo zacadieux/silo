@@ -1,0 +1,155 @@
+# Silo
+
+A self-hosted media server for your movies, TV shows and music. Point it at folders (including external hard drives), and it scans them, pulls artwork and details, and streams everything to any browser on your network: direct play when the browser can handle the file, and on-the-fly ffmpeg transcoding when it can't.
+
+- **Movies, TV and music libraries** with automatic scanning of local folders and drives
+- **Metadata** from file names, folder artwork (`poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`), embedded music tags and cover art, and optionally [TMDB](https://www.themoviedb.org/) for posters, plots, genres and episode titles
+- **Web player** with resume, seeking, subtitles (embedded text tracks and `.srt`/`.vtt`/`.ass` files next to the video), audio track choice, quality selection, next-episode countdown
+- **Music player** bar with queue, shuffle, repeat, and media keys / lock screen controls
+- **Streaming**: direct play with HTTP range requests, remuxing (copy the video, convert audio/container) and full transcoding to H.264/AAC, with optional Intel/AMD (VAAPI) or NVIDIA hardware encoding
+- **Accounts**: an admin plus as many users as you like, each with their own watch history and "continue watching"
+- **Safe with external drives**: if a drive is unplugged when a scan runs, Silo marks the folder offline and keeps its items and watch history instead of deleting them
+- **Small**: Node.js 22, built-in SQLite, ffmpeg. No other dependencies.
+
+## Install with Portainer
+
+### Option A: from a Git repository (builds the image for you)
+
+1. In Portainer go to **Stacks > Add stack**, name it `silo`, and choose **Repository**.
+2. Repository URL: this repo's URL. Compose path: `docker-compose.yml`.
+3. Under **Environment variables**, add at least `MEDIA_DRIVE_1` (see [External hard drives](#external-hard-drives)). `stack.env.example` lists all of them.
+4. Click **Deploy the stack**, then open `http://<server-ip>:8096`.
+
+### Option B: paste into the web editor (uses the published image)
+
+The included GitHub Actions workflow publishes `ghcr.io/<owner>/silo:latest` on every push to `main`.
+
+1. **Stacks > Add stack > Web editor**, and paste `docker-compose.portainer.yml`.
+2. Set the environment variables at the bottom of the page.
+3. **Deploy the stack**.
+
+If the GHCR package is private, either make it public (GitHub > your profile > Packages > silo > Package settings) or add `ghcr.io` as a registry in Portainer with a GitHub token.
+
+### First run
+
+Open Silo in a browser. It asks you to create the admin account, then takes you to the **Dashboard** where you add libraries. Click **Browse** to pick folders: every drive you mounted shows up as a button at the top of the folder picker.
+
+## External hard drives
+
+Docker containers only see host folders you mount into them. Mount each drive under `/media` inside the container, read-only:
+
+```yaml
+volumes:
+  - ${MEDIA_DRIVE_1}:/media/drive1:ro
+  - ${MEDIA_DRIVE_2}:/media/drive2:ro
+```
+
+Set `MEDIA_DRIVE_1`, `MEDIA_DRIVE_2`, … to where the drives are mounted **on the host**. Common places:
+
+| Host | Where drives usually mount |
+| --- | --- |
+| Ubuntu / Debian desktop | `/media/<your-user>/<drive-label>` |
+| Linux server (fstab) | wherever you chose, e.g. `/mnt/usb1` |
+| Raspberry Pi OS | `/media/<your-user>/<drive-label>` |
+| Unraid (Unassigned Devices) | `/mnt/disks/<drive>` |
+| Synology | `/volumeUSB1/usbshare` |
+| TrueNAS SCALE | `/mnt/<pool>/<dataset>` |
+| Docker Desktop (Windows) | `E:/` style paths, e.g. `E:/Movies:/media/e:ro` |
+| Docker Desktop (macOS) | `/Volumes/<drive>` (add it under Settings > Resources > File sharing) |
+
+Tips for drives on a Linux server:
+
+- **Give the drive a fixed mount point.** Desktop automounts change if the label changes and only happen when someone logs in. On a server, add the drive to `/etc/fstab` by UUID so it mounts at boot to the same path:
+  ```
+  # find the UUID with: lsblk -f
+  UUID=1234-ABCD  /mnt/usb1  exfat  defaults,nofail,uid=1000,gid=1000  0  0
+  ```
+  `nofail` lets the machine boot when the drive is unplugged. For NTFS use `ntfs3` (or `ntfs-3g`), for ext4 drop the `uid`/`gid` options and make sure files are readable.
+- **Permissions.** Silo runs as `PUID:PGID` (default `1000:1000`). That user must be able to read your media. Run `id` on the host to see your user's ids and set `PUID`/`PGID` to match. For NTFS/exFAT/FAT drives, the `uid=`/`gid=` mount options decide the owner.
+- **Plugging drives in later.** A drive mounted after the container started won't appear inside it unless you restart the stack. To make hot-plugged drives show up automatically, mount the *parent* folder with mount propagation (Linux only; the compose file has a commented example):
+  ```yaml
+  - type: bind
+    source: /media/zac
+    target: /media/usb
+    read_only: true
+    bind:
+      propagation: rslave
+  ```
+  If Docker answers "is mounted on / but it is not a shared or slave mount", your host's root mount isn't shared. Use the plain `:ro` mounts instead and restart the stack after plugging in a drive.
+- **Unplugged drives.** If a library folder is missing or empty during a scan, Silo leaves its items alone and shows the folder as *offline* in the Dashboard. Plug the drive back in and rescan.
+
+## Organising media
+
+```
+Movies/
+  The Matrix (1999)/
+    The Matrix (1999).mkv
+    The Matrix (1999).en.srt     ← external subtitles (any language tag)
+    poster.jpg                   ← optional artwork
+    fanart.jpg
+  Heat.1995.1080p.BluRay.mkv     ← scene-style names work too
+
+TV/
+  Some Show (2019)/
+    poster.jpg
+    Season 1/
+      Some Show S01E01 Pilot.mkv
+      Some Show - 1x02 - Second.mp4
+    Specials/
+      Episode 1.mkv
+
+Music/
+  Artist/
+    Album/
+      cover.jpg                  ← or embedded artwork
+      01 - Track.flac            ← tags are read from the file first
+```
+
+A library can have several folders, for example one on each drive.
+
+## Configuration
+
+All settings are environment variables:
+
+| Variable | Default | |
+| --- | --- | --- |
+| `SILO_PORT` | `8096` | Port inside the container (map it with `ports:`) |
+| `SILO_DATA_DIR` | `/config` in Docker, `./data` otherwise | Database and caches |
+| `SILO_MEDIA_ROOT` | `/media` | Where the folder picker starts |
+| `TMDB_API_KEY` | | TMDB v3 key or v4 read token. Can also be set in Dashboard > Settings |
+| `SILO_SCAN_INTERVAL_MINUTES` | `360` | Automatic rescans; `0` turns them off. Silo also scans 5 s after starting |
+| `SILO_MAX_TRANSCODES` | `4` | Concurrent ffmpeg streams |
+| `SILO_VIDEO_ENCODER` | `libx264` | `h264_vaapi` (Intel/AMD, pass `/dev/dri`), `h264_nvenc` (NVIDIA, needs the NVIDIA container toolkit), `h264_qsv` |
+| `SILO_VAAPI_DEVICE` | `/dev/dri/renderD128` | Render node for VAAPI |
+| `SILO_SESSION_DAYS` | `30` | How long sign-ins last |
+
+## Running without Docker
+
+Requires Node.js 22.13+ and ffmpeg/ffprobe on the `PATH`.
+
+```sh
+npm start           # http://localhost:8096
+npm test            # unit + end-to-end tests (end-to-end needs ffmpeg)
+```
+
+## How playback works
+
+When you press play, the browser asks the server how to play the file:
+
+1. **Direct play**: MP4/WebM files with H.264/VP9/AV1 video and AAC/MP3/Opus audio stream as-is with range requests. Seeking is instant.
+2. **Remux**: H.264 in MKV/AVI/TS, or with AC3/DTS audio, keeps the video untouched and converts audio to AAC in a fragmented MP4. Very light on CPU.
+3. **Transcode**: everything else (HEVC, 10-bit, MPEG-2, …), or when you pick a lower quality, is re-encoded to H.264.
+
+If direct play fails in a particular browser, the player falls back to remux and then to transcoding automatically. Music that browsers can't play (WMA, APE, ALAC in some browsers) is converted to MP3.
+
+Stream URLs accept `?api_key=<token>` so you can open them in VLC or another player. The token is returned by `POST /api/login`.
+
+## Security notes
+
+- Put Silo behind a reverse proxy with HTTPS (Caddy, Nginx Proxy Manager, Traefik) if you expose it to the internet. Session cookies get the `Secure` flag automatically when the proxy sends `X-Forwarded-Proto: https`.
+- Media folders are mounted read-only. Silo never writes to your drives; artwork and subtitle caches live in `/config`.
+- Only admins can add libraries, browse server folders, or manage users.
+
+## Not in this version yet
+
+Per-user library restrictions, burned-in image subtitles (PGS/VobSub), HLS adaptive bitrate, playlists, native mobile/TV apps, and DLNA. The API is plain JSON under `/api`, so clients can be added later.

@@ -1,0 +1,118 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { config } from './config.js';
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  is_admin INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS libraries (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('movies','tv','music')),
+  paths TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  last_scan INTEGER
+);
+CREATE TABLE IF NOT EXISTS items (
+  id INTEGER PRIMARY KEY,
+  library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,           -- movie | series | season | episode | artist | album | track
+  parent_id INTEGER REFERENCES items(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,            -- stable identity within a library (file path or grouping key)
+  title TEXT NOT NULL,
+  sort_title TEXT NOT NULL,
+  year INTEGER,
+  overview TEXT,
+  genres TEXT,
+  index_number INTEGER,         -- episode number / track number / season number
+  parent_index INTEGER,         -- season number for episodes, disc number for tracks
+  artist TEXT,                  -- track artist (display)
+  path TEXT,                    -- media file (playable items) or folder (containers)
+  size INTEGER,
+  mtime INTEGER,
+  duration REAL,
+  container TEXT,
+  video_codec TEXT,
+  audio_codec TEXT,
+  width INTEGER,
+  height INTEGER,
+  bitrate INTEGER,
+  streams TEXT,                 -- JSON: audio + subtitle tracks
+  poster TEXT,                  -- local file path, 'embedded', or cached image path
+  backdrop TEXT,
+  tmdb_id INTEGER,
+  rating REAL,
+  added_at INTEGER NOT NULL,
+  UNIQUE (library_id, key)
+);
+CREATE INDEX IF NOT EXISTS items_parent ON items(parent_id);
+CREATE INDEX IF NOT EXISTS items_lib_type ON items(library_id, type);
+CREATE INDEX IF NOT EXISTS items_added ON items(added_at);
+CREATE TABLE IF NOT EXISTS progress (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  position REAL NOT NULL DEFAULT 0,
+  played INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, item_id)
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+`;
+
+fs.mkdirSync(config.dataDir, { recursive: true });
+fs.mkdirSync(path.join(config.dataDir, 'images'), { recursive: true });
+
+export const db = new DatabaseSync(path.join(config.dataDir, 'silo.db'));
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+db.exec(SCHEMA);
+
+const stmtCache = new Map();
+/** Cached prepared statement. */
+export function q(sql) {
+  let s = stmtCache.get(sql);
+  if (!s) {
+    s = db.prepare(sql);
+    stmtCache.set(sql, s);
+  }
+  return s;
+}
+
+export function tx(fn) {
+  db.exec('BEGIN');
+  try {
+    const r = fn();
+    db.exec('COMMIT');
+    return r;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+export function getSetting(key, fallback = null) {
+  const row = q('SELECT value FROM settings WHERE key = ?').get(key);
+  return row ? row.value : fallback;
+}
+
+export function setSetting(key, value) {
+  if (value === null || value === undefined || value === '') {
+    q('DELETE FROM settings WHERE key = ?').run(key);
+  } else {
+    q('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value));
+  }
+}

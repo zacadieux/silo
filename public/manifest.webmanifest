@@ -1,0 +1,9 @@
+{
+  "name": "Silo",
+  "short_name": "Silo",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#121316",
+  "theme_color": "#121316",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

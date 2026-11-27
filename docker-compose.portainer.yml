@@ -1,0 +1,44 @@
+# Paste this into Portainer: Stacks > Add stack > Web editor.
+# Set the variables at the bottom of that page under "Environment variables" (or edit the defaults here).
+#
+#   MEDIA_DRIVE_1   host path of your first media drive, e.g. /media/zac/MyPassport or /mnt/usb1
+#   MEDIA_DRIVE_2   second drive (optional, see the commented block below)
+#   SILO_PORT       web port on the host (default 8096)
+#   PUID / PGID     user and group that can read your media (run `id` on the host)
+#   TMDB_API_KEY    optional, for posters and plot summaries from themoviedb.org
+#
+# The image is built and published by this repo's GitHub Actions workflow. If you have not published
+# it yet, use Portainer's "Repository" option with docker-compose.yml instead, which builds it for you.
+
+services:
+  silo:
+    image: ghcr.io/zacadieux/silo:latest
+    container_name: silo
+    restart: unless-stopped
+    ports:
+      - "${SILO_PORT:-8096}:8096"
+    environment:
+      - TZ=${TZ:-UTC}
+      - TMDB_API_KEY=${TMDB_API_KEY:-}
+      - SILO_SCAN_INTERVAL_MINUTES=${SILO_SCAN_INTERVAL_MINUTES:-360}
+      - SILO_VIDEO_ENCODER=${SILO_VIDEO_ENCODER:-libx264}
+    user: "${PUID:-1000}:${PGID:-1000}"
+    volumes:
+      - silo-config:/config
+      - ${MEDIA_DRIVE_1:-/mnt}:/media/drive1:ro
+      # More drives: uncomment and set MEDIA_DRIVE_2, MEDIA_DRIVE_3 ...
+      # - ${MEDIA_DRIVE_2}:/media/drive2:ro
+      # - ${MEDIA_DRIVE_3}:/media/drive3:ro
+      # Hot-plug: to see drives plugged in after Silo starts, mount their parent folder instead,
+      # e.g. /media/<you> or /mnt, with mount propagation (Linux hosts with shared mounts only):
+      # - type: bind
+      #   source: /media/zac
+      #   target: /media/usb
+      #   read_only: true
+      #   bind:
+      #     propagation: rslave
+    # devices:
+    #   - /dev/dri:/dev/dri
+
+volumes:
+  silo-config:
