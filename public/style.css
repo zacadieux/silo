@@ -221,7 +221,9 @@ input.vol { width: 96px; }
 .seekbar .buf { position: absolute; top: 0; bottom: 0; background: #ffffff40; }
 .seekbar .fill { position: absolute; top: 0; bottom: 0; left: 0; background: var(--accent); }
 .seekbar .knob { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--accent-2); transform: translateX(-50%); }
-.seekbar .hover-t { position: absolute; bottom: 24px; transform: translateX(-50%); background: #000c; padding: 3px 7px; border-radius: 4px; font-size: 12px; display: none; }
+.seekbar .hover-t { position: absolute; bottom: 24px; transform: translateX(-50%); background: #000c; padding: 3px; border-radius: 6px; font-size: 12px; display: none; text-align: center; pointer-events: none; }
+.seekbar .hover-t img { display: block; width: 200px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; margin-bottom: 3px; background: #111; }
+.seekbar .hover-t span { padding: 0 4px; }
 .seekbar:hover .hover-t { display: block; }
 .next-up { position: absolute; right: 24px; bottom: 120px; padding: 14px; display: flex; gap: 12px; align-items: center; background: #15171bee; }
 .vmsg { position: absolute; left: 50%; top: 40%; transform: translateX(-50%); background: #000c; padding: 14px 20px; border-radius: 8px; text-align: center; max-width: 80%; }

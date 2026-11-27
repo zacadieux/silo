@@ -133,6 +133,7 @@ All settings are environment variables:
 | `SILO_SESSION_DAYS` | `30` | How long sign-ins last |
 | `SILO_TRUST_PROXY` | off | Set to `1` behind a reverse proxy so the sign-in limit (10 failures per 15 minutes per address) sees real client addresses |
 | `SILO_IMAGE_JOBS` | `3` | How many artwork thumbnails ffmpeg makes at once |
+| `SILO_HLS_MAX_HEIGHT` | `1080` | Highest quality the adaptive stream offers. Lower it (e.g. `720`) on a weak CPU |
 
 ## Running without Docker
 
@@ -149,9 +150,12 @@ When you press play, the browser asks the server how to play the file:
 
 1. **Direct play**: MP4/WebM files with H.264/VP9/AV1 video and AAC/MP3/Opus audio stream as-is with range requests. Seeking is instant.
 2. **Remux**: H.264 in MKV/AVI/TS, or with AC3/DTS audio, keeps the video untouched and converts audio to AAC in a fragmented MP4. Very light on CPU.
-3. **Transcode**: everything else (HEVC, 10-bit, MPEG-2, …), or when you pick a lower quality, is re-encoded to H.264.
+3. **Adaptive stream (HLS)**: everything else (HEVC, 10-bit, MPEG-2, …) is re-encoded to H.264 in 6-second segments at several qualities (360p up to 1080p, never above the source). The player's **Auto** quality picks the best one your connection can keep up with and switches on the fly. Seeking anywhere is instant, even into parts that haven't been encoded yet: Silo starts encoding from that point. The encoder pauses once it is about a minute ahead of you and stops 90 seconds after you close the player, so idle streams cost nothing.
+4. **Transcode**: a single progressive H.264 stream, used for a fixed quality you pick or as the fallback on browsers without HLS support.
 
 If direct play fails in a particular browser, the player falls back to remux and then to transcoding automatically. Music that browsers can't play (WMA, APE, ALAC in some browsers) is converted to MP3.
+
+Hovering the seek bar shows a thumbnail of that moment, so you can find a scene before jumping to it.
 
 The 🔗 button in the player copies a signed stream link for VLC or another player. It works for 12 hours and only for that title. Cast devices use the same kind of link, so they don't need your sign-in. API clients can also pass `?api_key=<token>` (the token comes from `POST /api/login`).
 
@@ -161,6 +165,10 @@ Browsers only offer "Install app" / "Add to Home Screen" (and only allow casting
 
 Folder watching relies on the OS reporting file changes. That works for local and USB drives on Linux. Network shares (SMB/NFS) often don't report changes; for those Silo falls back to the hourly scan. Very large libraries on Linux can hit the inotify limit; raise it on the host with `sysctl fs.inotify.max_user_watches=524288`.
 
+## Backups
+
+Everything Silo knows (users, libraries, watch progress, playlists) lives in one SQLite file, `/config/silo.db`. **Dashboard → Settings → Backup** downloads a consistent copy while the server keeps running. To restore, stop the stack, put the file back as `/config/silo.db`, and start it again. Artwork and thumbnails are rebuilt on their own, so the database is all you need to keep.
+
 ## Security notes
 
 - Put Silo behind a reverse proxy with HTTPS (Caddy, Nginx Proxy Manager, Traefik) if you expose it to the internet. Session cookies get the `Secure` flag automatically when the proxy sends `X-Forwarded-Proto: https`.
@@ -169,4 +177,8 @@ Folder watching relies on the OS reporting file changes. That works for local an
 
 ## Not in this version yet
 
-Burned-in image subtitles (PGS/VobSub), HLS adaptive bitrate, playlists, native mobile/TV apps, and DLNA. The API is plain JSON under `/api`, so clients can be added later.
+Burned-in image subtitles (PGS/VobSub), native mobile/TV apps, and DLNA. The API is plain JSON under `/api`, so clients can be added later.
+
+## Third-party code
+
+The player loads [hls.js](https://github.com/video-dev/hls.js) (light build, Apache-2.0) from `public/vendor/`, with its license alongside. Everything else is Silo's own code and Node.js built-ins.

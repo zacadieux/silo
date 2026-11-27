@@ -130,6 +130,33 @@ test('collections, playlists and signed links', { skip: !hasFfmpeg && 'ffmpeg no
   assert.equal((await call('/api/activity')).data.sessions.length, 0);
 });
 
+test('adaptive streaming, previews and backup', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
+  const id = (await call('/api/libraries/1/items')).data.items.find((m) => m.title === 'Test Movie').id;
+  const pb = (await call(`/api/items/${id}/playback?mode=hls&s=t1`)).data;
+  assert.equal(pb.method, 'hls');
+  const master = new TextDecoder().decode((await call(pb.url)).data);
+  assert.match(master, /240\/index\.m3u8\?s=t1/);
+  // Signed playlist works without auth, like a cast device would fetch it.
+  const variantPath = master.split('\n').find((l) => l.startsWith('240/'));
+  const media = await (await fetch(`${base}/api/items/${id}/hls/${variantPath}`)).text();
+  assert.match(media, /#EXT-X-ENDLIST/);
+  const seg0 = media.split('\n').find((l) => l.startsWith('0.ts'));
+  const seg = await fetch(`${base}/api/items/${id}/hls/240/${seg0}`);
+  assert.equal(seg.status, 200);
+  assert.equal(seg.headers.get('content-type'), 'video/mp2t');
+  assert.ok((await seg.arrayBuffer()).byteLength > 1000);
+  await call('/api/hls/stop', { method: 'POST', body: { s: 't1' } });
+
+  const pv = await fetch(`${base}/api/items/${id}/preview?t=3`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(pv.status, 200);
+  assert.equal(pv.headers.get('content-type'), 'image/jpeg');
+
+  const bk = await fetch(`${base}/api/backup`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(bk.status, 200);
+  const head = Buffer.from(await bk.arrayBuffer()).subarray(0, 15).toString();
+  assert.equal(head, 'SQLite format 3');
+});
+
 test('library access limits what a user sees', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
   const created = await call('/api/users', { method: 'POST', body: { username: 'kid', password: 'pass1', libraryIds: [2] } });
   assert.equal(created.status, 200);

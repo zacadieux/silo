@@ -230,6 +230,9 @@ async function settingsTab(el) {
       <label class="field">TMDB API key or read access token<input type="password" name="key" placeholder="${s.tmdbKeySet ? '•••••••• (saved)' : 'Paste key'}" autocomplete="off"></label>
       ${s.tmdbFromEnv ? '<p class="muted small">A key is set through the TMDB_API_KEY environment variable.</p>' : ''}
       <div class="row"><button class="btn primary">Save</button>${s.tmdbKeySet ? '<button type="button" class="btn danger" data-clear>Remove key</button>' : ''}</div></form></div>
+    <div class="panel" style="max-width:640px;margin-bottom:18px"><h3 style="margin-top:0">Backup</h3>
+      <p class="muted small">Downloads Silo's database: users, libraries, watch history and playlists. Your media files aren't included (they stay on your drives). To restore, stop Silo, delete <code>silo.db</code>, <code>silo.db-wal</code> and <code>silo.db-shm</code> from the config folder, put the backup there renamed to <code>silo.db</code>, and start Silo again.</p>
+      <a class="btn" href="/api/backup" download>⤓ Download backup</a></div>
     <div class="panel" style="max-width:640px"><h3 style="margin-top:0">Server</h3>
       <table class="list"><tbody>
         <tr><td class="muted">Active transcodes</td><td>${sys.transcodes.active} of ${sys.transcodes.max} max</td></tr>

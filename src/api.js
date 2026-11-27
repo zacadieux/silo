@@ -1,14 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { q, tx, getSetting, setSetting } from './db.js';
+import { db, q, tx, getSetting, setSetting } from './db.js';
 import {
   createUser, createSession, destroySession, sessionCookie, verifyPassword, userCount, hashPassword, httpError, signParams,
 } from './auth.js';
 import { scanState, queueScan, offlineRoots } from './scanner.js';
 import { refreshWatchers, watchState } from './watcher.js';
+import { masterPlaylist, mediaPlaylist, getSegment, stopSession, hlsStats } from './hls.js';
 import { tmdbKey, refreshItem } from './metadata.js';
 import {
-  sendFile, playbackInfo, keyframeBefore, canCopy, transcodeVideo, transcodeAudio, subtitleFile, imageFor, streamsOf, transcodeStats,
+  sendFile, playbackInfo, keyframeBefore, canCopy, previewFrame, transcodeVideo, transcodeAudio, subtitleFile, imageFor, streamsOf, transcodeStats,
 } from './stream.js';
 import { config } from './config.js';
 
@@ -151,7 +152,7 @@ export function matchRoute(method, pathname) {
 
 // --- auth / setup
 
-route('GET', '/api/status', () => ({ name: 'Silo', version: '0.3.0', setupRequired: userCount() === 0 }), { auth: false });
+route('GET', '/api/status', () => ({ name: 'Silo', version: '0.4.0', setupRequired: userCount() === 0 }), { auth: false });
 
 route('POST', '/api/setup', ({ body, req, res }) => {
   if (userCount() > 0) throw httpError(403, 'Setup is already complete');
@@ -415,7 +416,7 @@ function noteActivity(user, item, pos, body, req) {
 route('GET', '/api/activity', () => {
   const cutoff = Date.now() - 45_000;
   for (const [k, v] of activity) if (v.at < cutoff) activity.delete(k);
-  return { sessions: [...activity.values()].sort((a, b) => b.at - a.at), transcodes: transcodeStats() };
+  return { sessions: [...activity.values()].sort((a, b) => b.at - a.at), transcodes: transcodeStats(), hls: hlsStats() };
 }, { admin: true });
 
 route('POST', '/api/items/:id/played', ({ params, body, user }) => {
@@ -445,6 +446,13 @@ route('GET', '/api/items/:id/image', async ({ user, params, url, req, res }) => 
   sendFile(req, res, file, { cache: 'private, max-age=86400' });
 });
 
+route('GET', '/api/items/:id/preview', async ({ user, params, url, req, res }) => {
+  const item = getItem(params.id, user);
+  const file = await previewFrame(item, url.searchParams.get('t'));
+  if (!file) { res.writeHead(404); res.end(); return; }
+  sendFile(req, res, file, { cache: 'private, max-age=604800' });
+});
+
 route('GET', '/api/items/:id/stream', ({ user, params, url, req, res }) => {
   const item = getItem(params.id, user);
   if (!PLAYABLE.has(item.type)) throw httpError(400, 'Not playable');
@@ -464,6 +472,42 @@ route('GET', '/api/items/:id/transcode', ({ user, params, url, req, res }) => {
   });
 }, { signable: true });
 
+// --- adaptive streaming (HLS)
+
+function hlsQuery(url) {
+  const qs = new URLSearchParams();
+  for (const k of ['s', 'audio', 'u', 'exp', 'sig']) if (url.searchParams.get(k)) qs.set(k, url.searchParams.get(k));
+  return qs.toString();
+}
+const M3U8 = { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' };
+
+route('GET', '/api/items/:id/hls/master.m3u8', ({ user, params, url, res }) => {
+  const item = getItem(params.id, user);
+  if (!item.video_codec) throw httpError(400, 'Not a video');
+  res.writeHead(200, M3U8);
+  res.end(masterPlaylist(item, hlsQuery(url)));
+}, { signable: true });
+
+route('GET', '/api/items/:id/hls/:height/index.m3u8', ({ user, params, url, res }) => {
+  const item = getItem(params.id, user);
+  res.writeHead(200, M3U8);
+  res.end(mediaPlaylist(item, hlsQuery(url)));
+}, { signable: true });
+
+route('GET', '/api/items/:id/hls/:height/:seg', async ({ user, params, url, req, res }) => {
+  const item = getItem(params.id, user);
+  const m = params.seg.match(/^(\d+)\.ts$/);
+  if (!m) throw httpError(404, 'Not found');
+  const session = `${user.id}:${String(url.searchParams.get('s') || 'default').slice(0, 64)}`;
+  const file = await getSegment(session, item, Number(params.height), Math.max(0, Number(url.searchParams.get('audio')) || 0), Number(m[1]), config.maxTranscodes);
+  sendFile(req, res, file, { type: 'video/mp2t', cache: 'no-store' });
+}, { signable: true });
+
+route('POST', '/api/hls/stop', ({ user, body }) => {
+  stopSession(`${user.id}:${String(body.s || 'default').slice(0, 64)}`);
+  return { ok: true };
+});
+
 // Tells the player which URL to load for a given start time and how far into the file it begins.
 route('GET', '/api/items/:id/playback', async ({ user, params, url }) => {
   const item = getItem(params.id, user);
@@ -477,6 +521,11 @@ route('GET', '/api/items/:id/playback', async ({ user, params, url }) => {
   const shareUrl = `${base}/stream?${sig}`;
   if (mode === 'direct' || (mode === 'auto' && info.mode === 'direct')) {
     return { method: 'direct', url: `${base}/stream?${sig}`, offset: 0, seekable: true, mime: info.mime, shareUrl };
+  }
+  if (mode === 'hls' && item.video_codec) {
+    const qs = new URLSearchParams({ s: String(url.searchParams.get('s') || 'default') });
+    if (url.searchParams.get('audio')) qs.set('audio', url.searchParams.get('audio'));
+    return { method: 'hls', url: `${base}/hls/master.m3u8?${qs}&${sig}`, offset: 0, seekable: true, mime: 'application/vnd.apple.mpegurl', shareUrl };
   }
   if (item.type === 'track') {
     return { method: 'transcode', url: `${base}/transcode?start=${start}&${sig}`, offset: start, seekable: false, mime: 'audio/mpeg', shareUrl };
@@ -701,6 +750,19 @@ route('GET', '/api/system', () => ({
 }), { admin: true });
 
 // Likely places for media drives: the configured media root and common mount points.
+// Consistent copy of the database (users, libraries, watch history, playlists) while Silo keeps running.
+route('GET', '/api/backup', ({ req, res }) => {
+  const dir = path.join(config.dataDir, 'cache');
+  fs.mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  const file = path.join(dir, `silo-backup-${stamp}.db`);
+  fs.rmSync(file, { force: true });
+  db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+  res.setHeader('Content-Disposition', `attachment; filename="silo-backup-${stamp}.db"`);
+  res.on('close', () => fs.rm(file, { force: true }, () => {}));
+  sendFile(req, res, file, { type: 'application/x-sqlite3', cache: 'no-store' });
+}, { admin: true });
+
 route('GET', '/api/fs/roots', () => {
   const seen = new Set();
   const out = [];

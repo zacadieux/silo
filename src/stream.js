@@ -106,12 +106,12 @@ export function playbackInfo(item) {
 
 // ---------- transcoding ----------
 
-const active = new Set();
+export const active = new Set();
 export const transcodeStats = () => ({ active: active.size, max: config.maxTranscodes });
 
-const HEIGHT_RATE = { 2160: '20M', 1440: '12M', 1080: '8M', 720: '4M', 480: '1500k', 360: '800k' };
+export const HEIGHT_RATE = { 2160: '20M', 1440: '12M', 1080: '8M', 720: '4M', 480: '1500k', 360: '800k' };
 
-function encoderArgs(maxHeight) {
+export function encoderArgs(maxHeight) {
   const rate = HEIGHT_RATE[maxHeight] || '10M';
   const enc = config.videoEncoder;
   if (enc === 'libx264') {
@@ -320,6 +320,17 @@ async function resolveImage(item, type, depth = 0) {
     }
     default: return null;
   }
+}
+
+/** Small frame at time t (rounded to 10 s) for seek bar previews. */
+export async function previewFrame(item, t) {
+  if (!item.path || !item.video_codec) return null;
+  const at = Math.max(0, Math.min(Math.floor((Number(t) || 0) / 10) * 10, Math.max(0, (item.duration || 0) - 1)));
+  const out = path.join(cacheDir('preview'), `${item.id}-${item.mtime}-${at}.jpg`);
+  if (fs.existsSync(out)) return out;
+  try {
+    return await once(out, () => imageJob(() => ffmpegToFile(['-ss', String(at), '-i', item.path, '-frames:v', '1', '-vf', 'scale=320:-2', '-q:v', '5'], out)));
+  } catch { return null; }
 }
 
 export async function imageFor(item, type, width) {

@@ -2,7 +2,30 @@
 import { $, esc, api, toast, fmtTime, modal } from './util.js';
 import { music } from './music.js';
 
-const QUALITIES = [['', 'Original'], ['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['360', '360p']];
+// hls.js (Apache-2.0) is loaded on first use for adaptive streaming in browsers without native HLS.
+let hlsLib = null;
+function loadHls() {
+  if (window.Hls) return Promise.resolve(window.Hls);
+  hlsLib ??= new Promise((resolve, reject) => {
+    const sc = document.createElement('script');
+    sc.src = '/vendor/hls.light.min.js';
+    sc.onload = () => resolve(window.Hls);
+    sc.onerror = () => { hlsLib = null; reject(new Error('Could not load the streaming library')); };
+    document.head.appendChild(sc);
+  });
+  return hlsLib;
+}
+
+function qualityOptions(item) {
+  const h = item.height || 720;
+  const rungs = [1080, 720, 480, 360].filter((x) => x <= h);
+  if (!rungs.length) rungs.push(h - (h % 2));
+  const opts = [];
+  if (item.playback?.mode !== 'transcode') opts.push(['orig', 'Original']);
+  opts.push(['auto', 'Auto (adaptive)']);
+  for (const x of rungs) opts.push([String(x), `${x}p`]);
+  return opts;
+}
 
 function parseVtt(text) {
   const toSec = (t) => {
@@ -45,7 +68,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
         <div><div class="title">${showSeries}${esc(item.title)}</div><div class="muted small" data-r="mode"></div></div></div>
       <div class="center" data-r="center"></div>
       <div class="bottom">
-        <div class="seekbar" data-r="seek"><div class="track"><div class="buf" data-r="buf"></div><div class="fill" data-r="fill"></div></div><div class="knob" data-r="knob"></div><div class="hover-t" data-r="hover"></div></div>
+        <div class="seekbar" data-r="seek"><div class="track"><div class="buf" data-r="buf"></div><div class="fill" data-r="fill"></div></div><div class="knob" data-r="knob"></div><div class="hover-t" data-r="hover"><img data-r="pv" alt="" hidden><span data-r="hovert"></span></div></div>
         <div class="row">
           <button class="icon-btn big" data-a="toggle" data-r="playbtn" title="Play/pause (Space)">▶</button>
           <button class="icon-btn" data-a="back" title="Back 10s (←)">⟲ 10</button>
@@ -56,7 +79,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
           <span class="spacer"></span>
           <select data-r="audio" title="Audio track" hidden></select>
           <select data-r="subs" title="Subtitles" hidden></select>
-          <select data-r="quality" title="Quality">${QUALITIES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+          <select data-r="quality" title="Quality">${qualityOptions(item).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
           ${item.next ? '<button class="icon-btn" data-a="next" title="Next episode">⏭</button>' : ''}
           <button class="icon-btn" data-a="link" title="Copy a stream link for VLC or another player">🔗</button>
           <button class="icon-btn" data-a="cast" data-r="cast" title="Cast to a TV or speaker" hidden>📺</button>
@@ -73,12 +96,17 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   // Prefer direct play only when this browser says it can handle the file.
   if (item.playback?.mode === 'direct' && !video.canPlayType(item.playback.mime)) st.mode = 'nodirect';
   if (item.playback?.mode !== 'direct') st.mode = 'nodirect';
+  // Files that need full transcoding stream adaptively by default: real seeking, quality follows the connection.
+  st.session = Math.random().toString(36).slice(2, 12);
+  st.quality = item.playback?.mode === 'transcode' ? 'auto' : 'orig';
+  if (st.quality === 'auto') st.mode = 'hls';
+  r('quality').value = st.quality;
 
   const pos = () => st.offset + (video.currentTime || 0);
 
   async function load(t) {
     const seq = ++st.loadSeq;
-    const qs = new URLSearchParams({ start: String(Math.max(0, t)), mode: st.mode });
+    const qs = new URLSearchParams({ start: String(Math.max(0, t)), mode: st.mode, s: st.session });
     if (st.maxHeight) qs.set('maxHeight', st.maxHeight);
     if (st.audio) qs.set('audio', String(st.audio));
     r('center').innerHTML = '<div class="spinner" style="margin:0"></div>';
@@ -88,13 +116,62 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     st.method = info.method;
     st.shareUrl = info.shareUrl;
     st.offset = info.offset;
-    r('mode').textContent = { direct: 'Direct play', remux: 'Direct stream (remux)', transcode: `Transcoding${st.maxHeight ? ` to ${st.maxHeight}p` : ''}` }[info.method];
+    destroyHls();
+    r('mode').textContent = { direct: 'Direct play', remux: 'Direct stream (remux)', transcode: `Transcoding${st.maxHeight ? ` to ${st.maxHeight}p` : ''}`, hls: 'Adaptive stream' }[info.method];
+    if (info.method === 'hls') return startHls(info.url, t);
     video.src = info.url;
     if (info.method === 'direct' && t > 0) {
       video.addEventListener('loadedmetadata', () => { video.currentTime = t; }, { once: true });
     }
     applyCues();
     video.play().catch(() => { r('center').innerHTML = ''; });
+  }
+
+  // --- adaptive streaming
+  function destroyHls() {
+    if (st.hls) { st.hls.destroy(); st.hls = null; }
+  }
+  function levelLabel() {
+    const lv = st.hls?.levels?.[st.hls.currentLevel];
+    const h = lv?.height || st.hlsHeight;
+    r('mode').textContent = `Adaptive stream${h ? ` · ${h}p` : ''}${st.quality === 'auto' ? ' (auto)' : ''}`;
+    st.hlsHeight = h;
+  }
+  async function startHls(url, t) {
+    const pickLevel = () => {
+      if (!st.hls) return;
+      const want = st.quality === 'auto' ? -1 : st.hls.levels.findIndex((l) => l.height === Number(st.quality));
+      st.hls.currentLevel = want;
+      st.hls.loadLevel = want;
+    };
+    const native = video.canPlayType('application/vnd.apple.mpegurl');
+    let Hls = null;
+    try { Hls = await loadHls(); } catch { /* fall through to native */ }
+    if (st.closed) return;
+    if (Hls?.isSupported()) {
+      const hls = new Hls({ startPosition: t, maxBufferLength: 30, maxMaxBufferLength: 60, capLevelToPlayerSize: true, fragLoadingTimeOut: 70000, manifestLoadingTimeOut: 20000 });
+      st.hls = hls;
+      hls.on(Hls.Events.MANIFEST_PARSED, () => { pickLevel(); levelLabel(); video.play().catch(() => { r('center').innerHTML = ''; }); });
+      hls.on(Hls.Events.LEVEL_SWITCHED, levelLabel);
+      let recovered = 0;
+      hls.on(Hls.Events.ERROR, (_e, data) => {
+        if (!data.fatal) return;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && recovered++ < 3) return hls.startLoad();
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && recovered++ < 3) return hls.recoverMediaError();
+        fallback();
+      });
+      hls.loadSource(url);
+      hls.attachMedia(video);
+    } else if (native) {
+      // Safari / iOS play HLS themselves (they choose the quality).
+      video.src = url;
+      video.addEventListener('loadedmetadata', () => { if (t > 0) video.currentTime = t; }, { once: true });
+      video.play().catch(() => { r('center').innerHTML = ''; });
+    } else {
+      st.mode = 'transcode';
+      return load(t);
+    }
+    applyCues();
   }
 
   function fail(msg) {
@@ -106,12 +183,13 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     const t = pos();
     if (st.method === 'direct') { st.mode = 'nodirect'; return load(t); }
     if (st.method === 'remux') { st.mode = 'transcode'; return load(t); }
+    if (st.method === 'hls') { st.mode = 'transcode'; st.quality = 'orig'; return load(t); }
     fail('This file could not be played. Check the server log for ffmpeg errors.');
   }
 
   function seekTo(t) {
     t = Math.max(0, Math.min(duration || Infinity, t));
-    if (st.method === 'direct') video.currentTime = t;
+    if (st.method === 'direct' || st.method === 'hls') video.currentTime = t;
     else load(t);
     report(true);
   }
@@ -162,8 +240,21 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     a.onchange = () => { st.audio = Number(a.value); if (st.method === 'direct') st.mode = 'nodirect'; load(pos()); };
   }
   r('quality').onchange = (e) => {
-    st.maxHeight = e.target.value;
-    st.mode = st.maxHeight ? 'nodirect' : item.playback?.mode === 'direct' && video.canPlayType(item.playback.mime) ? 'auto' : 'nodirect';
+    const prev = st.quality;
+    st.quality = e.target.value;
+    st.maxHeight = '';
+    if (st.quality === 'orig') {
+      st.mode = item.playback?.mode === 'direct' && video.canPlayType(item.playback.mime) ? 'auto' : 'nodirect';
+      return load(pos());
+    }
+    // Already streaming adaptively: just switch level, no reload.
+    if (st.method === 'hls' && st.hls && prev !== 'orig') {
+      const want = st.quality === 'auto' ? -1 : st.hls.levels.findIndex((l) => l.height === Number(st.quality));
+      st.hls.currentLevel = want;
+      st.hls.loadLevel = want;
+      return levelLabel();
+    }
+    st.mode = 'hls';
     load(pos());
   };
 
@@ -172,7 +263,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     const now = Date.now();
     if (!force && now - st.lastReport < 10_000) return;
     st.lastReport = now;
-    const body = { position: pos(), state: st.closed ? 'stopped' : video.paused ? 'paused' : 'playing', method: st.method, quality: st.maxHeight ? `${st.maxHeight}p` : null };
+    const body = { position: pos(), state: st.closed ? 'stopped' : video.paused ? 'paused' : 'playing', method: st.method, quality: st.method === 'hls' ? (st.hlsHeight ? `${st.hlsHeight}p${st.quality === 'auto' ? ' auto' : ''}` : 'auto') : st.maxHeight ? `${st.maxHeight}p` : null };
     if (played !== undefined) body.played = played;
     try { await api(`/api/items/${item.id}/progress`, { method: 'POST', body }); } catch { /* ignore */ }
   }
@@ -229,10 +320,10 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     // Some browsers "play" unsupported video as audio-only. Treat a missing picture as a failure.
     if (item.videoCodec && video.videoWidth === 0 && st.method === 'direct') fallback();
   });
-  video.addEventListener('error', () => { if (video.getAttribute('src')) fallback(); });
+  video.addEventListener('error', () => { if (!st.hls && video.getAttribute('src')) fallback(); });
   video.addEventListener('ended', async () => {
     // A transcode ending well before the real end means ffmpeg stopped early; resume from there.
-    if (st.method !== 'direct' && duration && duration - pos() > 15) return load(pos());
+    if (st.method !== 'direct' && st.method !== 'hls' && duration && duration - pos() > 15) return load(pos());
     await report(true, true);
     if (item.next) { $('.next-up', layer)?.remove(); showNextUp(true); } else close();
   });
@@ -241,7 +332,24 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   const seek = r('seek');
   const tAt = (e) => { const b = seek.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * duration; };
   seek.onclick = (e) => seekTo(tAt(e));
-  seek.onmousemove = (e) => { const h = r('hover'); h.textContent = fmtTime(tAt(e)); h.style.left = `${(tAt(e) / duration) * 100}%`; };
+  // Hover previews: a frame every 10 s, generated on demand and cached by the server.
+  let pvTimer;
+  let pvBucket = -1;
+  seek.onmousemove = (e) => {
+    const t = tAt(e);
+    r('hovert').textContent = fmtTime(t);
+    r('hover').style.left = `${(t / duration) * 100}%`;
+    const bucket = Math.floor(t / 10) * 10;
+    if (bucket === pvBucket) return;
+    clearTimeout(pvTimer);
+    pvTimer = setTimeout(() => {
+      pvBucket = bucket;
+      const im = r('pv');
+      im.onload = () => { im.hidden = false; };
+      im.onerror = () => { im.hidden = true; };
+      im.src = `/api/items/${item.id}/preview?t=${bucket}`;
+    }, 120);
+  };
   r('vol').oninput = (e) => { video.volume = Number(e.target.value); video.muted = false; r('mutebtn').textContent = '🔊'; };
 
   const toggle = () => (video.paused ? video.play().catch(() => {}) : video.pause());
@@ -294,6 +402,8 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     const saved = report(true);
     document.removeEventListener('keydown', onKey);
     video.pause();
+    destroyHls();
+    if (st.method === 'hls') api('/api/hls/stop', { method: 'POST', body: { s: st.session } }).catch(() => {});
     video.removeAttribute('src');
     video.load(); // aborts the request so the server stops ffmpeg
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
