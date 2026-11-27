@@ -7,6 +7,7 @@ import {
 import { scanState, queueScan, offlineRoots } from './scanner.js';
 import { refreshWatchers, watchState } from './watcher.js';
 import { lyricsFor } from './lyrics.js';
+import { chaptersFor } from './chapters.js';
 import { masterPlaylist, mediaPlaylist, getSegment, stopSession, hlsStats, burnIndex } from './hls.js';
 import { tmdbKey, refreshItem } from './metadata.js';
 import {
@@ -22,7 +23,38 @@ function progressFor(userId, itemId) {
   return q('SELECT position, played, updated_at FROM progress WHERE user_id = ? AND item_id = ?').get(userId, itemId);
 }
 
-function serialize(item, user, { detail = false } = {}) {
+/**
+ * Per-user facts for many items in three queries instead of three per item (library grids show 100+ cards).
+ * serialize() falls back to single lookups when no context is passed.
+ */
+function prefetch(rows, user) {
+  const ids = JSON.stringify(rows.map((r) => r.id));
+  const progress = new Map(q('SELECT item_id, position, played FROM progress WHERE user_id = ? AND item_id IN (SELECT value FROM json_each(?))').all(user.id, ids).map((r) => [r.item_id, r]));
+  const favorites = new Set(q('SELECT item_id FROM favorites WHERE user_id = ? AND item_id IN (SELECT value FROM json_each(?))').all(user.id, ids).map((r) => r.item_id));
+  const counts = new Map();
+  const ofType = (types) => JSON.stringify(rows.filter((r) => types.includes(r.type)).map((r) => r.id));
+  const add = (list) => { for (const r of list) counts.set(r.pid, { total: r.total, played: r.played }); };
+  const grand = ofType(['series', 'artist']);
+  if (grand !== '[]') {
+    add(q(`SELECT m.parent_id AS pid, COUNT(*) AS total, COALESCE(SUM(p.played), 0) AS played FROM items m JOIN items l ON l.parent_id = m.id
+           LEFT JOIN progress p ON p.item_id = l.id AND p.user_id = ?
+           WHERE m.parent_id IN (SELECT value FROM json_each(?)) AND l.type IN ('episode', 'track') GROUP BY m.parent_id`).all(user.id, grand));
+  }
+  const direct = ofType(['season', 'album']);
+  if (direct !== '[]') {
+    add(q(`SELECT l.parent_id AS pid, COUNT(*) AS total, COALESCE(SUM(p.played), 0) AS played FROM items l
+           LEFT JOIN progress p ON p.item_id = l.id AND p.user_id = ?
+           WHERE l.parent_id IN (SELECT value FROM json_each(?)) GROUP BY l.parent_id`).all(user.id, direct));
+  }
+  return { progress, favorites, counts };
+}
+
+export function serializeMany(rows, user) {
+  const ctx = prefetch(rows, user);
+  return rows.map((r) => serialize(r, user, { ctx }));
+}
+
+function serialize(item, user, { detail = false, ctx = null } = {}) {
   if (!item) return null;
   const out = {
     id: item.id,
@@ -40,16 +72,16 @@ function serialize(item, user, { detail = false } = {}) {
     collection: item.collection || null,
     addedAt: item.added_at,
     hasBackdrop: !!item.backdrop,
-    favorite: !!q('SELECT 1 AS f FROM favorites WHERE user_id = ? AND item_id = ?').get(user.id, item.id),
+    favorite: ctx ? ctx.favorites.has(item.id) : !!q('SELECT 1 AS f FROM favorites WHERE user_id = ? AND item_id = ?').get(user.id, item.id),
   };
   if (PLAYABLE.has(item.type)) {
-    const p = progressFor(user.id, item.id);
+    const p = ctx ? ctx.progress.get(item.id) : progressFor(user.id, item.id);
     out.position = p?.position || 0;
     out.played = !!p?.played;
   } else {
     const leafType = { series: 'episode', season: 'episode', artist: 'track', album: 'track' }[item.type];
     if (leafType) {
-      const c = leafCounts(item, user.id);
+      const c = ctx ? ctx.counts.get(item.id) || { total: 0, played: 0 } : leafCounts(item, user.id);
       out.childCount = c.total;
       out.unplayed = c.total - c.played;
     }
@@ -156,7 +188,7 @@ export function matchRoute(method, pathname) {
 
 // --- auth / setup
 
-route('GET', '/api/status', () => ({ name: 'Silo', version: '0.5.0', setupRequired: userCount() === 0 }), { auth: false });
+route('GET', '/api/status', () => ({ name: 'Silo', version: '0.6.0', setupRequired: userCount() === 0 }), { auth: false });
 
 route('POST', '/api/setup', ({ body, req, res }) => {
   if (userCount() > 0) throw httpError(403, 'Setup is already complete');
@@ -244,7 +276,7 @@ route('PUT', '/api/items/:id/favorite', ({ params, body, user }) => {
 route('GET', '/api/favorites', ({ user }) => {
   const rows = q(`SELECT i.* FROM favorites f JOIN items i ON i.id = f.item_id WHERE f.user_id = ?${libSql(user, 'i.library_id')}
                   ORDER BY f.created_at DESC LIMIT 500`).all(user.id);
-  return { items: rows.map((r) => decorate(r, user)) };
+  return { items: decorateMany(rows, user) };
 });
 
 route('PUT', '/api/me/password', ({ user, body }) => {
@@ -358,7 +390,7 @@ route('GET', '/api/libraries/:id/items', ({ params, url, user }) => {
   }
   const total = q(`SELECT COUNT(*) AS n FROM items WHERE ${where.join(' AND ')}`).get(...args).n;
   const rows = q(`SELECT * FROM items WHERE ${where.join(' AND ')} ORDER BY ${sort} LIMIT ? OFFSET ?`).all(...args, limit, offset);
-  return { total, items: rows.map((r) => serialize(r, user)) };
+  return { total, items: serializeMany(rows, user) };
 });
 
 route('GET', '/api/libraries/:id/genres', ({ params, user }) => {
@@ -389,7 +421,8 @@ route('GET', '/api/items/:id', ({ params, user }) => {
   out.ancestors = ancestors(item).map((a) => ({ id: a.id, type: a.type, title: a.title }));
   out.library = (() => { const l = q('SELECT id, name, type FROM libraries WHERE id = ?').get(item.library_id); return l && { ...l }; })();
   if (!PLAYABLE.has(item.type)) {
-    out.children = q(`SELECT * FROM items WHERE parent_id = ? ORDER BY ${childOrder(item.type)}`).all(item.id).map((c) => serialize(c, user));
+    out.children = q(`SELECT * FROM items WHERE parent_id = ? ORDER BY ${childOrder(item.type)}`).all(item.id);
+    out.children = serializeMany(out.children, user);
   }
   if (item.type === 'episode') {
     const n = nextEpisode(item);
@@ -493,6 +526,11 @@ route('GET', '/api/items/:id/preview', async ({ user, params, url, req, res }) =
   const file = await previewFrame(item, url.searchParams.get('t'));
   if (!file) { res.writeHead(404); res.end(); return; }
   sendFile(req, res, file, { cache: 'private, max-age=604800' });
+});
+
+route('GET', '/api/items/:id/chapters', async ({ params, user }) => {
+  const item = getItem(params.id, user);
+  return { chapters: await chaptersFor(item) };
 });
 
 route('GET', '/api/items/:id/lyrics', async ({ params, user }) => {
@@ -600,10 +638,27 @@ route('GET', '/api/items/:id/subtitles/:kind/:index', async ({ user, params, req
 
 // --- home + search
 
-function decorate(i, user) {
-  const o = serialize(i, user);
-  if (i.type === 'episode') o.seriesTitle = ancestors(i)[0]?.title;
-  return o;
+function decorateMany(rows, user) {
+  const out = serializeMany(rows, user);
+  rows.forEach((r, i) => { if (r.type === 'episode') out[i].seriesTitle = seriesTitleOf(r); });
+  return out;
+}
+function seriesTitleOf(ep) {
+  return q('SELECT s.title FROM items se JOIN items s ON s.id = se.parent_id WHERE se.id = ?').get(ep.parent_id)?.title;
+}
+
+/** Shows with the newest episodes first. Walks recent episodes by index instead of grouping the whole library. */
+function latestShows(libraryId) {
+  const seen = new Set();
+  const out = [];
+  for (let offset = 0; out.length < 20; offset += 400) {
+    const batch = q(`SELECT se.parent_id AS sid FROM items e JOIN items se ON se.id = e.parent_id
+                     WHERE e.library_id = ? AND e.type = 'episode' ORDER BY e.added_at DESC LIMIT 400 OFFSET ?`).all(libraryId, offset);
+    for (const r of batch) if (!seen.has(r.sid)) { seen.add(r.sid); out.push(r.sid); if (out.length === 20) break; }
+    if (batch.length < 400) break;
+  }
+  const byId = new Map(q('SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(out)).map((r) => [r.id, r]));
+  return out.map((id) => byId.get(id)).filter(Boolean);
 }
 
 route('GET', '/api/home', ({ user }) => {
@@ -626,15 +681,18 @@ route('GET', '/api/home', ({ user }) => {
     const type = { movies: 'movie', tv: 'episode', music: 'album' }[l.type];
     const rows = l.type === 'tv'
       // One entry per series, newest episode first.
-      ? q(`SELECT s.* FROM items s JOIN (SELECT se.parent_id AS sid, MAX(e.added_at) AS t FROM items e JOIN items se ON se.id = e.parent_id
-            WHERE e.library_id = ? AND e.type = 'episode' GROUP BY se.parent_id) x ON x.sid = s.id ORDER BY x.t DESC LIMIT 20`).all(l.id)
+      ? latestShows(l.id)
       : q('SELECT * FROM items WHERE library_id = ? AND type = ? ORDER BY added_at DESC, id DESC LIMIT 20').all(l.id, type);
-    return { id: l.id, name: l.name, type: l.type, items: rows.map((r) => serialize(r, user)) };
+    return { id: l.id, name: l.name, type: l.type, items: serializeMany(rows, user) };
   });
   const favorites = q(`SELECT i.* FROM favorites f JOIN items i ON i.id = f.item_id WHERE f.user_id = ?${libSql(user, 'i.library_id')}
                        ORDER BY f.created_at DESC LIMIT 20`).all(user.id);
-  const d = (i) => decorate(i, user);
-  return { resume: resume.map(d), nextUp: nextUp.map(d), favorites: favorites.map(d), latest: libs };
+  // Spotlight: a few recent movies and shows with artwork and a plot, for the banner at the top of Home.
+  const spot = q(`SELECT * FROM items WHERE type IN ('movie','series') AND overview IS NOT NULL AND overview != ''${libSql(user)}
+                  ORDER BY (backdrop IS NOT NULL) DESC, added_at DESC LIMIT 30`).all();
+  const picks = spot.map((r) => [Math.random(), r]).sort((a, b) => a[0] - b[0]).slice(0, 6).map((x) => x[1]);
+  const spotlight = serializeMany(picks, user).map((o, i) => ({ ...o, overview: picks[i].overview }));
+  return { spotlight, resume: decorateMany(resume, user), nextUp: decorateMany(nextUp, user), favorites: decorateMany(favorites, user), latest: libs };
 });
 
 route('GET', '/api/search', ({ url, user }) => {
@@ -646,13 +704,7 @@ route('GET', '/api/search', ({ url, user }) => {
                   ORDER BY CASE WHEN title LIKE ? THEN 0 ELSE 1 END,
                            CASE type WHEN 'movie' THEN 0 WHEN 'series' THEN 0 WHEN 'artist' THEN 1 WHEN 'album' THEN 2 ELSE 3 END, sort_title
                   LIMIT 80`).all(like, like, `${term}%`);
-  return {
-    results: rows.map((r) => {
-      const o = serialize(r, user);
-      if (r.type === 'episode') o.seriesTitle = ancestors(r)[0]?.title;
-      return o;
-    }),
-  };
+  return { results: decorateMany(rows, user) };
 });
 
 // --- playlists (each user's own)
@@ -673,10 +725,10 @@ function playlistOut(pl, user, withItems = false) {
     kind: rows.length && rows.every((r) => r.type === 'track') ? 'music' : rows.some((r) => r.type === 'track') ? 'mixed' : rows.length ? 'video' : 'empty',
   };
   if (withItems) {
-    out.items = rows.map((r) => {
-      const o = serialize(r, user);
+    const ser = decorateMany(rows, user);
+    out.items = rows.map((r, i) => {
+      const o = ser[i];
       o.entryId = r.entry_id;
-      if (r.type === 'episode') o.seriesTitle = ancestors(r)[0]?.title;
       if (r.type === 'track') { const a = q('SELECT id, title FROM items WHERE id = ?').get(r.parent_id); o.album = a?.title; o.albumId = a?.id; }
       return o;
     });

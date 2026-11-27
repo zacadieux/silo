@@ -51,12 +51,15 @@ function subtitleFor(item) {
   }
 }
 
+const QUICK = new Set(['movie', 'episode', 'series', 'season', 'album', 'track']);
+
 export function card(item) {
+  const qp = QUICK.has(item.type) ? `<button class="qplay" data-qplay="${item.id}" data-qtype="${item.type}" title="Play" aria-label="Play ${esc(item.title)}">▶</button>` : '';
   const pct = item.duration && item.position ? Math.min(100, (item.position / item.duration) * 100) : 0;
   const badge = item.played ? '<span class="seen">✓</span>'
     : item.unplayed && item.type !== 'artist' && item.type !== 'album' ? `<span class="count">${item.unplayed}</span>` : '';
   return `<a class="card ${shape(item)}" href="#/item/${item.id}">
-    <div class="art">${art(item, item.type === 'episode' ? 480 : 320)}${badge}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>
+    <div class="art">${art(item, item.type === 'episode' ? 480 : 320)}${badge}${qp}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>
     <div class="t" title="${esc(item.title)}">${esc(item.title)}</div>
     <div class="s">${subtitleFor(item) || '&nbsp;'}</div>
   </a>`;
@@ -104,6 +107,38 @@ async function loadLibraries() {
 
 // ---------- views ----------
 
+/** Placeholder cards shown while a page loads, so the layout doesn't jump. */
+function skeleton(kind = 'grid') {
+  const cards = (n, cls = '') => Array.from({ length: n }, () => `<div class="card sk ${cls}"><div class="art"></div><div class="t"></div><div class="s"></div></div>`).join('');
+  if (kind === 'home') return `<div class="spot sk"></div><h2 class="sk-h"></h2><div class="shelf">${cards(8)}</div><h2 class="sk-h"></h2><div class="shelf">${cards(8)}</div>`;
+  if (kind === 'item') return '<section class="hero sk"><div class="poster"><div class="card sk"><div class="art"></div></div></div><div class="info"><div class="sk-line w40"></div><div class="sk-line w70"></div><div class="sk-line w90"></div></div></section>';
+  return `<div class="sk-h" style="width:220px;height:34px;margin:6px 0 22px"></div><div class="grid">${cards(18)}</div>`;
+}
+
+/** Start playback straight from a card: movies/episodes play, shows resume, albums play in order. */
+async function quickPlay(id, type) {
+  try {
+    if (type === 'album' || type === 'track') {
+      const tracks = await api(`/api/items/${id}/tracks`);
+      return music.play(tracks, 0);
+    }
+    if (type === 'series' || type === 'season') {
+      const it = await api(`/api/items/${id}`);
+      const next = type === 'series' ? it.nextUp : it.children?.find((c) => !c.played) || it.children?.[0];
+      if (!next) return toast('Nothing left to play here');
+      return playItem(next.id);
+    }
+    return playItem(id);
+  } catch (e) { toast(e.message, true); }
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-qplay]');
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  quickPlay(Number(b.dataset.qplay), b.dataset.qtype);
+}, true);
+
 function authView(kind) {
   setShell(false);
   const setup = kind === 'setup';
@@ -138,9 +173,37 @@ function shelf(title, items, href, wide) {
     <div class="shelf ${wide ? 'wide' : ''}">${items.map(card).join('')}</div>`;
 }
 
+function spotlight(items) {
+  if (!items?.length) return '';
+  const slide = (it, i) => `<div class="slide ${i === 0 ? 'on' : ''}" data-i="${i}">
+      <div class="bg" style="background-image:url('${img(it.id, 1600, 'backdrop')}')"></div>
+      <div class="txt"><div class="kicker">${it.type === 'series' ? 'Series' : 'Movie'}${it.year ? ` · ${it.year}` : ''}${it.genres ? ` · ${esc(it.genres.split(',').slice(0, 2).join(', '))}` : ''}</div>
+        <h1>${esc(it.title)}</h1><p>${esc(it.overview || '')}</p>
+        <div class="row"><button class="btn primary" data-qplay="${it.id}" data-qtype="${it.type}">▶ ${it.position > 30 && !it.played ? 'Resume' : 'Play'}</button><a class="btn" href="#/item/${it.id}">More info</a></div></div></div>`;
+  return `<section class="spot">${items.map(slide).join('')}${items.length > 1 ? `<div class="dots">${items.map((_, i) => `<button data-dot="${i}" class="${i === 0 ? 'on' : ''}" aria-label="Show ${i + 1}"></button>`).join('')}</div>` : ''}</section>`;
+}
+
+let spotTimer;
+function runSpotlight() {
+  clearInterval(spotTimer);
+  const root = $('.spot');
+  if (!root) return;
+  const slides = [...root.querySelectorAll('.slide')];
+  if (slides.length < 2) return;
+  let cur = 0;
+  const show = (i) => {
+    cur = (i + slides.length) % slides.length;
+    slides.forEach((s, k) => s.classList.toggle('on', k === cur));
+    root.querySelectorAll('[data-dot]').forEach((d, k) => d.classList.toggle('on', k === cur));
+  };
+  root.addEventListener('click', (e) => { const d = e.target.closest('[data-dot]'); if (d) { show(Number(d.dataset.dot)); start(); } });
+  const start = () => { clearInterval(spotTimer); spotTimer = setInterval(() => { if (!document.hidden && document.body.contains(root)) show(cur + 1); else if (!document.body.contains(root)) clearInterval(spotTimer); }, 9000); };
+  start();
+}
+
 async function homeView() {
   const data = await api('/api/home');
-  const parts = [];
+  const parts = [spotlight(data.spotlight)];
   if (!state.libraries.length) {
     parts.push(`<h1>Welcome to Silo</h1><div class="empty">No libraries yet.${state.me.isAdmin
       ? '<br><a class="btn primary" href="#/admin">Add a library</a>' : ' Ask your server admin to add one.'}</div>`);
@@ -152,6 +215,7 @@ async function homeView() {
     parts.push(shelf(`Recently added in ${l.name}`, l.items, `#/library/${l.id}?sort=added`, false));
   }
   view().innerHTML = parts.join('') || '<div class="empty">Nothing here yet. Libraries are still scanning.</div>';
+  runSpotlight();
 }
 
 const LIB_TABS = {
@@ -160,6 +224,7 @@ const LIB_TABS = {
   music: [['artist', 'Artists'], ['album', 'Albums']],
 };
 
+let libObserver = null;
 async function libraryView(id, params) {
   const lib = state.libraries.find((l) => l.id === Number(id)) || (await loadLibraries(), state.libraries.find((l) => l.id === Number(id)));
   if (!lib) { view().innerHTML = '<div class="empty">Library not found.</div>'; return; }
@@ -222,7 +287,15 @@ async function libraryView(id, params) {
     $('#lib-more').innerHTML = offset < data.total ? '<button class="btn">Load more</button>' : '';
     const b = $('#lib-more button');
     if (b) b.onclick = () => load(offset);
+    loading = false;
   };
+  // Endless scrolling: fetch the next page as the bottom of the grid comes into view.
+  let loading = false;
+  libObserver?.disconnect();
+  libObserver = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting) && !loading && $('#lib-more button')) { loading = true; load(offset); }
+  }, { rootMargin: '800px' });
+  libObserver.observe($('#lib-more'));
   await load(0, true);
 }
 
@@ -480,7 +553,7 @@ async function router() {
   setShell(true);
   renderNav();
   view().onclick = null;
-  view().innerHTML = '<div class="spinner"></div>';
+  view().innerHTML = skeleton(!seg.length ? 'home' : seg[0] === 'item' ? 'item' : 'grid');
   window.scrollTo(0, 0);
   try {
     if (!seg.length) await homeView();

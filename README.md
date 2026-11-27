@@ -5,6 +5,8 @@ A self-hosted media server for your movies, TV shows and music. Point it at fold
 - **Movies, TV and music libraries** with automatic scanning of local folders and drives
 - **Metadata** from `.nfo` files (written by Jellyfin, Kodi, tinyMediaManager, Radarr/Sonarr), file names, folder artwork (`poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`), embedded music tags and cover art, and optionally [TMDB](https://www.themoviedb.org/) for posters, plots, genres and episode titles
 - **Web player** with resume, seeking, subtitles (embedded text tracks, `.srt`/`.vtt`/`.ass` files next to the video, and Blu-ray/DVD picture subtitles drawn into the video), audio track choice, quality selection, next-episode countdown
+- **Home spotlight**, one-click play from any poster, and endless scrolling through big libraries
+- **Chapters and Skip intro**: chapter marks on the seek bar, and a Skip intro / Skip recap button when a chapter is named that way. Also playback speed, picture-in-picture, and keyboard shortcuts (press `?` in the player)
 - **Language preferences** per user: pick your audio language and when subtitles should come on, and every video starts with the right tracks
 - **Music player** bar with queue, shuffle, repeat, **synced lyrics**, and media keys / lock screen controls
 - **Favorites**: ♡ any movie, show, album or song; they get a shelf on Home, a page of their own, and a library filter
@@ -173,6 +175,24 @@ Under **Account → Playback** each user can choose a preferred audio language, 
 
 The player picks those tracks when a video starts; you can still switch while watching. Files need language tags on their tracks (most rips have them) or a language code in the subtitle file name (`Movie.en.srt`).
 
+## Player shortcuts
+
+| Key | Does |
+| --- | --- |
+| Space / K | Play or pause |
+| ← / → | Back 10 s / forward 30 s |
+| J / L | Back / forward 10 s |
+| ↑ / ↓ | Volume |
+| 0–9 | Jump to 0%–90% |
+| < / > | Slower / faster |
+| C | Subtitles on/off |
+| P | Picture in picture |
+| S | Skip intro (when offered) |
+| N | Next episode |
+| F | Fullscreen |
+
+Skip intro appears when a file has chapters named Intro, Opening, Recap or similar (many Blu-ray rips and files tagged with tools like MKVToolNix do). Silo reads chapters the first time you play a file, so existing libraries don't need a rescan.
+
 ## Lyrics
 
 Press 🎤 in the music bar. Silo looks for a `.lrc` or `.txt` file with the same name as the song, then for lyrics embedded in the file's tags. Synced `.lrc` lyrics highlight the current line as the song plays, and clicking a line jumps there.
@@ -186,6 +206,10 @@ Folder watching relies on the OS reporting file changes. That works for local an
 ## Backups
 
 Everything Silo knows (users, libraries, watch progress, playlists) lives in one SQLite file, `/config/silo.db`. **Dashboard → Settings → Backup** downloads a consistent copy while the server keeps running. To restore, stop the stack, put the file back as `/config/silo.db`, and start it again. Artwork and thumbnails are rebuilt on their own, so the database is all you need to keep.
+
+## Performance
+
+Library pages are built from a handful of indexed queries no matter how many posters they show, API responses and the web app's files are compressed (Brotli or gzip), and artwork is resized once and cached in `/config/cache`. On a test library of 5,000 movies, 300 shows and 14,000 songs, every page answers in under about 15 ms and a 120-poster page is about 1–2 KB over the wire.
 
 ## Security notes
 

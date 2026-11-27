@@ -66,6 +66,9 @@ CREATE TABLE IF NOT EXISTS items (
 CREATE INDEX IF NOT EXISTS items_parent ON items(parent_id);
 CREATE INDEX IF NOT EXISTS items_lib_type ON items(library_id, type);
 CREATE INDEX IF NOT EXISTS items_added ON items(added_at);
+CREATE INDEX IF NOT EXISTS items_lib_type_title ON items(library_id, type, sort_title COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS items_lib_type_year ON items(library_id, type, year);
+CREATE INDEX IF NOT EXISTS items_lib_type_added ON items(library_id, type, added_at);
 CREATE TABLE IF NOT EXISTS progress (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
@@ -74,6 +77,7 @@ CREATE TABLE IF NOT EXISTS progress (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, item_id)
 );
+CREATE INDEX IF NOT EXISTS progress_recent ON progress(user_id, updated_at);
 CREATE TABLE IF NOT EXISTS playlists (
   id INTEGER PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -100,6 +104,7 @@ fs.mkdirSync(path.join(config.dataDir, 'images'), { recursive: true });
 export const db = new DatabaseSync(path.join(config.dataDir, 'silo.db'));
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 db.exec(SCHEMA);
+db.exec('PRAGMA optimize=0x10002;'); // refresh query planner statistics when they're stale
 
 // Migrations for databases created by older versions.
 const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);

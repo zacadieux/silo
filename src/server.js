@@ -7,7 +7,8 @@ import { userFromRequest, userFromSignature } from './auth.js';
 import { matchRoute } from './api.js';
 import { scanAll } from './scanner.js';
 import { refreshWatchers } from './watcher.js';
-import { sendFile } from './stream.js';
+import zlib from 'node:zlib';
+import { sendFile, mimeFor } from './stream.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -28,10 +29,47 @@ function readBody(req, limit = 1 << 20) {
   });
 }
 
-function json(res, status, data) {
-  const body = JSON.stringify(data);
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': Buffer.byteLength(body) });
+// Compression: library pages and the app's scripts shrink 5-10x, which matters on Wi-Fi and phones.
+function pickEncoding(req) {
+  const ae = String(req.headers['accept-encoding'] || '');
+  return /\bbr\b/.test(ae) ? 'br' : /\bgzip\b/.test(ae) ? 'gzip' : null;
+}
+function compress(buf, enc) {
+  return enc === 'br'
+    ? zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } })
+    : zlib.gzipSync(buf, { level: 6 });
+}
+
+function json(res, status, data, req) {
+  let body = Buffer.from(JSON.stringify(data));
+  const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding' };
+  const enc = req && body.length > 1024 ? pickEncoding(req) : null;
+  if (enc) { body = compress(body, enc); headers['Content-Encoding'] = enc; }
+  headers['Content-Length'] = body.length;
+  res.writeHead(status, headers);
   res.end(body);
+}
+
+// Text assets are compressed once and kept in memory (keyed by file + mtime).
+const TEXT_ASSET = /\.(js|css|html|svg|json|webmanifest|txt)$/;
+const assetCache = new Map();
+function sendAsset(req, res, file, cache) {
+  const enc = pickEncoding(req);
+  if (!enc || !TEXT_ASSET.test(file) || req.headers.range) return sendFile(req, res, file, { cache });
+  let st;
+  try { st = fs.statSync(file); } catch { res.writeHead(404); return res.end(); }
+  const etag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}-${enc}"`;
+  const headers = { 'Content-Type': mimeFor(file), 'Cache-Control': cache, ETag: etag, Vary: 'Accept-Encoding', 'Content-Encoding': enc };
+  if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
+  const key = `${file}:${enc}`;
+  let hit = assetCache.get(key);
+  if (!hit || hit.etag !== etag) {
+    hit = { etag, body: compress(fs.readFileSync(file), enc) };
+    assetCache.set(key, hit);
+  }
+  headers['Content-Length'] = hit.body.length;
+  res.writeHead(200, headers);
+  res.end(req.method === 'HEAD' ? undefined : hit.body);
 }
 
 function serveStatic(req, res, pathname) {
@@ -40,10 +78,11 @@ function serveStatic(req, res, pathname) {
   const file = path.normalize(path.join(PUBLIC, rel));
   if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
   if (fs.existsSync(file) && fs.statSync(file).isFile()) {
-    return sendFile(req, res, file, { cache: rel === '/index.html' || rel === '/sw.js' ? 'no-cache' : 'public, max-age=300' });
+    const cache = rel === '/index.html' || rel === '/sw.js' ? 'no-cache' : rel.startsWith('/vendor/') ? 'public, max-age=604800' : 'public, max-age=300';
+    return sendAsset(req, res, file, cache);
   }
   // SPA fallback
-  sendFile(req, res, path.join(PUBLIC, 'index.html'), { cache: 'no-cache' });
+  sendAsset(req, res, path.join(PUBLIC, 'index.html'), 'no-cache');
 }
 
 export function createServer() {
@@ -70,7 +109,7 @@ export function createServer() {
       }
       const body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req) : {};
       const out = await r.handler({ req, res, url, params: r.params, body, user });
-      if (out !== undefined && !res.headersSent) json(res, 200, out);
+      if (out !== undefined && !res.headersSent) json(res, 200, out, req);
     } catch (e) {
       if (!e.status) console.error(e);
       if (!res.headersSent) json(res, e.status || 500, { error: e.status ? e.message : 'Something went wrong' });

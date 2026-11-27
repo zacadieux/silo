@@ -1,6 +1,6 @@
 // Service worker: makes Silo installable and keeps the app shell available when the server is briefly unreachable.
 // Media and API calls always go to the network.
-const CACHE = 'silo-shell-v5';
+const CACHE = 'silo-shell-v6';
 const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/util.js', '/video.js', '/music.js', '/playlists.js', '/admin.js', '/icon.svg', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {

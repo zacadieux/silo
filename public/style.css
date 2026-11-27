@@ -249,3 +249,50 @@ input.vol { width: 96px; }
 .lyrics .lbody.synced p { color: var(--muted, #8a8f98); cursor: pointer; transition: color .2s, transform .2s; transform-origin: left center; }
 .lyrics .lbody.synced p:hover { color: #cfd3da; }
 .lyrics .lbody.synced p.on { color: #fff; font-weight: 600; transform: scale(1.04); }
+
+/* ---------- v0.6: quick play, spotlight, skeletons ---------- */
+.art .qplay { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; border: 0; cursor: pointer;
+  background: var(--accent); color: #1b1407; font-size: 20px; padding-left: 4px; opacity: 0; transform: scale(.85); transition: opacity .15s, transform .15s; box-shadow: 0 6px 18px #0009; z-index: 2; }
+.card:hover .qplay, .card:focus-within .qplay { opacity: 1; transform: scale(1); }
+.art .qplay:hover { background: var(--accent-2); transform: scale(1.08); }
+.card:hover .art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 40%, #0008); pointer-events: none; }
+.card.round .qplay { display: none; }
+@media (hover: none) { .art .qplay { display: none; } }
+
+.spot { position: relative; margin: -8px -32px 26px; height: clamp(320px, 52vh, 520px); overflow: hidden; border-bottom: 1px solid #ffffff0d; }
+.spot .slide { position: absolute; inset: 0; opacity: 0; transition: opacity .8s ease; pointer-events: none; display: flex; align-items: flex-end; }
+.spot .slide.on { opacity: 1; pointer-events: auto; }
+.spot .bg { position: absolute; inset: 0; background-size: cover; background-position: center 30%; transform: scale(1.04); transition: transform 9s linear; }
+.spot .slide.on .bg { transform: scale(1); }
+.spot .slide::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, var(--bg) 0%, #121316cc 35%, transparent 75%), linear-gradient(0deg, var(--bg) 0%, transparent 45%); }
+.spot .txt { position: relative; z-index: 1; padding: 0 32px 48px; max-width: 620px; }
+.spot .kicker { color: var(--accent-2); font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.spot h1 { font-size: clamp(30px, 4.4vw, 54px); line-height: 1.05; margin: 8px 0 12px; text-shadow: 0 2px 20px #0008; }
+.spot p { color: #d6d8dd; font-size: 15px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 0 0 18px; }
+.spot .dots { position: absolute; right: 32px; bottom: 26px; display: flex; gap: 8px; z-index: 2; }
+.spot .dots button { width: 9px; height: 9px; border-radius: 99px; border: 0; background: #ffffff55; cursor: pointer; padding: 0; transition: width .25s, background .25s; }
+.spot .dots button.on { width: 26px; background: var(--accent); }
+@media (max-width: 760px) { .spot { margin: -8px -16px 20px; } .spot .txt { padding: 0 16px 40px; } .spot .dots { right: 16px; } }
+
+@keyframes shimmer { 0% { background-position: -400px 0; } 100% { background-position: 400px 0; } }
+.sk .art, .sk-h, .sk-line, .spot.sk, .card.sk .t, .card.sk .s {
+  background: linear-gradient(90deg, #1e2026 0, #272a31 40%, #1e2026 80%) !important; background-size: 800px 100% !important; animation: shimmer 1.3s infinite linear; border-radius: 8px; box-shadow: none !important; outline: none !important; }
+.card.sk .t { height: 13px; width: 80%; margin-top: 10px; }
+.card.sk .s { height: 11px; width: 50%; margin-top: 6px; }
+.sk-h { height: 22px; width: 260px; margin: 28px 0 14px; }
+.sk-line { height: 18px; margin: 12px 0; }
+.sk-line.w40 { width: 40%; height: 40px; } .sk-line.w70 { width: 70%; } .sk-line.w90 { width: 90%; }
+.hero.sk::after { display: none; }
+
+/* player: chapters, skip, help */
+.seekbar .marks { position: absolute; inset: 0; pointer-events: none; }
+.seekbar .marks i { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: #000b; }
+.seekbar .hover-t .hc { display: block; font-weight: 600; color: var(--accent-2); }
+.seekbar .hover-t .hc:empty { display: none; }
+.skip-btn { position: absolute; right: 28px; bottom: 112px; z-index: 3; background: #f4f4f5; color: #111; border: 0; font-weight: 700; padding: 10px 18px; box-shadow: 0 6px 20px #0008; }
+.skip-btn:hover { background: #fff; }
+.vhelp { position: absolute; right: 22px; bottom: 90px; width: 330px; pointer-events: auto; font-size: 14px; }
+.vhelp table { width: 100%; border-collapse: collapse; }
+.vhelp td { padding: 4px 0; }
+.vhelp td:first-child { width: 110px; }
+kbd { background: #2a2e36; border: 1px solid #3a3f49; border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; font-family: inherit; font-size: 12px; }

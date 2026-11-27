@@ -63,12 +63,13 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   const showSeries = item.seriesTitle ? `${esc(item.seriesTitle)} · S${item.parentIndex}E${item.index} · ` : '';
   layer.innerHTML = `
     <video playsinline preload="auto"></video>
+    <button class="btn skip-btn" data-r="skip" hidden>Skip intro ⏭</button>
     <div class="vctl">
       <div class="top"><button class="icon-btn big" data-a="close" title="Back (Esc)">←</button>
         <div><div class="title">${showSeries}${esc(item.title)}</div><div class="muted small" data-r="mode"></div></div></div>
       <div class="center" data-r="center"></div>
       <div class="bottom">
-        <div class="seekbar" data-r="seek"><div class="track"><div class="buf" data-r="buf"></div><div class="fill" data-r="fill"></div></div><div class="knob" data-r="knob"></div><div class="hover-t" data-r="hover"><img data-r="pv" alt="" hidden><span data-r="hovert"></span></div></div>
+        <div class="seekbar" data-r="seek"><div class="track"><div class="buf" data-r="buf"></div><div class="fill" data-r="fill"></div><div class="marks" data-r="marks"></div></div><div class="knob" data-r="knob"></div><div class="hover-t" data-r="hover"><img data-r="pv" alt="" hidden><span data-r="hoverc" class="hc"></span><span data-r="hovert"></span></div></div>
         <div class="row">
           <button class="icon-btn big" data-a="toggle" data-r="playbtn" title="Play/pause (Space)">▶</button>
           <button class="icon-btn" data-a="back" title="Back 10s (←)">⟲ 10</button>
@@ -79,10 +80,13 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
           <span class="spacer"></span>
           <select data-r="audio" title="Audio track" hidden></select>
           <select data-r="subs" title="Subtitles" hidden></select>
+          <select data-r="speed" title="Playback speed">${[0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => `<option value="${v}" ${v === 1 ? 'selected' : ''}>${v === 1 ? 'Speed 1×' : `${v}×`}</option>`).join('')}</select>
           <select data-r="quality" title="Quality">${qualityOptions(item).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
           ${item.next ? '<button class="icon-btn" data-a="next" title="Next episode">⏭</button>' : ''}
           <button class="icon-btn" data-a="link" title="Copy a stream link for VLC or another player">🔗</button>
           <button class="icon-btn" data-a="cast" data-r="cast" title="Cast to a TV or speaker" hidden>📺</button>
+          ${document.pictureInPictureEnabled ? '<button class="icon-btn" data-a="pip" title="Picture in picture (P)">⧉</button>' : ''}
+          <button class="icon-btn" data-a="help" title="Keyboard shortcuts (?)">?</button>
           <button class="icon-btn" data-a="fs" title="Fullscreen (F)">⛶</button>
         </div>
       </div>
@@ -109,6 +113,23 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   r('quality').value = st.quality;
 
   const pos = () => st.offset + (video.currentTime || 0);
+
+  // --- chapters: ticks on the seek bar, names in the hover tooltip, and Skip intro / Skip recap
+  st.chapters = [];
+  api(`/api/items/${item.id}/chapters`).then(({ chapters }) => {
+    if (st.closed || !duration) return;
+    st.chapters = chapters;
+    r('marks').innerHTML = chapters.filter((c) => c.start > 1).map((c) => `<i style="left:${(c.start / duration) * 100}%"></i>`).join('');
+  }).catch(() => {});
+  const chapterAt = (t) => st.chapters.find((c) => t >= c.start && t < c.end);
+  function paintSkip(p) {
+    const c = chapterAt(p);
+    const btn = r('skip');
+    const show = c?.skip && c.end - p > 2;
+    if (show) btn.textContent = c.skip === 'recap' ? 'Skip recap ⏭' : 'Skip intro ⏭';
+    btn.hidden = !show;
+    btn.dataset.to = show ? String(c.end) : '';
+  }
 
   async function load(t) {
     const seq = ++st.loadSeq;
@@ -302,6 +323,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
       r('buf').style.left = `${(st.offset / duration) * 100}%`;
       r('buf').style.width = `${Math.max(0, ((end - st.offset) / duration) * 100)}%`;
     }
+    if (st.chapters.length) paintSkip(p);
     if (item.next && duration && duration - p < 40 && duration > 120 && !$('.next-up', layer)) showNextUp(false);
   }
 
@@ -359,6 +381,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   seek.onmousemove = (e) => {
     const t = tAt(e);
     r('hovert').textContent = fmtTime(t);
+    r('hoverc').textContent = st.chapters.length ? chapterAt(t)?.title || '' : '';
     r('hover').style.left = `${(t / duration) * 100}%`;
     const bucket = Math.floor(t / 10) * 10;
     if (bucket === pvBucket) return;
@@ -373,6 +396,41 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   };
   r('vol').oninput = (e) => { video.volume = Number(e.target.value); video.muted = false; r('mutebtn').textContent = '🔊'; };
 
+  const setSpeed = (v) => {
+    v = Math.min(2, Math.max(0.5, Math.round(v * 100) / 100));
+    video.playbackRate = v;
+    st.rate = v;
+    const sel = r('speed');
+    if (![...sel.options].some((o) => Number(o.value) === v)) sel.insertAdjacentHTML('beforeend', `<option value="${v}">${v}×</option>`);
+    sel.value = String(v);
+  };
+  r('skip').onclick = () => { if (r('skip').dataset.to) { seekTo(Number(r('skip').dataset.to)); r('skip').hidden = true; } };
+  r('speed').onchange = (e) => setSpeed(Number(e.target.value));
+  // Sources reload on quality/audio changes; keep the chosen speed.
+  video.addEventListener('loadedmetadata', () => { if (st.rate && st.rate !== 1) video.playbackRate = st.rate; });
+  const pip = () => {
+    if (document.pictureInPictureElement) return document.exitPictureInPicture().catch(() => {});
+    video.requestPictureInPicture?.().catch((err) => toast(err.message, true));
+  };
+  const help = () => {
+    const old = $('.vhelp', layer);
+    if (old) return old.remove();
+    const keys = [['Space / K', 'Play or pause'], ['← / →', 'Back 10 s / forward 30 s'], ['J / L', 'Back / forward 10 s'], ['↑ / ↓', 'Volume'], ['M', 'Mute'], ['F', 'Fullscreen'],
+      ['P', 'Picture in picture'], ['C', 'Subtitles on / off'], ['< / >', 'Slower / faster'], ['0–9', 'Jump to 0%–90%'], ['S', 'Skip intro'], ['N', 'Next episode'], ['Esc', 'Close the player']];
+    const el = document.createElement('div');
+    el.className = 'vhelp panel';
+    el.innerHTML = `<div class="row" style="margin-bottom:10px"><b>Keyboard shortcuts</b><span class="spacer"></span><button class="icon-btn" data-a="help">✕</button></div>
+      <table>${keys.map(([k, d]) => `<tr><td><kbd>${k}</kbd></td><td>${d}</td></tr>`).join('')}</table>`;
+    ctl.appendChild(el);
+  };
+  let lastSub = '';
+  const toggleSubs = () => {
+    const sel = r('subs');
+    if (sel.hidden) return toast('No subtitles for this video');
+    if (sel.value) { lastSub = sel.value; sel.value = ''; } else sel.value = lastSub || sel.options[1]?.value || '';
+    sel.onchange();
+    toast(sel.value ? `Subtitles: ${sel.selectedOptions[0].textContent}` : 'Subtitles off');
+  };
   const toggle = () => (video.paused ? video.play().catch(() => {}) : video.pause());
   const fs = () => (document.fullscreenElement ? document.exitFullscreen() : layer.requestFullscreen?.().catch(() => {}));
   ctl.addEventListener('click', (e) => {
@@ -384,6 +442,8 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     if (a === 'fwd') seekTo(pos() + 30);
     if (a === 'mute') { video.muted = !video.muted; r('mutebtn').textContent = video.muted ? '🔇' : '🔊'; }
     if (a === 'fs') fs();
+    if (a === 'pip') pip();
+    if (a === 'help') help();
     if (a === 'cast') {
       if (video.webkitShowPlaybackTargetPicker) video.webkitShowPlaybackTargetPicker();
       else video.remote?.prompt().catch((err) => { if (err.name !== 'AbortError') toast(err.message, true); });
@@ -408,8 +468,21 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     if (k === ' ' || k === 'k') { e.preventDefault(); toggle(); }
     else if (k === 'arrowleft') seekTo(pos() - 10);
     else if (k === 'arrowright') seekTo(pos() + 30);
+    else if (k === 'j') seekTo(pos() - 10);
+    else if (k === 'l') seekTo(pos() + 10);
+    else if (k === 'arrowup') { e.preventDefault(); video.volume = Math.min(1, video.volume + 0.1); r('vol').value = video.volume; }
+    else if (k === 'arrowdown') { e.preventDefault(); video.volume = Math.max(0, video.volume - 0.1); r('vol').value = video.volume; }
+    else if (k === 'p') pip();
+    else if (k === 'c') toggleSubs();
+    else if (e.key === '<' || e.key === ',') { setSpeed((st.rate || 1) - 0.25); toast(`Speed ${st.rate}×`); }
+    else if (e.key === '>' || e.key === '.') { setSpeed((st.rate || 1) + 0.25); toast(`Speed ${st.rate}×`); }
+    else if (/^[0-9]$/.test(k) && duration) seekTo((Number(k) / 10) * duration);
+    else if (k === 's' && !r('skip').hidden) { seekTo(Number(r('skip').dataset.to)); r('skip').hidden = true; }
+    else if (k === 'n' && item.next) { clearInterval(st.countdown); playNext(); }
+    else if (e.key === '?') help();
     else if (k === 'f') fs();
     else if (k === 'm') { video.muted = !video.muted; }
+    else if (k === 'escape' && $('.vhelp', layer)) $('.vhelp', layer).remove();
     else if (k === 'escape' && !document.fullscreenElement) close();
     else return;
     wake();
@@ -424,6 +497,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     document.removeEventListener('keydown', onKey);
     video.pause();
     destroyHls();
+    if (document.pictureInPictureElement === video) document.exitPictureInPicture().catch(() => {});
     if (st.method === 'hls') api('/api/hls/stop', { method: 'POST', body: { s: st.session } }).catch(() => {});
     video.removeAttribute('src');
     video.load(); // aborts the request so the server stops ffmpeg

@@ -55,6 +55,11 @@ before(async () => {
   ff('-f', 'lavfi', '-i', 'color=c=black:size=320x240:rate=24', '-f', 'lavfi', '-i', 'sine', '-f', 'lavfi', '-i', 'sine=f=880', '-i', path.join(tmp, 'subs.sup'), '-t', '6',
     '-map', '0', '-map', '1', '-map', '2', '-map', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-c:s', 'copy',
     '-metadata:s:a:0', 'language=spa', '-metadata:s:a:1', 'language=eng', '-metadata:s:s:0', 'language=eng', path.join(extras, 'Subbed (2021).mkv'));
+  // Chapters on the picture-subtitle file: a recap and an intro the player can skip.
+  fs.writeFileSync(path.join(tmp, 'ch.txt'), ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=Recap\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=2000\nEND=4000\ntitle=Opening\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=4000\nEND=6000\ntitle=Part One\n');
+  const sub = path.join(extras, 'Subbed (2021).mkv');
+  ff('-i', sub, '-i', path.join(tmp, 'ch.txt'), '-map', '0', '-map_chapters', '1', '-c', 'copy', sub + '.tmp.mkv');
+  fs.renameSync(sub + '.tmp.mkv', sub);
   // A song with synced lyrics next to it.
   const album = path.join(media, 'music', 'Band', 'Album');
   fs.mkdirSync(album, { recursive: true });
@@ -259,4 +264,33 @@ test('picture subtitles, language preferences, favorites and lyrics', { skip: !h
   const ly = (await call(`/api/items/${track.id}/lyrics`)).data;
   assert.equal(ly.synced, true);
   assert.deepEqual(ly.lines.map((l) => [l.t, l.text]), [[0.5, 'First line'], [2, 'Second line']]);
+});
+
+test('chapters, compression and home spotlight', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
+  const lib = (await call('/api/libraries')).data.find((l) => l.name === 'X');
+  const mv = (await call(`/api/libraries/${lib.id}/items`)).data.items[0];
+  const { chapters } = (await call(`/api/items/${mv.id}/chapters`)).data;
+  assert.deepEqual(chapters.map((c) => [c.title, c.skip]), [['Recap', 'recap'], ['Opening', 'intro'], ['Part One', null]]);
+  assert.equal(chapters[1].start, 2);
+
+  // Big JSON and the app's scripts are compressed for clients that accept it.
+  const res = await fetch(`${base}/api/libraries/1/items`, { headers: { authorization: `Bearer ${token}`, 'accept-encoding': 'gzip' } });
+  const raw = await fetch(`${base}/api/libraries/1/items`, { headers: { authorization: `Bearer ${token}`, 'accept-encoding': 'identity' } });
+  assert.equal(raw.headers.get('content-encoding'), null);
+  const plain = await raw.text();
+  if (plain.length > 1024) assert.equal(res.headers.get('content-encoding'), 'gzip');
+  assert.deepEqual(await res.json(), JSON.parse(plain));
+  const js = await fetch(`${base}/app.js`, { headers: { 'accept-encoding': 'br' } });
+  assert.equal(js.headers.get('content-encoding'), 'br');
+  const again = await fetch(`${base}/app.js`, { headers: { 'accept-encoding': 'br', 'if-none-match': js.headers.get('etag') } });
+  assert.equal(again.status, 304);
+
+  // Batched grid data matches single-item detail.
+  const shows = (await call('/api/libraries/2/items')).data.items;
+  const detail = (await call(`/api/items/${shows[0].id}`)).data;
+  assert.equal(shows[0].childCount, detail.childCount);
+  assert.equal(shows[0].unplayed, detail.unplayed);
+  const home = (await call('/api/home')).data;
+  assert.ok(Array.isArray(home.spotlight));
+  assert.ok(home.latest.find((l) => l.type === 'tv').items.length >= 1);
 });
