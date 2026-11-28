@@ -435,7 +435,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   const fs = () => (document.fullscreenElement ? document.exitFullscreen() : layer.requestFullscreen?.().catch(() => {}));
   ctl.addEventListener('click', (e) => {
     const a = e.target.closest('[data-a]')?.dataset.a;
-    if (!a) { if (e.target === ctl || e.target.classList.contains('center')) toggle(); return; }
+    if (!a) { if ((e.target === ctl || e.target.classList.contains('center')) && !touchTap) toggle(); return; }
     if (a === 'close') close();
     if (a === 'toggle') toggle();
     if (a === 'back') seekTo(pos() - 10);
@@ -461,7 +461,39 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   let idle;
   const wake = () => { ctl.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => { if (!video.paused) ctl.classList.add('idle'); }, 3000); };
   layer.onmousemove = wake;
-  layer.ontouchstart = wake;
+  // Touch: tap shows or hides the controls; double-tap the left or right side to jump 10 s.
+  let touchTap = false;
+  let lastTap = { t: 0, side: null };
+  let tapTimer;
+  const blank = (el) => el === ctl || el.classList?.contains('center') || el.tagName === 'VIDEO';
+  layer.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch' && !blank(e.target)) wake(); });
+  layer.addEventListener('pointerup', (e) => {
+    touchTap = e.pointerType === 'touch';
+    if (!touchTap || !blank(e.target)) return;
+    const w = layer.clientWidth;
+    const side = e.clientX < w / 3 ? 'left' : e.clientX > (w * 2) / 3 ? 'right' : 'mid';
+    const now = Date.now();
+    if (now - lastTap.t < 300 && side === lastTap.side && side !== 'mid') {
+      clearTimeout(tapTimer);
+      seekTo(pos() + (side === 'left' ? -10 : 10));
+      ripple(side);
+      lastTap = { t: now, side };
+      return;
+    }
+    lastTap = { t: now, side };
+    clearTimeout(tapTimer);
+    tapTimer = setTimeout(() => {
+      if (ctl.classList.contains('idle')) wake();
+      else if (!video.paused) { clearTimeout(idle); ctl.classList.add('idle'); }
+    }, 260);
+  });
+  function ripple(side) {
+    const el = document.createElement('div');
+    el.className = `tap-ripple ${side}`;
+    el.textContent = side === 'left' ? '⟲ 10' : '10 ⟳';
+    layer.appendChild(el);
+    setTimeout(() => el.remove(), 650);
+  }
   const onKey = (e) => {
     if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
     const k = e.key.toLowerCase();

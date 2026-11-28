@@ -7,6 +7,7 @@ import { userFromRequest, userFromSignature } from './auth.js';
 import { matchRoute } from './api.js';
 import { scanAll } from './scanner.js';
 import { refreshWatchers } from './watcher.js';
+import { pruneCache } from './cache.js';
 import zlib from 'node:zlib';
 import { sendFile, mimeFor } from './stream.js';
 
@@ -107,7 +108,7 @@ export function createServer() {
         const ct = String(req.headers['content-type'] || '');
         if (!ct.includes('application/json')) return json(res, 415, { error: 'Use application/json' });
       }
-      const body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req) : {};
+      const body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req, r.bodyLimit) : {};
       const out = await r.handler({ req, res, url, params: r.params, body, user });
       if (out !== undefined && !res.headersSent) json(res, 200, out, req);
     } catch (e) {
@@ -130,6 +131,8 @@ if (isMain) {
   refreshWatchers();
   // Re-attach watchers to drives that were unplugged and plugged back in.
   setInterval(refreshWatchers, 5 * 60_000).unref();
+  setTimeout(() => pruneCache(), 30_000).unref();
+  setInterval(() => pruneCache(), 60 * 60_000).unref();
   if (config.scanIntervalMinutes > 0) setInterval(scanAll, config.scanIntervalMinutes * 60_000).unref();
   const stop = () => { server.close(); process.exit(0); };
   process.on('SIGINT', stop);

@@ -5,6 +5,8 @@ A self-hosted media server for your movies, TV shows and music. Point it at fold
 - **Movies, TV and music libraries** with automatic scanning of local folders and drives
 - **Metadata** from `.nfo` files (written by Jellyfin, Kodi, tinyMediaManager, Radarr/Sonarr), file names, folder artwork (`poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`), embedded music tags and cover art, and optionally [TMDB](https://www.themoviedb.org/) for posters, plots, genres and episode titles
 - **Web player** with resume, seeking, subtitles (embedded text tracks, `.srt`/`.vtt`/`.ass` files next to the video, and Blu-ray/DVD picture subtitles drawn into the video), audio track choice, quality selection, next-episode countdown
+- **Fix anything by hand**: admins can edit a title, year, plot, genres, rating or collection and upload (or link) their own poster and backdrop. Edits are kept through rescans and online lookups, and *Undo all edits* goes back to what the files say
+- **History** of everything you've watched, and a ✕ to take something off Continue watching
 - **Home spotlight**, one-click play from any poster, and endless scrolling through big libraries
 - **Chapters and Skip intro**: chapter marks on the seek bar, and a Skip intro / Skip recap button when a chapter is named that way. Also playback speed, picture-in-picture, and keyboard shortcuts (press `?` in the player)
 - **Language preferences** per user: pick your audio language and when subtitles should come on, and every video starts with the right tracks
@@ -138,6 +140,7 @@ All settings are environment variables:
 | `SILO_SESSION_DAYS` | `30` | How long sign-ins last |
 | `SILO_TRUST_PROXY` | off | Set to `1` behind a reverse proxy so the sign-in limit (10 failures per 15 minutes per address) sees real client addresses |
 | `SILO_IMAGE_JOBS` | `3` | How many artwork thumbnails ffmpeg makes at once |
+| `SILO_CACHE_MAX_MB` | `4096` | Size cap for generated thumbnails, previews and subtitles in `/config/cache` |
 | `SILO_HLS_MAX_HEIGHT` | `1080` | Highest quality the adaptive stream offers. Lower it (e.g. `720`) on a weak CPU |
 
 ## Running without Docker
@@ -207,9 +210,13 @@ Folder watching relies on the OS reporting file changes. That works for local an
 
 Everything Silo knows (users, libraries, watch progress, playlists) lives in one SQLite file, `/config/silo.db`. **Dashboard → Settings → Backup** downloads a consistent copy while the server keeps running. To restore, stop the stack, put the file back as `/config/silo.db`, and start it again. Artwork and thumbnails are rebuilt on their own, so the database is all you need to keep.
 
+## Using it on a phone
+
+In the player, tap once to show or hide the controls, and double-tap the left or right side of the picture to jump back or forward 10 seconds. "Add to Home Screen" installs Silo like an app (needs HTTPS, see above).
+
 ## Performance
 
-Library pages are built from a handful of indexed queries no matter how many posters they show, API responses and the web app's files are compressed (Brotli or gzip), and artwork is resized once and cached in `/config/cache`. On a test library of 5,000 movies, 300 shows and 14,000 songs, every page answers in under about 15 ms and a 120-poster page is about 1–2 KB over the wire.
+Library pages are built from a handful of indexed queries no matter how many posters they show, API responses and the web app's files are compressed (Brotli or gzip), and artwork is resized once and cached in `/config/cache`. That cache is capped at `SILO_CACHE_MAX_MB` (default 4096): the least recently used thumbnails and previews are removed hourly once it's full, and **Dashboard → Settings → Storage** shows its size with a Clear button per kind. On a test library of 5,000 movies, 300 shows and 14,000 songs, every page answers in under about 15 ms and a 120-poster page is about 1–2 KB over the wire.
 
 ## Security notes
 

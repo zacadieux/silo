@@ -39,7 +39,10 @@ export function fmtTime(s) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 }
 
-export const img = (id, w = 400, type = 'poster') => `/api/items/${id}/image?type=${type}&w=${w}`;
+// Pass the item itself when you have it: its art version busts the browser cache after artwork changes.
+export const img = (it, w = 400, type = 'poster') => typeof it === 'object' && it
+  ? `/api/items/${it.id}/image?type=${type}&w=${w}${it.artv ? `&v=${it.artv}` : ''}`
+  : `/api/items/${it}/image?type=${type}&w=${w}`;
 
 export function modal(html) {
   const root = $('#modal-root');

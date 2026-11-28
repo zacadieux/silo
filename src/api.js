@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, q, tx, getSetting, setSetting } from './db.js';
+import { db, q, tx, getSetting, setSetting, OVERRIDABLE } from './db.js';
+import { sortTitle } from './parse.js';
 import {
   createUser, createSession, destroySession, sessionCookie, verifyPassword, userCount, hashPassword, httpError, signParams,
 } from './auth.js';
@@ -8,6 +9,7 @@ import { scanState, queueScan, offlineRoots } from './scanner.js';
 import { refreshWatchers, watchState } from './watcher.js';
 import { lyricsFor } from './lyrics.js';
 import { chaptersFor } from './chapters.js';
+import { cacheStats, clearCache, CACHE_KINDS } from './cache.js';
 import { masterPlaylist, mediaPlaylist, getSegment, stopSession, hlsStats, burnIndex } from './hls.js';
 import { tmdbKey, refreshItem } from './metadata.js';
 import {
@@ -54,6 +56,14 @@ export function serializeMany(rows, user) {
   return rows.map((r) => serialize(r, user, { ctx }));
 }
 
+function artVersion(item) {
+  const s = `${item.poster || ''}|${item.backdrop || ''}`;
+  if (s === '|') return undefined;
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
 function serialize(item, user, { detail = false, ctx = null } = {}) {
   if (!item) return null;
   const out = {
@@ -72,6 +82,7 @@ function serialize(item, user, { detail = false, ctx = null } = {}) {
     collection: item.collection || null,
     addedAt: item.added_at,
     hasBackdrop: !!item.backdrop,
+    artv: artVersion(item),
     favorite: ctx ? ctx.favorites.has(item.id) : !!q('SELECT 1 AS f FROM favorites WHERE user_id = ? AND item_id = ?').get(user.id, item.id),
   };
   if (PLAYABLE.has(item.type)) {
@@ -106,7 +117,10 @@ function serialize(item, user, { detail = false, ctx = null } = {}) {
         ...(s.subtitles || []).filter((t) => !t.text).map((t) => ({ kind: 'burn', index: t.index, language: t.language, title: t.title, forced: t.forced, codec: t.codec })),
       ];
     }
-    if (user.isAdmin) out.path = item.path;
+    if (user.isAdmin) {
+      out.path = item.path;
+      out.edited = Object.keys(parseOverrides(item));
+    }
   }
   return out;
 }
@@ -174,7 +188,7 @@ const routes = [];
 function route(method, pattern, handler, opts = {}) {
   const keys = [];
   const re = new RegExp('^' + pattern.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '$');
-  routes.push({ method, re, keys, handler, auth: opts.auth !== false, admin: !!opts.admin, signable: !!opts.signable });
+  routes.push({ method, re, keys, handler, auth: opts.auth !== false, admin: !!opts.admin, signable: !!opts.signable, bodyLimit: opts.bodyLimit });
 }
 
 export function matchRoute(method, pathname) {
@@ -188,7 +202,7 @@ export function matchRoute(method, pathname) {
 
 // --- auth / setup
 
-route('GET', '/api/status', () => ({ name: 'Silo', version: '0.6.0', setupRequired: userCount() === 0 }), { auth: false });
+route('GET', '/api/status', () => ({ name: 'Silo', version: '0.7.0', setupRequired: userCount() === 0 }), { auth: false });
 
 route('POST', '/api/setup', ({ body, req, res }) => {
   if (userCount() > 0) throw httpError(403, 'Setup is already complete');
@@ -494,6 +508,26 @@ route('GET', '/api/activity', () => {
   return { sessions: [...activity.values()].sort((a, b) => b.at - a.at), transcodes: transcodeStats(), hls: hlsStats() };
 }, { admin: true });
 
+// Take something off Continue watching without marking it watched.
+route('DELETE', '/api/items/:id/progress', ({ params, user }) => {
+  const item = getItem(params.id, user);
+  q('UPDATE progress SET position = 0 WHERE user_id = ? AND item_id = ?').run(user.id, item.id);
+  return { ok: true };
+});
+
+route('GET', '/api/history', ({ url, user }) => {
+  const limit = Math.min(Number(url.searchParams.get('limit')) || 60, 200);
+  const offset = Number(url.searchParams.get('offset')) || 0;
+  const rows = q(`SELECT i.*, p.updated_at AS watched_at FROM progress p JOIN items i ON i.id = p.item_id
+                  WHERE p.user_id = ? AND (p.played = 1 OR p.position > 0) AND i.type IN ('movie','episode')${libSql(user, 'i.library_id')}
+                  ORDER BY p.updated_at DESC LIMIT ? OFFSET ?`).all(user.id, limit + 1, offset);
+  const more = rows.length > limit;
+  const page = rows.slice(0, limit);
+  const out = decorateMany(page, user);
+  page.forEach((r, i) => { out[i].watchedAt = r.watched_at; });
+  return { items: out, more };
+});
+
 route('POST', '/api/items/:id/played', ({ params, body, user }) => {
   const item = getItem(params.id, user);
   const played = body.played === false ? 0 : 1;
@@ -527,6 +561,93 @@ route('GET', '/api/items/:id/preview', async ({ user, params, url, req, res }) =
   if (!file) { res.writeHead(404); res.end(); return; }
   sendFile(req, res, file, { cache: 'private, max-age=604800' });
 });
+
+// --- hand-edited metadata (admins). Edits are stored as overrides that survive rescans and online lookups.
+
+function parseOverrides(item) {
+  try { return JSON.parse(item.overrides || '{}') || {}; } catch { return {}; }
+}
+function saveOverrides(id, o) {
+  const keys = Object.keys(o).filter((k) => OVERRIDABLE.includes(k));
+  const clean = Object.fromEntries(keys.map((k) => [k, o[k]]));
+  q('UPDATE items SET overrides = ? WHERE id = ?').run(keys.length ? JSON.stringify(clean) : null, id);
+}
+
+route('PUT', '/api/items/:id/metadata', ({ params, body, user }) => {
+  const item = getItem(params.id, user);
+  const o = parseOverrides(item);
+  const str = (v, max) => { const t = String(v ?? '').trim().slice(0, max); return t || null; };
+  if ('title' in body) {
+    const t = str(body.title, 300);
+    if (!t) throw httpError(400, 'Title can’t be empty');
+    o.title = t;
+    o.sort_title = item.type === 'episode' ? item.sort_title : sortTitle(t);
+  }
+  if ('sortTitle' in body && item.type !== 'episode') o.sort_title = str(body.sortTitle, 300) || sortTitle(o.title || item.title);
+  if ('year' in body) {
+    const y = body.year === '' || body.year === null ? null : Number(body.year);
+    if (y !== null && !(Number.isInteger(y) && y >= 1870 && y <= 2100)) throw httpError(400, 'Year looks wrong');
+    o.year = y;
+  }
+  if ('overview' in body) o.overview = str(body.overview, 5000);
+  if ('genres' in body) o.genres = (Array.isArray(body.genres) ? body.genres : String(body.genres || '').split(',')).map((g) => String(g).trim()).filter(Boolean).slice(0, 12).join(', ') || null;
+  if ('rating' in body) {
+    const r = body.rating === '' || body.rating === null ? null : Number(body.rating);
+    if (r !== null && !(r >= 0 && r <= 10)) throw httpError(400, 'Rating is 0 to 10');
+    o.rating = r;
+  }
+  if ('collection' in body && item.type === 'movie') o.collection = str(body.collection, 200);
+  saveOverrides(item.id, o);
+  return serialize(q('SELECT * FROM items WHERE id = ?').get(item.id), user, { detail: true });
+}, { admin: true });
+
+/** Forget hand edits: the next scan (started now) restores what the files and NFOs say. */
+route('DELETE', '/api/items/:id/metadata', ({ params, user }) => {
+  const item = getItem(params.id, user);
+  const o = parseOverrides(item);
+  for (const k of ['poster', 'backdrop']) if (o[k]?.startsWith(artworkDir())) fs.rm(o[k], { force: true }, () => {});
+  q('UPDATE items SET overrides = NULL, poster = NULL, backdrop = NULL WHERE id = ?').run(item.id);
+  // Force a re-read of this file/folder on the next scan.
+  q('UPDATE items SET mtime = NULL WHERE id = ? OR parent_id = ?').run(item.id, item.id);
+  queueScan([item.library_id]);
+  return { ok: true };
+}, { admin: true });
+
+const artworkDir = () => { const d = path.join(config.dataDir, 'artwork'); fs.mkdirSync(d, { recursive: true }); return d; };
+function imageKind(buf) {
+  if (buf[0] === 0xff && buf[1] === 0xd8) return 'jpg';
+  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
+  if (buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP') return 'webp';
+  return null;
+}
+
+// Upload a poster or backdrop (base64 in JSON), or give an image URL for the server to fetch.
+route('POST', '/api/items/:id/artwork', async ({ params, body, user }) => {
+  const item = getItem(params.id, user);
+  const type = body.type === 'backdrop' ? 'backdrop' : 'poster';
+  let buf;
+  if (body.url) {
+    let u;
+    try { u = new URL(String(body.url)); } catch { throw httpError(400, 'That link isn’t a web address'); }
+    if (!/^https?:$/.test(u.protocol)) throw httpError(400, 'Use an http or https link');
+    const res = await fetch(u, { signal: AbortSignal.timeout(15_000), redirect: 'follow' }).catch(() => null);
+    if (!res?.ok) throw httpError(400, 'Couldn’t download that image');
+    if (Number(res.headers.get('content-length')) > 15e6) throw httpError(400, 'Image is too large (15 MB max)');
+    buf = Buffer.from(await res.arrayBuffer());
+  } else {
+    buf = Buffer.from(String(body.data || '').replace(/^data:[^,]*,/, ''), 'base64');
+  }
+  if (buf.length > 15e6) throw httpError(400, 'Image is too large (15 MB max)');
+  const ext = imageKind(buf);
+  if (!ext) throw httpError(400, 'Use a JPEG, PNG or WebP image');
+  const o = parseOverrides(item);
+  if (o[type]?.startsWith(artworkDir())) fs.rmSync(o[type], { force: true });
+  const file = path.join(artworkDir(), `${item.id}-${type}-${Date.now().toString(36)}.${ext}`);
+  fs.writeFileSync(file, buf);
+  o[type] = file;
+  saveOverrides(item.id, o);
+  return { ok: true };
+}, { admin: true, bodyLimit: 22 * 1024 * 1024 });
 
 route('GET', '/api/items/:id/chapters', async ({ params, user }) => {
   const item = getItem(params.id, user);
@@ -859,6 +980,12 @@ route('GET', '/api/system', () => ({
 
 // Likely places for media drives: the configured media root and common mount points.
 // Consistent copy of the database (users, libraries, watch history, playlists) while Silo keeps running.
+route('GET', '/api/cache', () => cacheStats(), { admin: true });
+route('DELETE', '/api/cache/:kind', ({ params }) => {
+  if (!CACHE_KINDS[params.kind]) throw httpError(404, 'Unknown cache');
+  return { removed: clearCache(params.kind) };
+}, { admin: true });
+
 route('GET', '/api/backup', ({ req, res }) => {
   const dir = path.join(config.dataDir, 'cache');
   fs.mkdirSync(dir, { recursive: true });

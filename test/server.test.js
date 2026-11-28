@@ -294,3 +294,55 @@ test('chapters, compression and home spotlight', { skip: !hasFfmpeg && 'ffmpeg n
   assert.ok(Array.isArray(home.spotlight));
   assert.ok(home.latest.find((l) => l.type === 'tv').items.length >= 1);
 });
+
+test('hand edits survive rescans, artwork upload, history and cache', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
+  // The extras library (its folder is still plugged in; the movies one was "unplugged" above).
+  const lib = (await call('/api/libraries')).data.find((l) => l.name === 'X');
+  const tm = (await call(`/api/libraries/${lib.id}/items`)).data.items[0];
+  const original = tm.title;
+  const edited = (await call(`/api/items/${tm.id}/metadata`, { method: 'PUT', body: { title: 'My Movie', year: 1999, overview: 'Hand written.', genres: 'Drama, Mystery', rating: 7.5 } })).data;
+  assert.equal(edited.title, 'My Movie');
+  assert.deepEqual(edited.edited.sort(), ['genres', 'overview', 'rating', 'sort_title', 'title', 'year']);
+  assert.equal((await call(`/api/items/${tm.id}/metadata`, { method: 'PUT', body: { year: 1500 } })).status, 400);
+  // A full rescan that re-reads the file keeps the edits.
+  const { db } = await import('../src/db.js');
+  db.prepare('UPDATE items SET mtime = 0 WHERE id = ?').run(tm.id);
+  await call(`/api/libraries/${lib.id}/scan`, { method: 'POST' });
+  await waitScan();
+  const after = (await call(`/api/items/${tm.id}`)).data;
+  assert.equal(after.title, 'My Movie');
+  assert.equal(after.year, 1999);
+  assert.equal(after.overview, 'Hand written.');
+
+  // Custom poster from an upload (a 1x1 PNG made by ffmpeg).
+  const png = execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red:size=40x60', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-']);
+  assert.equal((await call(`/api/items/${tm.id}/artwork`, { method: 'POST', body: { type: 'poster', data: `data:image/png;base64,${png.toString('base64')}` } })).status, 200);
+  assert.equal((await call(`/api/items/${tm.id}/artwork`, { method: 'POST', body: { type: 'poster', data: Buffer.from('not an image').toString('base64') } })).status, 400);
+  const art = await fetch(`${base}/api/items/${tm.id}/image`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(art.headers.get('content-type'), 'image/png');
+  assert.ok((await call(`/api/items/${tm.id}`)).data.artv);
+
+  // Undo edits brings back the file's own details after the rescan.
+  await call(`/api/items/${tm.id}/metadata`, { method: 'DELETE' });
+  await waitScan();
+  const reset = (await call(`/api/items/${tm.id}`)).data;
+  assert.equal(reset.title, original);
+  assert.equal(reset.year, 2021);
+  assert.equal(reset.edited.length, 0);
+
+  // Continue watching removal and history.
+  await call(`/api/items/${tm.id}/progress`, { method: 'POST', body: { position: 3, played: false } });
+  const hist = (await call('/api/history')).data;
+  assert.ok(hist.items.some((i) => i.id === tm.id && i.watchedAt));
+  await call(`/api/items/${tm.id}/progress`, { method: 'DELETE' });
+  assert.equal((await call(`/api/items/${tm.id}`)).data.position, 0);
+
+  // Cache stats and pruning.
+  const stats = (await call('/api/cache')).data;
+  assert.ok(stats.kinds.find((k) => k.kind === 'img'));
+  const { pruneCache } = await import('../src/cache.js');
+  const before = stats.total;
+  const r = pruneCache(1);
+  if (before > 1) assert.ok(r.removed > 0);
+  assert.equal((await call('/api/cache/nope', { method: 'DELETE' })).status, 404);
+});

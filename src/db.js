@@ -110,8 +110,18 @@ db.exec('PRAGMA optimize=0x10002;'); // refresh query planner statistics when th
 const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
 const itemCols = db.prepare('PRAGMA table_info(items)').all().map((c) => c.name);
 if (!itemCols.includes('collection')) db.exec('ALTER TABLE items ADD COLUMN collection TEXT'); // movie set, e.g. "The Matrix Collection"
+if (!itemCols.includes('overrides')) db.exec('ALTER TABLE items ADD COLUMN overrides TEXT'); // JSON: fields an admin edited by hand
 if (!userCols.includes('prefs')) db.exec('ALTER TABLE users ADD COLUMN prefs TEXT'); // JSON: playback language preferences
 if (!userCols.includes('library_ids')) db.exec('ALTER TABLE users ADD COLUMN library_ids TEXT'); // JSON array, NULL = all libraries
+
+// Hand-edited metadata wins over scans and online lookups: after any update, re-apply the item's overrides.
+// (SQLite doesn't re-fire a trigger from its own UPDATE, so this can't loop.)
+export const OVERRIDABLE = ['title', 'sort_title', 'year', 'overview', 'genres', 'rating', 'collection', 'poster', 'backdrop'];
+db.exec('DROP TRIGGER IF EXISTS items_overrides');
+db.exec(`CREATE TRIGGER items_overrides AFTER UPDATE ON items WHEN NEW.overrides IS NOT NULL BEGIN
+  UPDATE items SET ${OVERRIDABLE.map((c) => `${c} = CASE WHEN json_type(NEW.overrides, '$.${c}') IS NULL THEN ${c} ELSE json_extract(NEW.overrides, '$.${c}') END`).join(', ')}
+  WHERE id = NEW.id;
+END`);
 
 const stmtCache = new Map();
 /** Cached prepared statement. */

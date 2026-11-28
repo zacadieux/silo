@@ -5,6 +5,7 @@ import { spawn, execFile } from 'node:child_process';
 import { config } from './config.js';
 import { q } from './db.js';
 import { burnIndex, videoFilterArgs } from './hls.js';
+import { touch } from './cache.js';
 
 const MIME = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
@@ -237,7 +238,7 @@ function once(key, fn) {
 export async function subtitleFile(item, kind, index) {
   const s = streamsOf(item);
   const out = path.join(cacheDir('subs'), `${item.id}-${item.mtime}-${kind}-${index}.vtt`);
-  if (fs.existsSync(out)) return out;
+  if (fs.existsSync(out)) { touch(out); return out; }
   if (kind === 'external') {
     const sub = s.external?.[index];
     if (!sub) return null;
@@ -260,7 +261,7 @@ async function resized(src, width) {
   let st;
   try { st = fs.statSync(src); } catch { return null; }
   const out = path.join(cacheDir('img'), `${hashName(src, st.mtimeMs, width)}.jpg`);
-  if (fs.existsSync(out)) return out;
+  if (fs.existsSync(out)) { touch(out); return out; }
   try {
     return await once(out, () => imageJob(() => ffmpegToFile(['-i', src, '-vf', `scale='min(${width},iw)':-2`, '-frames:v', '1', '-q:v', '3'], out)));
   } catch {
@@ -270,7 +271,7 @@ async function resized(src, width) {
 
 async function embeddedCover(item, file) {
   const out = path.join(cacheDir('img'), `cover-${hashName(file)}.jpg`);
-  if (fs.existsSync(out)) return out;
+  if (fs.existsSync(out)) { touch(out); return out; }
   try {
     return await once(out, () => imageJob(() => ffmpegToFile(['-i', file, '-an', '-map', '0:v:0', '-frames:v', '1', '-q:v', '2'], out)));
   } catch { return null; }
@@ -279,7 +280,7 @@ async function embeddedCover(item, file) {
 async function frameThumb(item) {
   if (!item.path || !item.video_codec) return null;
   const out = path.join(cacheDir('img'), `frame-${item.id}-${item.mtime}.jpg`);
-  if (fs.existsSync(out)) return out;
+  if (fs.existsSync(out)) { touch(out); return out; }
   const at = item.duration ? Math.min(item.duration * 0.15, 600) : 10;
   try {
     return await once(out, () => imageJob(() => ffmpegToFile(['-ss', String(at), '-i', item.path, '-frames:v', '1', '-vf', "scale='min(640,iw)':-2", '-q:v', '3'], out)));
@@ -325,7 +326,7 @@ export async function previewFrame(item, t) {
   if (!item.path || !item.video_codec) return null;
   const at = Math.max(0, Math.min(Math.floor((Number(t) || 0) / 10) * 10, Math.max(0, (item.duration || 0) - 1)));
   const out = path.join(cacheDir('preview'), `${item.id}-${item.mtime}-${at}.jpg`);
-  if (fs.existsSync(out)) return out;
+  if (fs.existsSync(out)) { touch(out); return out; }
   try {
     return await once(out, () => imageJob(() => ffmpegToFile(['-ss', String(at), '-i', item.path, '-frames:v', '1', '-vf', 'scale=320:-2', '-q:v', '5'], out)));
   } catch { return null; }

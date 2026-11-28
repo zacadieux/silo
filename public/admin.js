@@ -223,7 +223,8 @@ async function usersTab(el) {
 }
 
 async function settingsTab(el) {
-  const [s, sys] = await Promise.all([api('/api/settings'), api('/api/system')]);
+  const [s, sys, cache] = await Promise.all([api('/api/settings'), api('/api/system'), api('/api/cache')]);
+  const mb = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b >= 1048576 ? `${Math.round(b / 1048576)} MB` : `${Math.max(0, Math.round(b / 1024))} KB`);
   el.innerHTML = `<div class="panel" style="max-width:640px;margin-bottom:18px"><form id="tmdb">
       <h3 style="margin-top:0">Online metadata (optional)</h3>
       <p class="muted small">Silo works fully offline using file names, folder artwork and embedded tags. Add a free <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener" style="color:var(--accent)">TMDB API key</a> to also fetch posters, backdrops, plots, genres and episode titles for movies and TV.</p>
@@ -233,6 +234,12 @@ async function settingsTab(el) {
     <div class="panel" style="max-width:640px;margin-bottom:18px"><h3 style="margin-top:0">Backup</h3>
       <p class="muted small">Downloads Silo's database: users, libraries, watch history and playlists. Your media files aren't included (they stay on your drives). To restore, stop Silo, delete <code>silo.db</code>, <code>silo.db-wal</code> and <code>silo.db-shm</code> from the config folder, put the backup there renamed to <code>silo.db</code>, and start Silo again.</p>
       <a class="btn" href="/api/backup" download>⤓ Download backup</a></div>
+    <div class="panel" style="max-width:640px;margin-bottom:18px"><h3 style="margin-top:0">Storage</h3>
+      <p class="muted small">Thumbnails, seek previews and converted subtitles are made on demand and kept in the config folder. When they pass ${mb(cache.limit)} (<code>SILO_CACHE_MAX_MB</code>), the least recently used are removed. Clearing is always safe; they're rebuilt when needed.</p>
+      <div class="meter"><i style="width:${Math.min(100, (cache.total / cache.limit) * 100).toFixed(1)}%"></i></div>
+      <div class="muted small" style="margin:6px 0 12px">${mb(cache.total)} of ${mb(cache.limit)} used</div>
+      <table class="list"><tbody>${cache.kinds.map((k) => `<tr><td>${esc(k.label)}</td><td class="muted">${k.files.toLocaleString()} files</td><td>${mb(k.bytes)}</td>
+        <td style="text-align:right"><button class="btn sm" data-clearcache="${k.kind}" ${k.files ? '' : 'disabled'}>Clear</button></td></tr>`).join('')}</tbody></table></div>
     <div class="panel" style="max-width:640px"><h3 style="margin-top:0">Server</h3>
       <table class="list"><tbody>
         <tr><td class="muted">Active transcodes</td><td>${sys.transcodes.active} of ${sys.transcodes.max} max</td></tr>
@@ -251,6 +258,13 @@ async function settingsTab(el) {
     toast('Saved. Run a scan to fetch metadata.');
     settingsTab(el);
   };
+  el.querySelectorAll('[data-clearcache]').forEach((b) => {
+    b.onclick = async () => {
+      const r = await api(`/api/cache/${b.dataset.clearcache}`, { method: 'DELETE' });
+      toast(`Cleared ${r.removed} files`);
+      settingsTab(el);
+    };
+  });
   const c = $('[data-clear]', el);
   if (c) c.onclick = async () => { await api('/api/settings', { method: 'PUT', body: { tmdbKey: '' } }); settingsTab(el); };
 }

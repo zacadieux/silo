@@ -3,7 +3,7 @@ import { openVideo } from './video.js';
 import { music } from './music.js';
 import { playlistsView, playlistView, addToPlaylistDialog } from './playlists.js';
 
-import { $, esc, api, toast, fmtTime, img, state, LANGUAGES } from './util.js';
+import { $, esc, api, toast, fmtTime, img, state, LANGUAGES, modal } from './util.js';
 
 // ---------- helpers ----------
 
@@ -29,7 +29,7 @@ function initials(t) {
 
 /** Image with a text placeholder when the server has no artwork. */
 function art(item, w, type = 'poster') {
-  return `<img loading="lazy" src="${img(item.id, w, type)}" alt="" onerror="this.remove()"><div class="ph" style="z-index:-1">${initials(item.title)}</div>`;
+  return `<img loading="lazy" src="${img(item, w, type)}" alt="" onerror="this.remove()"><div class="ph" style="z-index:-1">${initials(item.title)}</div>`;
 }
 
 function shape(item) {
@@ -53,13 +53,14 @@ function subtitleFor(item) {
 
 const QUICK = new Set(['movie', 'episode', 'series', 'season', 'album', 'track']);
 
-export function card(item) {
+export function card(item, { removable = false } = {}) {
+  const rm = removable ? `<button class="qremove" data-unresume="${item.id}" title="Remove from Continue watching" aria-label="Remove">✕</button>` : '';
   const qp = QUICK.has(item.type) ? `<button class="qplay" data-qplay="${item.id}" data-qtype="${item.type}" title="Play" aria-label="Play ${esc(item.title)}">▶</button>` : '';
   const pct = item.duration && item.position ? Math.min(100, (item.position / item.duration) * 100) : 0;
   const badge = item.played ? '<span class="seen">✓</span>'
     : item.unplayed && item.type !== 'artist' && item.type !== 'album' ? `<span class="count">${item.unplayed}</span>` : '';
   return `<a class="card ${shape(item)}" href="#/item/${item.id}">
-    <div class="art">${art(item, item.type === 'episode' ? 480 : 320)}${badge}${qp}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>
+    <div class="art">${art(item, item.type === 'episode' ? 480 : 320)}${badge}${qp}${rm}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>
     <div class="t" title="${esc(item.title)}">${esc(item.title)}</div>
     <div class="s">${subtitleFor(item) || '&nbsp;'}</div>
   </a>`;
@@ -84,6 +85,7 @@ function renderNav() {
     link('#/', '⌂', 'Home'),
     link('#/playlists', '♫', 'Playlists'),
     link('#/favorites', '♥', 'Favorites'),
+    link('#/history', '⟲', 'History'),
     state.libraries.length ? '<div class="section">Libraries</div>' : '',
     ...state.libraries.map((l) => link(`#/library/${l.id}`, LIB_ICON[l.type], l.name)),
     state.me?.isAdmin ? '<div class="section">Server</div>' + link('#/admin', '⚙', 'Dashboard') : '',
@@ -131,7 +133,21 @@ async function quickPlay(id, type) {
     return playItem(id);
   } catch (e) { toast(e.message, true); }
 }
-document.addEventListener('click', (e) => {
+document.addEventListener('click', async (e) => {
+  const rm = e.target.closest('[data-unresume]');
+  if (rm) {
+    e.preventDefault();
+    e.stopPropagation();
+    const c = rm.closest('.card');
+    try {
+      await api(`/api/items/${rm.dataset.unresume}/progress`, { method: 'DELETE' });
+      const shelfEl = c.parentElement;
+      c.remove();
+      if (!shelfEl.children.length) { shelfEl.previousElementSibling?.remove(); shelfEl.remove(); }
+      toast('Removed from Continue watching');
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
   const b = e.target.closest('[data-qplay]');
   if (!b) return;
   e.preventDefault();
@@ -167,16 +183,16 @@ function authView(kind) {
   };
 }
 
-function shelf(title, items, href, wide) {
+function shelf(title, items, href, wide, opts) {
   if (!items?.length) return '';
   return `<h2>${esc(title)} ${href ? `<a class="more" href="${href}">See all ›</a>` : ''}</h2>
-    <div class="shelf ${wide ? 'wide' : ''}">${items.map(card).join('')}</div>`;
+    <div class="shelf ${wide ? 'wide' : ''}">${items.map((i) => card(i, opts)).join('')}</div>`;
 }
 
 function spotlight(items) {
   if (!items?.length) return '';
   const slide = (it, i) => `<div class="slide ${i === 0 ? 'on' : ''}" data-i="${i}">
-      <div class="bg" style="background-image:url('${img(it.id, 1600, 'backdrop')}')"></div>
+      <div class="bg" style="background-image:url('${img(it, 1600, 'backdrop')}')"></div>
       <div class="txt"><div class="kicker">${it.type === 'series' ? 'Series' : 'Movie'}${it.year ? ` · ${it.year}` : ''}${it.genres ? ` · ${esc(it.genres.split(',').slice(0, 2).join(', '))}` : ''}</div>
         <h1>${esc(it.title)}</h1><p>${esc(it.overview || '')}</p>
         <div class="row"><button class="btn primary" data-qplay="${it.id}" data-qtype="${it.type}">▶ ${it.position > 30 && !it.played ? 'Resume' : 'Play'}</button><a class="btn" href="#/item/${it.id}">More info</a></div></div></div>`;
@@ -208,7 +224,7 @@ async function homeView() {
     parts.push(`<h1>Welcome to Silo</h1><div class="empty">No libraries yet.${state.me.isAdmin
       ? '<br><a class="btn primary" href="#/admin">Add a library</a>' : ' Ask your server admin to add one.'}</div>`);
   }
-  parts.push(shelf('Continue watching', data.resume, null, true));
+  parts.push(shelf('Continue watching', data.resume, '#/history', true, { removable: true }));
   parts.push(shelf('Next up', data.nextUp, null, true));
   parts.push(shelf('Favorites', data.favorites, '#/favorites', false));
   for (const l of data.latest) {
@@ -351,6 +367,7 @@ async function itemView(id) {
     actions.push(`<button class="btn" data-act="toggle-played">${watched ? 'Mark unwatched' : 'Mark watched'}</button>`);
   }
   if (isVideo || item.type === 'track') actions.push(`<a class="btn ghost" href="/api/items/${item.id}/stream?download=1" download title="Download the original file">⤓ Download</a>`);
+  if (state.me.isAdmin && item.type !== 'track') actions.push(`<button class="btn ghost" data-act="edit" title="Edit title, details and artwork">✎ Edit${item.edited?.length ? ' <span class="badge">edited</span>' : ''}</button>`);
   if (state.me.isAdmin && (item.type === 'movie' || item.type === 'series')) actions.push('<button class="btn ghost" data-act="refresh" title="Look up metadata online">↻ Refresh metadata</button>');
 
   let body = '';
@@ -378,7 +395,7 @@ async function itemView(id) {
 
   const sub = item.type === 'episode' ? `<div class="muted">S${item.parentIndex}E${item.index}${item.seriesTitle ? ` · <a href="#/item/${item.ancestors[0].id}">${esc(item.seriesTitle)}</a>` : ''}</div>`
     : item.type === 'album' ? `<div class="muted">${item.ancestors[0] ? `<a href="#/item/${item.ancestors[0].id}">${esc(item.artist || item.ancestors[0].title)}</a>` : esc(item.artist || '')}${item.childCount ? ` · ${item.childCount} tracks` : ''}</div>` : '';
-  const backdropSrc = item.type === 'artist' || item.type === 'album' ? img(item.id, 800) : img(item.id, 1280, 'backdrop');
+  const backdropSrc = item.type === 'artist' || item.type === 'album' ? img(item, 800) : img(item, 1280, 'backdrop');
   view().innerHTML = `<section class="hero"><div class="bg" style="background-image:url('${backdropSrc}')"></div>
       <div class="poster ${item.type === 'episode' ? 'landscape' : ''} ${sq ? 'square' : ''}"><div class="card ${shape(item)}"><div class="art">${art(item, 480)}</div></div></div>
       <div class="info">${crumbs(item)}<h1>${esc(item.title)}</h1>${sub}${heroMeta(item)}
@@ -422,6 +439,7 @@ async function itemView(id) {
         router();
       }
       if (act === 'playlist') return addToPlaylistDialog([item.id], item.title);
+      if (act === 'edit') return editDialog(item);
       if (act === 'favorite') {
         item.favorite = await toggleFavorite(item);
         const b = e.target.closest('[data-act]');
@@ -439,10 +457,113 @@ async function itemView(id) {
   if (item.type === 'album') music.highlight();
 }
 
+/** Admin: fix a title, year, plot, genres or rating, and set your own poster or backdrop. Edits survive rescans. */
+function editDialog(item) {
+  const hasYear = !['season', 'episode'].includes(item.type);
+  const box = (type, label) => `<div class="art-pick" data-type="${type}">
+      <div class="thumb ${type}"><img src="${img(item, type === 'poster' ? 240 : 480, type)}" alt="" onerror="this.style.visibility='hidden'"></div>
+      <div><div class="small" style="font-weight:600;margin-bottom:6px">${label}</div>
+        <label class="btn sm">Upload…<input type="file" accept="image/jpeg,image/png,image/webp" hidden data-file="${type}"></label>
+        <div class="row" style="margin-top:8px;gap:6px"><input type="url" placeholder="or paste an image link" data-url="${type}" style="flex:1;min-width:0"><button type="button" class="btn sm" data-fetch="${type}">Use</button></div></div></div>`;
+  const m = modal(`<h3 style="margin-top:0">Edit ${esc(item.title)}</h3>
+    <form id="edit-form">
+      <label class="field">Title<input name="title" value="${esc(item.title)}" required maxlength="300"></label>
+      ${hasYear ? `<div class="row" style="gap:12px"><label class="field" style="flex:1">Year<input name="year" type="number" min="1870" max="2100" value="${item.year ?? ''}"></label>
+        <label class="field" style="flex:1">Rating (0–10)<input name="rating" type="number" min="0" max="10" step="0.1" value="${item.rating ?? ''}"></label></div>` : ''}
+      ${item.type !== 'season' ? `<label class="field">Genres<input name="genres" value="${esc(item.genres || '')}" placeholder="Drama, Sci-Fi"></label>` : ''}
+      ${item.type === 'movie' ? `<label class="field">Collection<input name="collection" value="${esc(item.collection || '')}" placeholder="e.g. The Matrix Collection"></label>` : ''}
+      <label class="field">Plot<textarea name="overview" rows="4">${esc(item.overview || '')}</textarea></label>
+      <div class="art-row">${box('poster', item.type === 'episode' ? 'Thumbnail' : 'Poster')}${['movie', 'series'].includes(item.type) ? box('backdrop', 'Backdrop') : ''}</div>
+      <p class="muted small">Your changes are kept when libraries are rescanned or looked up online.</p>
+      <div class="row" style="margin-top:6px">${item.edited?.length ? '<button type="button" class="btn ghost danger" data-reset>Undo all edits</button>' : ''}<span class="spacer"></span>
+        <button type="button" class="btn" data-cancel>Cancel</button><button class="btn primary">Save</button></div>
+    </form>`);
+  const f = $('#edit-form', m.el);
+  let changedArt = false;
+  const sendArt = async (type, body) => {
+    try {
+      toast('Saving artwork…');
+      await api(`/api/items/${item.id}/artwork`, { method: 'POST', body: { type, ...body } });
+      changedArt = true;
+      $(`.art-pick[data-type="${type}"] img`, m.el).src = `${img(item.id, type === 'poster' ? 240 : 480, type)}&t=${Date.now()}`;
+      $(`.art-pick[data-type="${type}"] img`, m.el).style.visibility = '';
+      toast('Artwork updated');
+    } catch (e) { toast(e.message, true); }
+  };
+  m.el.addEventListener('change', (e) => {
+    const t = e.target.dataset.file;
+    const file = e.target.files?.[0];
+    if (!t || !file) return;
+    if (file.size > 15e6) return toast('Image is too large (15 MB max)', true);
+    const rd = new FileReader();
+    rd.onload = () => sendArt(t, { data: rd.result });
+    rd.readAsDataURL(file);
+  });
+  m.el.addEventListener('click', async (e) => {
+    const fetchT = e.target.closest('[data-fetch]')?.dataset.fetch;
+    if (fetchT) { const u = $(`[data-url="${fetchT}"]`, m.el).value.trim(); if (u) sendArt(fetchT, { url: u }); }
+    if (e.target.closest('[data-cancel]')) { m.close(); if (changedArt) router(); }
+    if (e.target.closest('[data-reset]')) {
+      await api(`/api/items/${item.id}/metadata`, { method: 'DELETE' });
+      m.close();
+      toast('Edits undone. Re-reading the files…');
+      setTimeout(router, 1500);
+    }
+  });
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(f));
+    const body = {};
+    for (const [k, v] of Object.entries(d)) {
+      const before = k === 'year' || k === 'rating' ? String(item[k] ?? '') : String(item[k] ?? '');
+      if (String(v) !== before) body[k] = v;
+    }
+    try {
+      if (Object.keys(body).length) await api(`/api/items/${item.id}/metadata`, { method: 'PUT', body });
+      m.close();
+      toast('Saved');
+      router();
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
 async function toggleFavorite(item) {
   const r = await api(`/api/items/${item.id}/favorite`, { method: 'PUT', body: { favorite: !item.favorite } });
   toast(r.favorite ? `Added “${item.title}” to favorites` : 'Removed from favorites');
   return r.favorite;
+}
+
+async function historyView() {
+  const dayLabel = (t) => {
+    const d = new Date(t);
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const diff = Math.round((today - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+    return diff === 0 ? 'Today' : diff === 1 ? 'Yesterday' : diff < 7 ? d.toLocaleDateString(undefined, { weekday: 'long' }) : d.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+  };
+  view().innerHTML = '<h1>History</h1><div id="hist"></div><div id="hist-more" style="text-align:center;margin-top:24px"></div>';
+  let offset = 0;
+  let lastDay = null;
+  const load = async () => {
+    const { items, more } = await api(`/api/history?offset=${offset}&limit=60`);
+    offset += items.length;
+    const host = $('#hist');
+    if (!host) return;
+    if (!offset) host.innerHTML = '<div class="empty">Nothing watched yet. Movies and episodes you play show up here.</div>';
+    let html = '';
+    let open = false;
+    for (const it of items) {
+      const day = dayLabel(it.watchedAt);
+      if (day !== lastDay) { if (open) html += '</div>'; html += `<div class="hist-day">${esc(day)}</div><div class="grid">`; open = true; lastDay = day; }
+      else if (!open) { html += '<div class="grid">'; open = true; }
+      html += card(it);
+    }
+    if (open) html += '</div>';
+    host.insertAdjacentHTML('beforeend', html);
+    $('#hist-more').innerHTML = more ? '<button class="btn">Show more</button>' : '';
+    const b = $('#hist-more button');
+    if (b) b.onclick = load;
+  };
+  await load();
 }
 
 async function favoritesView() {
@@ -563,6 +684,7 @@ async function router() {
     else if (seg[0] === 'account') await accountView();
     else if (seg[0] === 'playlists') await playlistsView(view());
     else if (seg[0] === 'favorites') await favoritesView();
+    else if (seg[0] === 'history') await historyView();
     else if (seg[0] === 'playlist') await playlistView(view(), seg[1]);
     else if (seg[0] === 'admin' && state.me.isAdmin) {
       const { adminView } = await import('./admin.js');
