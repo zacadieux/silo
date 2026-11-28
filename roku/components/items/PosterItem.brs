@@ -120,7 +120,7 @@ end sub
 sub showFocus()
     f = m.top.focusPercent
     if not (m.top.rowListHasFocus and m.top.gridHasFocus) then f = 0
-    m.ring.opacity = f
+    m.ring.opacity = 0
     if f > 0.5 then m.title.color = "0xFFFFFFFF" else m.title.color = "0xD1D5DBFF"
     c = m.top.itemContent
     if c <> invalid and c.shape = "menu"

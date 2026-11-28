@@ -31,6 +31,6 @@
     <ButtonBar id="buttons" minWidth="220" />
     <RowList id="children" translation="[100,690]" itemComponentName="PosterItem" numRows="1" itemSize="[1820,390]"
       rowItemSize="[[180,330]]" rowItemSpacing="[[28,0]]" showRowLabel="[true]" rowLabelOffset="[[0,10]]" rowLabelColor="0xF3F4F6FF"
-      drawFocusFeedback="false" rowFocusAnimationStyle="floatingFocus" visible="false" />
+      drawFocusFeedback="true" focusBitmapUri="pkg:/images/focus.9.png" rowFocusAnimationStyle="floatingFocus" visible="false" />
   </children>
 </component>

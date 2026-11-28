@@ -12,7 +12,7 @@
       <Font role="font" uri="pkg:/fonts/Inter-Bold.ttf" size="64" />
     </Label>
     <MarkupGrid id="grid" itemComponentName="ProfileItem" itemSize="[220,330]" itemSpacing="[80,0]" numRows="1" numColumns="8"
-      drawFocusFeedback="false" translation="[200,420]" />
+      drawFocusFeedback="true" focusBitmapUri="pkg:/images/focus.9.png" translation="[200,420]" />
     <Label id="error" width="1920" translation="[0,840]" horizAlign="center" color="0xF87171FF">
       <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="28" />
     </Label>

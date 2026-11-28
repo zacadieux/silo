@@ -61,7 +61,8 @@ sub updateInfo()
         what = what + "  ·  "
     end if
     count = ""
-    if m.total >= 0 then count = m.total.ToStr() + " titles  ·  "
+    if m.total = 1 then count = "1 title  ·  "
+    if m.total > 1 or m.total = 0 then count = m.total.ToStr() + " titles  ·  "
     shown = ""
     if m.filter = "unwatched" then shown = "Unwatched only  ·  "
     if m.filter = "favorites" then shown = "Favorites only  ·  "

@@ -15,7 +15,7 @@
       <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="26" />
     </Label>
     <MarkupGrid id="grid" translation="[100,180]" itemComponentName="PosterItem" numColumns="7" numRows="2"
-      itemSize="[240,432]" itemSpacing="[22,16]" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" />
+      itemSize="[240,432]" itemSpacing="[22,16]" drawFocusFeedback="true" focusBitmapUri="pkg:/images/focus.9.png" vertFocusAnimationStyle="floatingFocus" />
     <Label id="empty" translation="[100,500]" width="1720" horizAlign="center" color="0x9CA3AFFF" visible="false" text="Nothing in this library yet.">
       <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="32" />
     </Label>
