@@ -16,7 +16,7 @@
       <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="28" />
     </Label>
     <MarkupGrid id="grid" translation="[760,210]" itemComponentName="PosterItem" numColumns="5" numRows="2"
-      itemSize="[180,330]" itemSpacing="[28,30]" drawFocusFeedback="true" focusBitmapUri="pkg:/images/focus.9.png" vertFocusAnimationStyle="floatingFocus" />
+      itemSize="[180,346]" itemSpacing="[28,18]" drawFocusFeedback="true" focusBitmapUri="pkg:/images/focus.9.png" vertFocusAnimationStyle="floatingFocus" />
     <Timer id="debounce" duration="0.5" />
   </children>
 </component>
