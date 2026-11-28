@@ -12,18 +12,18 @@
     <Rectangle translation="[100,90]" width="240" height="360" color="0x23262DFF" />
     <Poster id="poster" translation="[100,90]" width="240" height="360" loadDisplayMode="scaleToZoom" />
     <Label id="kicker" translation="[100,480]" width="260" wrap="true" maxLines="2" color="0xF2A93BFF">
-      <Font role="font" uri="font:MediumSystemFontFile" size="28" />
+      <Font role="font" uri="pkg:/fonts/Inter-Medium.ttf" size="28" />
     </Label>
     <Label id="title" translation="[100,560]" width="260" wrap="true" maxLines="3" color="0xF3F4F6FF">
-      <Font role="font" uri="font:BoldSystemFontFile" size="38" />
+      <Font role="font" uri="pkg:/fonts/Inter-Bold.ttf" size="38" />
     </Label>
     <Label id="meta" translation="[100,720]" width="260" wrap="true" color="0x9CA3AFFF">
-      <Font role="font" uri="font:SystemFontFile" size="24" />
+      <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="24" />
     </Label>
     <Label id="hint" translation="[100,960]" width="260" wrap="true" color="0x6B7280FF">
-      <Font role="font" uri="font:SystemFontFile" size="22" />
+      <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="24" />
     </Label>
     <MarkupList id="list" translation="[400,70]" itemComponentName="ListItem" itemSize="[1500,190]" itemSpacing="[0,8]"
-      numRows="5" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" />
+      numRows="5" drawFocusFeedback="true" focusBitmapUri="pkg:/images/focus.9.png" vertFocusAnimationStyle="floatingFocus" />
   </children>
 </component>

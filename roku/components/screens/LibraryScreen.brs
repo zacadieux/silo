@@ -40,8 +40,8 @@ sub layout()
         m.grid.itemSpacing = [24, 30]
     else
         m.grid.numColumns = 7
-        m.grid.itemSize = [240, 440]
-        m.grid.itemSpacing = [22, 24]
+        m.grid.itemSize = [240, 432]
+        m.grid.itemSpacing = [22, 16]
     end if
 end sub
 
@@ -61,7 +61,8 @@ sub updateInfo()
         what = what + "  ·  "
     end if
     count = ""
-    if m.total >= 0 then count = m.total.ToStr() + " titles  ·  "
+    if m.total = 1 then count = "1 title  ·  "
+    if m.total > 1 or m.total = 0 then count = m.total.ToStr() + " titles  ·  "
     shown = ""
     if m.filter = "unwatched" then shown = "Unwatched only  ·  "
     if m.filter = "favorites" then shown = "Favorites only  ·  "

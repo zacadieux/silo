@@ -9,15 +9,15 @@
   <script type="text/brightscript" uri="pkg:/components/screens/LibraryScreen.brs" />
   <children>
     <Label id="title" translation="[100,50]" color="0xF3F4F6FF">
-      <Font role="font" uri="font:BoldSystemFontFile" size="52" />
+      <Font role="font" uri="pkg:/fonts/Inter-Bold.ttf" size="52" />
     </Label>
     <Label id="info" translation="[100,124]" width="1720" color="0x9CA3AFFF">
-      <Font role="font" uri="font:SystemFontFile" size="26" />
+      <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="26" />
     </Label>
-    <MarkupGrid id="grid" translation="[100,190]" itemComponentName="PosterItem" numColumns="7" numRows="2"
-      itemSize="[240,440]" itemSpacing="[22,24]" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" />
+    <MarkupGrid id="grid" translation="[100,180]" itemComponentName="PosterItem" numColumns="7" numRows="2"
+      itemSize="[240,432]" itemSpacing="[22,16]" drawFocusFeedback="true" focusBitmapUri="pkg:/images/focus.9.png" vertFocusAnimationStyle="floatingFocus" />
     <Label id="empty" translation="[100,500]" width="1720" horizAlign="center" color="0x9CA3AFFF" visible="false" text="Nothing in this library yet.">
-      <Font role="font" uri="font:SystemFontFile" size="32" />
+      <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="32" />
     </Label>
   </children>
 </component>

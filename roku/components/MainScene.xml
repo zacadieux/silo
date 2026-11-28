@@ -11,14 +11,14 @@
   <children>
     <Rectangle id="bg" width="1920" height="1080" color="0x121316FF" />
     <Label id="status" width="1920" height="1080" horizAlign="center" vertAlign="center" wrap="true" color="0x9CA3AFFF" text="Starting Silo...">
-      <Font role="font" uri="font:MediumSystemFontFile" size="34" />
+      <Font role="font" uri="pkg:/fonts/Inter-Medium.ttf" size="34" />
     </Label>
     <Group id="stack" />
     <Audio id="audio" />
     <Group id="toast" visible="false" translation="[560,940]">
       <Rectangle id="toastBg" width="800" height="80" color="0x23262DEE" />
       <Label id="toastText" width="760" height="80" translation="[20,0]" horizAlign="center" vertAlign="center" wrap="false" color="0xF3F4F6FF">
-        <Font role="font" uri="font:MediumSystemFontFile" size="30" />
+        <Font role="font" uri="pkg:/fonts/Inter-Medium.ttf" size="30" />
       </Label>
     </Group>
     <Timer id="toastTimer" duration="3" />

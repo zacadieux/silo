@@ -9,11 +9,11 @@
   <script type="text/brightscript" uri="pkg:/components/screens/SettingsScreen.brs" />
   <children>
     <Label text="Settings" translation="[100,50]" color="0xF3F4F6FF">
-      <Font role="font" uri="font:BoldSystemFontFile" size="52" />
+      <Font role="font" uri="pkg:/fonts/Inter-Bold.ttf" size="52" />
     </Label>
     <LabelList id="list" translation="[100,170]" itemSize="[640,72]" numRows="6" color="0xC9CDD3FF" focusedColor="0x121316FF" focusBitmapBlendColor="0xF2A93BFF" />
     <Label id="info" translation="[860,170]" width="960" wrap="true" lineSpacing="12" color="0xC9CDD3FF">
-      <Font role="font" uri="font:SystemFontFile" size="30" />
+      <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="30" />
     </Label>
   </children>
 </component>

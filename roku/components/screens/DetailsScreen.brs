@@ -11,6 +11,10 @@ sub init()
     m.children = m.top.findNode("children")
     m.buttons.observeField("buttonSelected", "onButton")
     m.children.observeField("rowItemSelected", "onChild")
+    f = CreateObject("roSGNode", "Font")
+    f.uri = "pkg:/fonts/Inter-Medium.ttf"
+    f.size = 30
+    m.children.rowLabelFont = f
     m.item = invalid
     m.focusOn = "buttons"
 end sub
@@ -66,20 +70,22 @@ sub onItem(event as object)
     end if
     m.kicker.text = kicker
     m.title.text = toStr(it.title)
-    lines = 1
-    if Len(toStr(it.title)) > 34 then lines = 2
-    y = 160 + lines * 76 + 16
+    ' Stack the text blocks by their real heights so short titles and plots leave no gaps.
+    y = 160 + m.title.boundingRect().height + 14
     m.meta.translation = [500, y]
     m.meta.text = metaLine(it)
-    m.genres.translation = [500, y + 46]
+    if m.meta.text <> "" then y = y + 46
+    m.genres.translation = [500, y]
     m.genres.text = toStr(it.genres)
-    m.overview.translation = [500, y + 96]
-    m.overview.text = toStr(it.overview)
+    if m.genres.text <> "" then y = y + 44
     hasRow = t = "series" or t = "artist"
     if hasRow then m.overview.maxLines = 3 else m.overview.maxLines = 6
-    bY = y + 96 + m.overview.maxLines * 40 + 30
-    if hasRow and bY > 590 then bY = 590
-    if bY > 880 then bY = 880
+    m.overview.translation = [500, y + 12]
+    m.overview.text = toStr(it.overview)
+    if m.overview.text <> "" then y = y + 12 + m.overview.boundingRect().height
+    bY = y + 44
+    if hasRow and bY > 560 then bY = 560
+    if bY > 900 then bY = 900
     m.buttons.translation = [500, bY]
 
     m.actions = []
@@ -94,6 +100,9 @@ sub onItem(event as object)
         up = it.nextUp
         if up <> invalid
             if num(up.position) > 30 then addAction("Resume " + epCode(up), "nextUp") else addAction("Play " + epCode(up), "nextUp")
+        else if it.children <> invalid and it.children.count() > 0
+            ' Everything is watched: offer the episodes instead of leaving no way to play.
+            addAction("Episodes", "episodes")
         end if
     else if t = "artist"
         addAction("Play all", "playAll")
@@ -163,6 +172,8 @@ sub onButton()
         navigate("playMusic", { id: it.id })
     else if a = "shuffle"
         navigate("playMusic", { id: it.id, shuffle: true })
+    else if a = "episodes"
+        navigate("push", { screen: "ListScreen", id: it.children[0].id })
     else if a = "season"
         navigate("push", { screen: "ListScreen", id: it.parentId, focusId: it.id })
     else if a = "watched" or a = "unwatched"
@@ -193,12 +204,6 @@ function onKeyEvent(key as string, press as boolean) as boolean
     else if key = "up" and m.children.isInFocusChain()
         m.focusOn = "buttons"
         m.buttons.setFocus(true)
-        return true
-    else if (key = "left" or key = "right") and m.buttons.isInFocusChain()
-        ' Fallback in case the button row doesn't move sideways by itself.
-        i = m.buttons.buttonFocused
-        if key = "left" and i > 0 then m.buttons.focusButton = i - 1
-        if key = "right" and i < m.buttons.buttons.count() - 1 then m.buttons.focusButton = i + 1
         return true
     else if key = "play" and m.item <> invalid
         t = m.item.type
