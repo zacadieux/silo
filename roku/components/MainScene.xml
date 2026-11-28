@@ -23,5 +23,6 @@
     </Group>
     <Timer id="toastTimer" duration="3" />
     <Timer id="watchdog" duration="25" />
+    <Timer id="launchTimer" duration="6" />
   </children>
 </component>

@@ -34,6 +34,8 @@ sub start()
     m.toastText = m.top.findNode("toastText")
     m.toastTimer = m.top.findNode("toastTimer")
     m.toastTimer.observeField("fire", "hideToast")
+    m.launchTimer = m.top.findNode("launchTimer")
+    m.launchTimer.observeField("fire", "appLaunchComplete")
 
     server = regRead("server")
     token = regRead("token")
@@ -115,6 +117,8 @@ sub onNav(event as object)
         replaceWith(nav.screen, nav)
     else if a = "pop"
         pop()
+    else if a = "launchReady"
+        appLaunchComplete()
     else if a = "toast"
         showToast(nav.text)
     else if a = "signedIn"
@@ -198,7 +202,8 @@ sub openLaunchItem()
     if a = invalid or a.contentId = invalid or a.contentId = "" then return
     id = a.contentId
     m.top.launchArgs = {}
-    if a.mediaType = "movie" or a.mediaType = "episode"
+    mt = LCase(toStr(a.mediaType))
+    if mt = "movie" or mt = "episode" or mt = "shortformvideo" or mt = "special" or mt = "tvspecial"
         push("PlayerScreen", { id: id, start: -1 })
     else
         push("DetailsScreen", { id: id })
@@ -212,17 +217,27 @@ end sub
 ' then AppLaunchComplete once Home is up.
 sub launchBeacons(name as string)
     if m.launchSignaled = true then return
-    if name = "HomeScreen"
+    if name = "HomeScreen" or name = "DetailsScreen" or name = "PlayerScreen"
         if m.dialogOpen = true
             m.top.signalBeacon("AppDialogComplete")
             m.dialogOpen = false
         end if
-        m.launchSignaled = true
-        m.top.signalBeacon("AppLaunchComplete")
+        ' AppLaunchComplete waits until Home has drawn its rows (HomeScreen sends "launchReady");
+        ' the watchdog fires it anyway after a few seconds so a slow server can't hold it back forever.
+        m.launchPending = true
+        m.launchTimer.control = "start"
     else if m.dialogOpen <> true
         m.dialogOpen = true
         m.top.signalBeacon("AppDialogInitiate")
     end if
+end sub
+
+sub appLaunchComplete()
+    if m.launchSignaled = true or m.launchPending <> true then return
+    m.launchSignaled = true
+    m.launchTimer.control = "stop"
+    m.top.signalBeacon("AppLaunchComplete")
+    print "[startup] AppLaunchComplete"
 end sub
 
 sub showToast(text as string)

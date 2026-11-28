@@ -33,6 +33,7 @@ end sub
 
 sub onHome(event as object)
     r = event.getData()
+    navigate("launchReady")
     if not r.ok
         toast(r.error)
         return

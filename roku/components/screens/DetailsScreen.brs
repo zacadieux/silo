@@ -30,6 +30,7 @@ end sub
 
 sub onItem(event as object)
     r = event.getData()
+    navigate("launchReady")
     if not r.ok
         toast(r.error)
         navigate("pop")
