@@ -29,9 +29,7 @@ sub onButton()
     if m.address <> "" and i = 0
         check(m.address)
     else
-        start = m.address
-        if start = "" then start = "http://"
-        m.dlg = keyboardDialog("Silo server address", start, "onAddress")
+        m.dlg = keyboardDialog("Silo server address", m.address, "onAddress", false, ["For example 192.168.1.20:8096 or https://silo.example.com"])
     end if
 end sub
 

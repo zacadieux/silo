@@ -1,0 +1,53 @@
+params:
+  rasp_version: 1
+  default_keypress_wait: 1
+  channels:
+    Silo: dev
+steps:
+  - launch: Silo
+  - pause: 8
+  - press: ok
+  - pause: 2
+  - text: https://YOUR-PUBLIC-SILO-ADDRESS
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: ok
+  - pause: 6
+  - press: ok
+  - pause: 3
+  - press: ok
+  - pause: 3
+  - text: script-login
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: ok
+  - pause: 2
+  - text: script-password
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: down
+  - press: ok
+  - pause: 8

@@ -125,3 +125,25 @@ Roku's first Static Analysis run on 1.0.0 flagged these; 1.0.1 addresses each on
 ## What's different in the store build
 
 `./build.sh store` and `./build.sh package` set `STORE=true` in the manifest. The only difference is sign-in: no 6-letter code, just username and password on the TV. Sideloaded builds (`./build.sh`, `./build.sh install`) keep the code option.
+
+## Sign-in and sign-out scripts (App Behavior Analysis)
+
+Roku's test robot signs in with `rasp/silo-sign-in.rasp` and out with `rasp/silo-sign-out.rasp`.
+Upload them under the app's **Sign in script** and **Sign out script** in the dashboard.
+
+Before uploading:
+- Replace `https://YOUR-PUBLIC-SILO-ADDRESS` in the sign-in script with a Silo address that Roku's lab can reach
+  over the internet (a LAN address like 192.168.x.x won't work). Use https if you can.
+- Enter the test account under **Test Credentials**. The robot swaps `script-login` and `script-password` for them;
+  never put the real username or password in the script.
+- Give the test account a single profile, so sign-in lands on Home instead of the profile picker.
+
+What the steps rely on (keep these true when changing the app):
+- First launch shows the server screen with one button, and the address box starts empty.
+- On every keyboard, OK is the last button, so ten presses of Down always land on it.
+- The store build's sign-in screen has **Sign in** first, then Roku's share-email screen (OK continues either way).
+- Home opens on the libraries row and Settings is its last tile; **Sign out of this TV** is the first Settings item
+  and **Sign out** is the first button of its confirmation.
+
+If the dashboard rejects the files, record the same steps in the Roku Remote Tool
+(Add new script, then Export scripts) and upload its export instead.

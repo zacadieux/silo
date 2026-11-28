@@ -6,12 +6,12 @@ end sub
 
 sub onRestore()
     prof = m.global.me
-    m.items = []
+    ' Sign out stays first so it is always in the same place (Roku's sign-out test script relies on it).
+    m.items = [["Sign out of this TV", "signout"]]
     if num(prof.profileCount) > 1 then m.items.push(["Switch profile", "profiles"])
     direct = "On"
     if regRead("directPlay") = "off" then direct = "Off"
     m.items.push(["Direct play: " + direct, "direct"])
-    m.items.push(["Sign out of this TV", "signout"])
     m.items.push(["Change server", "server"])
     root = CreateObject("roSGNode", "ContentNode")
     for each i in m.items

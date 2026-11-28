@@ -183,6 +183,7 @@ end function
 sub onState()
     st = m.video.state
     if st = "playing"
+        navigate("launchReady")
         m.loading.visible = false
         m.reportTimer.control = "start"
         if m.pendingAudio <> invalid then applyDirectAudio()

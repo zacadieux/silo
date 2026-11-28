@@ -103,16 +103,22 @@ end sub
 sub onUserData()
     email = ""
     d = m.store.userData
-    if d <> invalid and d.email <> invalid then email = d.email
-    m.dlg = keyboardDialog("Username", email, "onUser", false, ["Your Silo username (or the email your account uses)."])
+    if d <> invalid and d.email <> invalid then email = toStr(d.email)
+    m.email = email
+    ' The box starts empty; the shared Roku email is offered as its own button.
+    extra = []
+    if email <> "" then extra = ["Use " + email]
+    m.dlg = keyboardDialog("Username", "", "onUser", false, ["Your Silo username (or the email your account uses)."], extra)
 end sub
 
 sub onUser()
-    if m.dlg.buttonSelected <> 0
-        closeDialog()
-        return
+    i = m.dlg.buttonSelected
+    okIndex = m.dlg.buttons.count() - 1
+    if i = okIndex
+        m.username = m.dlg.text.Trim()
+    else
+        m.username = m.email
     end if
-    m.username = m.dlg.text.Trim()
     closeDialog()
     if m.username = "" then return
     m.dlg = keyboardDialog("Password for " + m.username, "", "onPassword", true)
