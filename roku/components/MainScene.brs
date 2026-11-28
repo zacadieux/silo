@@ -216,28 +216,45 @@ end sub
 
 ' ---------- toasts ----------
 
-' Roku certification measures launch time with AppLaunchComplete, which must fire within 15 seconds
-' whatever screen the app opens on. Home, a deep-linked title or playback fire it once their content is
-' on screen ("launchReady"); the server, sign-in and profile screens are ready as soon as they show.
-' A timer fires it regardless, so a slow or unreachable server can never leave it out.
+' Roku certification measures launch time with AppLaunchComplete, fired once Home (or a deep-linked title
+' or playback) is on screen ("launchReady"), with a timer fallback so a slow server can't leave it out.
+' The server, sign-in and profile screens are dialogs that need the viewer: AppDialogInitiate fires when
+' the first one shows, AppDialogComplete when the app moves on to Home, and that time is left out of the
+' launch time, so the deadline waits while a dialog is up.
 sub launchBeacons(name as string)
-    if m.launchSignaled = true or m.launchPending = true then return
-    m.launchPending = true
-    if name = "HomeScreen" or name = "DetailsScreen" or name = "PlayerScreen"
-        m.launchTimer.duration = 6
-    else
-        m.launchTimer.duration = 0.5
+    if m.launchSignaled = true then return
+    isDialog = (name = "ServerScreen" or name = "SignInScreen" or name = "ProfileScreen")
+    if isDialog
+        if m.inDialog <> true
+            m.inDialog = true
+            m.launchPending = false
+            m.launchTimer.control = "stop"
+            m.launchDeadline.control = "stop"
+            m.top.signalBeacon("AppDialogInitiate")
+            print "[startup] AppDialogInitiate "; name
+        end if
+        return
     end if
+    if m.inDialog = true
+        m.inDialog = false
+        m.top.signalBeacon("AppDialogComplete")
+        print "[startup] AppDialogComplete"
+        m.launchDeadline.control = "start"
+    end if
+    if m.launchPending = true then return
+    m.launchPending = true
+    m.launchTimer.duration = 6
     m.launchTimer.control = "start"
 end sub
 
 sub launchDeadlinePassed()
+    if m.inDialog = true then return
     m.launchPending = true
     appLaunchComplete()
 end sub
 
 sub appLaunchComplete()
-    if m.launchSignaled = true or m.launchPending <> true then return
+    if m.launchSignaled = true or m.launchPending <> true or m.inDialog = true then return
     m.launchSignaled = true
     m.launchTimer.control = "stop"
     m.launchDeadline.control = "stop"
