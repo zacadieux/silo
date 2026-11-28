@@ -182,12 +182,16 @@ sub closeDialog()
     if d <> invalid then d.close = true
 end sub
 
-function keyboardDialog(title as string, text as string, callback as string, secure = false as boolean, message = invalid as dynamic) as object
+' OK is always the last button, so pressing Down past the keyboard always lands on it (Back cancels).
+function keyboardDialog(title as string, text as string, callback as string, secure = false as boolean, message = invalid as dynamic, extraButtons = [] as object) as object
     d = CreateObject("roSGNode", "StandardKeyboardDialog")
     d.title = title
     d.text = text
     if message <> invalid then d.message = message
-    d.buttons = ["OK", "Cancel"]
+    buttons = []
+    buttons.append(extraButtons)
+    buttons.push("OK")
+    d.buttons = buttons
     if secure
         d.keyboardDomain = "password"
         if d.textEditBox <> invalid then d.textEditBox.secureMode = true
