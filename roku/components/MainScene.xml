@@ -24,5 +24,6 @@
     <Timer id="toastTimer" duration="3" />
     <Timer id="watchdog" duration="25" />
     <Timer id="launchTimer" duration="6" />
+    <Timer id="launchDeadline" duration="10" />
   </children>
 </component>

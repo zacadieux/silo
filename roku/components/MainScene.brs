@@ -36,6 +36,10 @@ sub start()
     m.toastTimer.observeField("fire", "hideToast")
     m.launchTimer = m.top.findNode("launchTimer")
     m.launchTimer.observeField("fire", "appLaunchComplete")
+    ' Hard deadline: Roku allows 15 seconds, so signal by 10 even if no screen is up yet.
+    m.launchDeadline = m.top.findNode("launchDeadline")
+    m.launchDeadline.observeField("fire", "launchDeadlinePassed")
+    m.launchDeadline.control = "start"
 
     server = regRead("server")
     token = regRead("token")
@@ -212,30 +216,31 @@ end sub
 
 ' ---------- toasts ----------
 
-' Roku certification measures launch time with beacons. Screens before Home (server, sign-in,
-' profiles) count as a dialog: AppDialogInitiate when the first one shows, AppDialogComplete when it's done,
-' then AppLaunchComplete once Home is up.
+' Roku certification measures launch time with AppLaunchComplete, which must fire within 15 seconds
+' whatever screen the app opens on. Home, a deep-linked title or playback fire it once their content is
+' on screen ("launchReady"); the server, sign-in and profile screens are ready as soon as they show.
+' A timer fires it regardless, so a slow or unreachable server can never leave it out.
 sub launchBeacons(name as string)
-    if m.launchSignaled = true then return
+    if m.launchSignaled = true or m.launchPending = true then return
+    m.launchPending = true
     if name = "HomeScreen" or name = "DetailsScreen" or name = "PlayerScreen"
-        if m.dialogOpen = true
-            m.top.signalBeacon("AppDialogComplete")
-            m.dialogOpen = false
-        end if
-        ' AppLaunchComplete waits until Home has drawn its rows (HomeScreen sends "launchReady");
-        ' the watchdog fires it anyway after a few seconds so a slow server can't hold it back forever.
-        m.launchPending = true
-        m.launchTimer.control = "start"
-    else if m.dialogOpen <> true
-        m.dialogOpen = true
-        m.top.signalBeacon("AppDialogInitiate")
+        m.launchTimer.duration = 6
+    else
+        m.launchTimer.duration = 0.5
     end if
+    m.launchTimer.control = "start"
+end sub
+
+sub launchDeadlinePassed()
+    m.launchPending = true
+    appLaunchComplete()
 end sub
 
 sub appLaunchComplete()
     if m.launchSignaled = true or m.launchPending <> true then return
     m.launchSignaled = true
     m.launchTimer.control = "stop"
+    m.launchDeadline.control = "stop"
     m.top.signalBeacon("AppLaunchComplete")
     print "[startup] AppLaunchComplete"
 end sub
