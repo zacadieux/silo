@@ -174,19 +174,23 @@ fun LibraryScreen(route: Route.LibraryView) {
             if (total >= 0) Text("$total", color = Muted, modifier = Modifier.padding(start = 12.dp))
         }
         Spacer(Modifier.height(12.dp))
-        if (error != null && items.isEmpty()) { ErrorBox(error ?: "") ; return@Column }
-        if (total == 0) { Text("Nothing in this library yet.", color = Muted, modifier = Modifier.padding(48.dp)); return@Column }
-        val square = type == "artist" || type == "album"
-        LazyVerticalGrid(
-            state = grid,
-            columns = GridCells.Adaptive(if (square) 180.dp else 160.dp),
-            contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 12.dp, bottom = 48.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            itemsIndexed(items, key = { _, it -> it.id }) { i, it ->
-                PosterCard(route, it, "g:${it.id}", isDefault = i == 0, width = if (square) 170.dp else 150.dp) { Nav.open(it) }
+        if (error != null && items.isEmpty()) {
+            ErrorBox(error ?: "")
+        } else if (total == 0) {
+            Text("Nothing in this library yet.", color = Muted, modifier = Modifier.padding(48.dp))
+        } else {
+            val square = type == "artist" || type == "album"
+            LazyVerticalGrid(
+                state = grid,
+                columns = GridCells.Adaptive(if (square) 180.dp else 160.dp),
+                contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 12.dp, bottom = 48.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                itemsIndexed(items, key = { _, it -> it.id }) { i, it ->
+                    PosterCard(route, it, "g:${it.id}", isDefault = i == 0, width = if (square) 170.dp else 150.dp) { Nav.open(it) }
+                }
             }
         }
     }

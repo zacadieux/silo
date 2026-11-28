@@ -351,6 +351,7 @@ fun PlayerScreen(route: Route.Player) {
             }
             .focusable(),
     ) {
+        val exo = player
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -360,7 +361,7 @@ fun PlayerScreen(route: Route.Player) {
                     keepScreenOn = true
                     isFocusable = false
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
-                    this.player = player
+                    setPlayer(exo)
                 }
             },
             modifier = Modifier.fillMaxSize(),
