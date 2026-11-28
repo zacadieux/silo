@@ -1,5 +1,9 @@
 sub init()
     m.video = m.top.findNode("video")
+    ' Silo's amber on the seek and loading bars instead of the system purple.
+    if m.video.trickPlayBar <> invalid then m.video.trickPlayBar.filledBarBlendColor = "0xF2A93BFF"
+    if m.video.bufferingBar <> invalid then m.video.bufferingBar.filledBarBlendColor = "0xF2A93BFF"
+    if m.video.retrievingBar <> invalid then m.video.retrievingBar.filledBarBlendColor = "0xF2A93BFF"
     m.loading = m.top.findNode("loading")
     m.skip = m.top.findNode("skip")
     m.skipText = m.top.findNode("skipText")
@@ -182,6 +186,11 @@ sub onState()
         m.loading.visible = false
         m.reportTimer.control = "start"
         if m.pendingAudio <> invalid then applyDirectAudio()
+        ' playStart is ignored by some players; make sure Resume really resumes.
+        if m.resumeChecked <> true
+            m.resumeChecked = true
+            if m.startAt > 10 and m.video.position < m.startAt - 5 then m.video.seek = m.startAt
+        end if
         if m.hinted <> true
             m.hinted = true
             toast("Press DOWN for audio and subtitles")
@@ -200,6 +209,7 @@ sub onState()
             ' The file looked playable but the Roku refused it: let the server convert it.
             m.triedHls = true
             m.startAt = m.video.position
+            m.resumeChecked = false
             requestPlayback("hls")
         else
             fail("This video can't be played. " + toStr(m.video.errorMsg))
@@ -407,6 +417,7 @@ end sub
 ' Ask the server for a new stream (other audio track or picture subtitles) from the current position.
 sub restartHere()
     m.startAt = m.video.position
+    m.resumeChecked = false
     m.video.control = "stop"
     stopServerJob()
     m.session = newSession()

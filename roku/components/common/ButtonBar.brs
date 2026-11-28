@@ -11,7 +11,7 @@ sub build()
     if labels = invalid then labels = []
     for each text in labels
         g = m.top.createChild("Group")
-        g.translation = [x, 0]
+        if m.top.vertical then g.translation = [0, x] else g.translation = [x, 0]
         bg = g.createChild("Rectangle")
         lbl = g.createChild("Label")
         font = CreateObject("roSGNode", "Font")
@@ -20,7 +20,7 @@ sub build()
         lbl.font = font
         lbl.text = text
         w = lbl.boundingRect().width + 72
-        if w < m.top.minWidth then w = m.top.minWidth
+        if w < m.top.minWidth or m.top.vertical then w = m.top.minWidth
         bg.width = w
         bg.height = 76
         lbl.width = w
@@ -28,7 +28,7 @@ sub build()
         lbl.horizAlign = "center"
         lbl.vertAlign = "center"
         m.items.push({ bg: bg, label: lbl })
-        x = x + w + m.top.spacing
+        if m.top.vertical then x = x + 76 + m.top.spacing else x = x + w + m.top.spacing
     end for
     m.top.barWidth = x - m.top.spacing
     if m.top.buttonFocused >= m.items.count() then m.top.buttonFocused = 0
@@ -63,13 +63,19 @@ end sub
 function onKeyEvent(key as string, press as boolean) as boolean
     if not press or m.items.count() = 0 then return false
     i = m.top.buttonFocused
-    if key = "left"
+    prevKey = "left"
+    nextKey = "right"
+    if m.top.vertical
+        prevKey = "up"
+        nextKey = "down"
+    end if
+    if key = prevKey
         if i > 0
             m.top.buttonFocused = i - 1
             paint()
         end if
         return true
-    else if key = "right"
+    else if key = nextKey
         if i < m.items.count() - 1
             m.top.buttonFocused = i + 1
             paint()

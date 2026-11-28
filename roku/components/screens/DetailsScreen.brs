@@ -154,6 +154,11 @@ function metaLine(it as object) as string
         if n = 1 then parts.push("1 album") else parts.push(n.ToStr() + " albums")
     end if
     if it.rating <> invalid and num(it.rating) > 0 then parts.push("Rated " + toStr(Int(num(it.rating) * 10) / 10))
+    if (it.type = "movie" or it.type = "episode") and num(it.duration) > 0
+        left = num(it.duration)
+        if num(it.position) > 30 and it.played <> true then left = left - num(it.position)
+        parts.push("Ends at " + clockAfter(left))
+    end if
     if it.height <> invalid and num(it.height) >= 2000 then parts.push("4K")
     if it.height <> invalid and num(it.height) >= 1000 and num(it.height) < 2000 then parts.push("HD")
     return parts.join("  ·  ")
@@ -215,4 +220,20 @@ function onKeyEvent(key as string, press as boolean) as boolean
         end if
     end if
     return false
+end function
+
+' The local clock time `seconds` from now, like "9:41 pm".
+function clockAfter(seconds as float) as string
+    dt = CreateObject("roDateTime")
+    dt.FromSeconds(dt.AsSeconds() + Int(seconds))
+    dt.ToLocalTime()
+    h = dt.GetHours()
+    mi = dt.GetMinutes()
+    ampm = "am"
+    if h >= 12 then ampm = "pm"
+    h = h mod 12
+    if h = 0 then h = 12
+    mm = mi.ToStr()
+    if mi < 10 then mm = "0" + mm
+    return h.ToStr() + ":" + mm + " " + ampm
 end function

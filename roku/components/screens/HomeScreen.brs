@@ -4,6 +4,11 @@ sub init()
     m.heroTitle = m.top.findNode("heroTitle")
     m.heroSub = m.top.findNode("heroSub")
     m.empty = m.top.findNode("empty")
+    m.heroPlot = m.top.findNode("heroPlot")
+    m.plotTimer = m.top.findNode("plotTimer")
+    m.plotTimer.observeField("fire", "loadPlot")
+    m.plots = {}
+    m.plotId = ""
     m.rows.rowLabelFont = makeFont("pkg:/fonts/Inter-Medium.ttf", 30)
     m.rows.observeField("rowItemFocused", "onFocus")
     m.rows.observeField("rowItemSelected", "onSelect")
@@ -112,6 +117,8 @@ sub onFocus()
     c = row.getChild(f[1])
     if c = invalid then return
     if c.kind = "menu"
+        m.plotId = ""
+        m.heroPlot.text = ""
         m.heroTitle.text = c.title
         m.heroSub.text = ""
         if c.action = "library" then m.heroSub.text = "Browse everything in " + c.title
@@ -125,6 +132,7 @@ sub onFocus()
     it = c.item
     m.heroTitle.text = c.title
     m.heroSub.text = heroLine(it)
+    showPlot(it)
     placeHeroSub()
     if it.hasBackdrop = true and it.type <> "episode"
         m.backdrop.uri = imageUrl(it.id, "backdrop", 1280, it.artv)
@@ -241,5 +249,35 @@ end sub
 
 ' The detail line sits right under the title, whether it takes one line or two.
 sub placeHeroSub()
-    m.heroSub.translation = [100, 150 + m.heroTitle.boundingRect().height + 14]
+    titleH = m.heroTitle.boundingRect().height
+    m.heroSub.translation = [100, 150 + titleH + 14]
+    m.heroPlot.translation = [100, 150 + titleH + 60]
+    ' A two-line title leaves room for one line of plot above the rows.
+    if titleH > 90 then m.heroPlot.maxLines = 1 else m.heroPlot.maxLines = 2
+end sub
+
+' Home rows don't carry plots, so fetch the focused title's after a short pause.
+sub showPlot(it as object)
+    id = toStr(it.id)
+    m.plotId = id
+    text = toStr(it.overview)
+    if text = "" and m.plots.doesExist(id) then text = m.plots[id]
+    m.heroPlot.text = text
+    if text = "" and not m.plots.doesExist(id)
+        m.plotTimer.control = "stop"
+        m.plotTimer.control = "start"
+    end if
+end sub
+
+sub loadPlot()
+    if m.plotId = "" then return
+    m.plotReq = api("GET", "/api/items/" + m.plotId, invalid, "onPlot")
+end sub
+
+sub onPlot(event as object)
+    r = event.getData()
+    if not r.ok then return
+    id = toStr(r.data.id)
+    m.plots[id] = toStr(r.data.overview)
+    if id = m.plotId then m.heroPlot.text = m.plots[id]
 end sub

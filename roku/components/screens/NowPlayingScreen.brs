@@ -57,7 +57,9 @@ sub showState()
     st = m.audio.state
     n = 0
     if m.audio.content <> invalid then n = m.audio.content.getChildCount()
-    where = (m.audio.contentIndex + 1).ToStr() + " of " + n.ToStr()
+    idx = m.audio.contentIndex
+    if idx < 0 then idx = 0
+    where = (idx + 1).ToStr() + " of " + n.ToStr()
     if st = "paused"
         m.stateLabel.text = "Paused  ·  " + where
     else if st = "buffering"

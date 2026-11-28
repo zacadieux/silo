@@ -22,6 +22,6 @@
     <Label id="error" translation="[160,580]" width="1500" wrap="true" color="0xF87171FF">
       <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="28" />
     </Label>
-    <ButtonGroup id="buttons" translation="[160,680]" minWidth="560" />
+    <ButtonBar id="buttons" translation="[160,680]" minWidth="560" vertical="true" spacing="16" />
   </children>
 </component>

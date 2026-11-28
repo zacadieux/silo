@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A row of pill buttons. Same fields as ButtonGroup (buttons, buttonSelected, buttonFocused, focusButton), laid out left to right. -->
+<!-- A row of pill buttons. Same fields as ButtonGroup (buttons, buttonSelected, buttonFocused, focusButton), laid out left to right, or top to bottom with vertical="true". -->
 <component name="ButtonBar" extends="Group">
   <interface>
     <field id="buttons" type="array" onChange="build" />
@@ -9,6 +9,7 @@
     <field id="minWidth" type="integer" value="200" />
     <field id="spacing" type="integer" value="20" />
     <field id="barWidth" type="float" />
+    <field id="vertical" type="boolean" value="false" />
   </interface>
   <script type="text/brightscript" uri="pkg:/components/common/ButtonBar.brs" />
 </component>
