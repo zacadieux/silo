@@ -25,11 +25,15 @@
     <Label id="heroSub" translation="[100,240]" width="1100" color="0xC9CDD3FF">
       <Font role="font" uri="pkg:/fonts/Inter-Medium.ttf" size="30" />
     </Label>
+    <Label id="heroPlot" translation="[100,284]" width="1150" wrap="true" maxLines="2" lineSpacing="4" color="0xB8BDC6FF">
+      <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="26" />
+    </Label>
+    <Timer id="plotTimer" duration="0.35" />
     <Label id="empty" translation="[100,600]" width="1700" wrap="true" color="0x9CA3AFFF" visible="false"
       text="Nothing here yet. Add a library in Silo's Dashboard in a browser, then come back.">
       <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="32" />
     </Label>
-    <RowList id="rows" translation="[100,370]" itemComponentName="PosterItem" numRows="3" itemSize="[1820,300]"
+    <RowList id="rows" translation="[100,392]" itemComponentName="PosterItem" numRows="3" itemSize="[1820,300]"
       rowItemSpacing="[[30,0]]" showRowLabel="[true]" rowLabelOffset="[[0,14]]" rowLabelColor="0xF3F4F6FF"
       drawFocusFeedback="true" focusBitmapUri="pkg:/images/focus.9.png" vertFocusAnimationStyle="fixedFocus" rowFocusAnimationStyle="floatingFocus" />
   </children>
