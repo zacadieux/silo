@@ -3,6 +3,16 @@ sub init()
 end sub
 
 sub runRequest()
+    ' Always answer, even if something unexpected fails, so screens never wait forever.
+    try
+        request()
+    catch e
+        print "[api] "; m.top.method; " "; m.top.path; " failed: "; e.message
+        m.top.response = { ok: false, status: 0, data: invalid, error: "Request failed: " + e.message }
+    end try
+end sub
+
+sub request()
     url = m.top.url
     if url = invalid or url = "" then url = m.global.server + m.top.path
     xfer = CreateObject("roUrlTransfer")

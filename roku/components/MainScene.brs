@@ -1,4 +1,31 @@
 sub init()
+    m.status = m.top.findNode("status")
+    try
+        start()
+    catch e
+        startupError(e)
+    end try
+end sub
+
+' Something went wrong before the first screen: say so on the TV (and in the debug console, port 8085).
+sub startupError(e as object)
+    msg = "Silo couldn't start: " + toStr(e.message)
+    if e.number <> invalid then msg = msg + " (error " + toStr(e.number) + ")"
+    print "[startup] "; msg
+    if e.backtrace <> invalid then print e.backtrace
+    m.status.text = msg + Chr(10) + Chr(10) + "Press Home and open Silo again. If this keeps happening, send this message to the developer."
+    m.status.visible = true
+end sub
+
+' If no screen has appeared after a while, the server probably isn't answering: offer to change it.
+sub onWatchdog()
+    if m.stack.getChildCount() = 0
+        print "[startup] no screen after 25 s"
+        replaceWith("ServerScreen", { message: "The server didn't answer. Check the address, or that the server is running." })
+    end if
+end sub
+
+sub start()
     m.top.backgroundColor = "0x121316FF"
     m.top.backgroundUri = ""
     m.stack = m.top.findNode("stack")
@@ -12,8 +39,17 @@ sub init()
     token = regRead("token")
     if server = invalid then server = ""
     if token = invalid then token = ""
-    m.global.addFields({ server: server, token: token, me: {}, caps: deviceCaps(), deviceName: deviceName(), audio: m.audio, version: appVersion() })
+    print "[startup] Silo "; appVersion(); " server="; server; " signedIn="; token <> ""
+    m.global.addFields({ server: server, token: token, me: {}, caps: "", deviceName: "Roku", version: appVersion() })
+    m.global.addField("audio", "node", false)
+    m.global.audio = m.audio
     m.global.addField("nav", "assocarray", true)
+    m.global.caps = deviceCaps()
+    m.global.deviceName = deviceName()
+    print "[startup] caps "; m.global.caps
+    m.watchdog = m.top.findNode("watchdog")
+    m.watchdog.observeField("fire", "onWatchdog")
+    m.watchdog.control = "start"
     m.global.observeField("nav", "onNav")
     m.audio.observeField("contentIndex", "onTrackChange")
     m.lastTrack = -1
@@ -41,6 +77,8 @@ function topScreen() as dynamic
 end function
 
 sub push(name as string, args as object)
+    print "[nav] open "; name
+    m.status.visible = false
     launchBeacons(name)
     prev = topScreen()
     if prev <> invalid then prev.visible = false
@@ -112,6 +150,7 @@ end sub
 
 sub onMe(event as object)
     r = event.getData()
+    print "[startup] /api/me -> "; r.status; " "; r.error
     if r.ok
         m.global.me = r.data
         if r.data.profileCount > 1 and m.meReason <> "profile"

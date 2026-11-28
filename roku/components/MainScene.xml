@@ -10,6 +10,9 @@
   <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
   <children>
     <Rectangle id="bg" width="1920" height="1080" color="0x121316FF" />
+    <Label id="status" width="1920" height="1080" horizAlign="center" vertAlign="center" wrap="true" color="0x9CA3AFFF" text="Starting Silo...">
+      <Font role="font" uri="font:MediumSystemFontFile" size="34" />
+    </Label>
     <Group id="stack" />
     <Audio id="audio" />
     <Group id="toast" visible="false" translation="[560,940]">
@@ -19,5 +22,6 @@
       </Label>
     </Group>
     <Timer id="toastTimer" duration="3" />
+    <Timer id="watchdog" duration="25" />
   </children>
 </component>
