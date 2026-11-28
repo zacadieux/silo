@@ -41,7 +41,7 @@ function topScreen() as dynamic
 end function
 
 sub push(name as string, args as object)
-    if name = "HomeScreen" or name = "ServerScreen" or name = "SignInScreen" or name = "ProfileScreen" then launchComplete()
+    launchBeacons(name)
     prev = topScreen()
     if prev <> invalid then prev.visible = false
     s = CreateObject("roSGNode", name)
@@ -148,11 +148,22 @@ end sub
 
 ' ---------- toasts ----------
 
-' Roku certification measures launch time with these beacons.
-sub launchComplete()
+' Roku certification measures launch time with beacons. Screens before Home (server, sign-in,
+' profiles) count as a dialog: AppDialogInitiate when the first one shows, AppDialogComplete when it's done,
+' then AppLaunchComplete once Home is up.
+sub launchBeacons(name as string)
     if m.launchSignaled = true then return
-    m.launchSignaled = true
-    m.top.signalBeacon("AppLaunchComplete")
+    if name = "HomeScreen"
+        if m.dialogOpen = true
+            m.top.signalBeacon("AppDialogComplete")
+            m.dialogOpen = false
+        end if
+        m.launchSignaled = true
+        m.top.signalBeacon("AppLaunchComplete")
+    else if m.dialogOpen <> true
+        m.dialogOpen = true
+        m.top.signalBeacon("AppDialogInitiate")
+    end if
 end sub
 
 sub showToast(text as string)
@@ -266,6 +277,16 @@ sub stopMusic()
     m.audio.control = "stop"
     m.audio.content = invalid
     m.lastTrack = -1
+end sub
+
+' Low on memory: drop hidden screens deep in the stack, keeping the bottom one (usually Home)
+' and the one right under the current screen so Back still works.
+sub onMemoryWarning()
+    n = m.stack.getChildCount()
+    while n > 3
+        m.stack.removeChildIndex(1)
+        n = m.stack.getChildCount()
+    end while
 end sub
 
 sub onExitChoice()

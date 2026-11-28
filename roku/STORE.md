@@ -17,10 +17,10 @@ export ROKU_IP=192.168.1.50 ROKU_PASS=your-dev-password
 
 ```sh
 export ROKU_SIGN_PASS=the-password-genkey-printed
-./build.sh package                 # -> dist/silo-roku-1.0.0.pkg
+./build.sh package                 # -> dist/silo-roku-1.0.1.pkg
 ```
 
-`package` builds the **store version** (see "What's different in the store build" below), installs it, signs it on the Roku and downloads the `.pkg`. Without a terminal you can do the same by hand: `telnet <roku-ip> 8080` then `genkey`; upload the zip from `./build.sh store` at `http://<roku-ip>`; then open **Packager** on that page, enter *Silo/1.0.0* and the genkey password, and download the package.
+`package` builds the **store version** (see "What's different in the store build" below), installs it, signs it on the Roku and downloads the `.pkg`. Without a terminal you can do the same by hand: `telnet <roku-ip> 8080` then `genkey`; upload the zip from `./build.sh store` at `http://<roku-ip>`; then open **Packager** on that page, enter *Silo/1.0.1* and the genkey password, and download the package.
 
 Before each new upload, raise the version in `manifest` (`build_version`, or `minor_version` for bigger releases).
 
@@ -53,7 +53,7 @@ At [developer.roku.com](https://developer.roku.com), signed in with your develop
 | Age rating | Pick the rating the form asks for; the app has no content of its own |
 | App poster | `images/icon_focus_fhd.png` (540x405) |
 | Screenshots | Up to six at 1920x1080. With the app open on your TV: `./build.sh screenshot home`, `... details`, `... player` and so on save them to `dist/` |
-| Package | `dist/silo-roku-1.0.0.pkg`; minimum firmware 11.0 |
+| Package | `dist/silo-roku-1.0.1.pkg`. Minimum firmware 11.0; if the dashboard says `rsg_version=1.3` needs newer firmware, use what it suggests |
 | Test credentials | Username and password of the reviewer account. Put the **server address** in the description field, e.g. "On the first screen enter https://demo.example.com, then Sign in with this account." |
 | Deep linking | One entry per type, with real IDs from the test server (the number at the end of a title's web address, `#/item/123`): **movie** (plays it), **episode** (plays it), **series** (opens the show). Set *Valid until* to indefinitely |
 
@@ -79,6 +79,22 @@ At [developer.roku.com](https://developer.roku.com), signed in with your develop
 
 Upload the package, run **Static Analysis** (errors must be fixed, warnings are fine) and, if offered, **App Behavior Analysis**. Pick a publish date (no Fridays or weekends; earliest is two business days out), tick the two confirmations and submit. Roku replies within about a week. Code updates go through certification again; you can roll back for four days after publishing.
 
+## Static Analysis notes (fixed in 1.0.1)
+
+Roku's first Static Analysis run on 1.0.0 flagged these; 1.0.1 addresses each one:
+
+| Finding | Fix |
+| --- | --- |
+| Authenticated apps must call `getUserData` for the email (error, RP 2.1 / 4.1) | **Sign in** first shows Roku's "share your email?" screen; if accepted, the email fills in the username field, which can still be edited |
+| `rsg_version=1.3` required (error) | Set in `manifest` |
+| `InitClientCertificates()` deprecated | Removed; HTTPS uses Roku's certificate bundle |
+| `subtitle`, `mm_icon_side_sd` deprecated | Removed from `manifest` |
+| Memory monitoring APIs unused | `roAppMemoryMonitor` and low-memory events are on; on a warning the app frees hidden screens |
+| `AppDialogInitiate` / `AppDialogComplete` beacons | Fired around the server, sign-in and profile screens shown before Home, followed by `AppLaunchComplete` |
+| Customer Account Requirement without Partner Payouts (warning) | Dashboard setting, see below |
+
+**Customer Account Requirement / Partner Payouts.** This is a warning, not an error, so it doesn't block certification. It appears because the app says customers sign in (which is correct and required). Roku expects accounts that ask for sign-in to be enrolled in the Partner Payouts program, which is free: in the Developer Dashboard open **Partner Payouts** (or *Account → Payouts*) and complete the tax and bank details. If you'd rather not, leave it; the warning stays but submission still works.
+
 ## What's in place for certification
 
 | Roku rule | How Silo handles it |
@@ -97,7 +113,7 @@ Upload the package, run **Static Analysis** (errors must be fixed, warnings are 
 | 4.10 Bookmarks for 30+ days | Watch progress is kept on the server with no time limit |
 | 4.12 Voice keyboards for passwords and PINs | Roku's standard keyboard and PIN dialogs |
 | 5.1 / 5.2 Deep linking and Direct to Play | `contentId` + `mediaType` at launch and while running: movie and episode play, series/season open the title |
-| 6.1 Version | 1.0.0 in `manifest`; raise it for every upload |
+| 6.1 Version | 1.0.1 in `manifest`; raise it for every upload |
 | 6.4 Splash and artwork | FHD and HD splash screens, opaque artwork |
 
 ## Things to check with Roku

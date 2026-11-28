@@ -34,7 +34,7 @@ end sub
 sub onButton()
     i = m.buttons.buttonSelected
     if i = 0
-        m.dlg = keyboardDialog("Username", "", "onUser")
+        requestEmail()
     else if i = 1 and not m.storeBuild
         requestCode()
     else
@@ -86,6 +86,26 @@ sub onPollResult(event as object)
 end sub
 
 ' ---------- username and password ----------
+
+' Roku asks the person whether to share their Roku account email (Request for Information, required for
+' sign-in apps). If they agree it fills in the username, which they can still change.
+sub requestEmail()
+    if m.store = invalid
+        m.store = CreateObject("roSGNode", "ChannelStore")
+        m.top.appendChild(m.store)
+        m.store.observeField("userData", "onUserData")
+    end if
+    m.store.requestedUserData = "email"
+    if m.store.hasField("requestedUserDataInfo") then m.store.requestedUserDataInfo = { context: "signin" }
+    m.store.command = "getUserData"
+end sub
+
+sub onUserData()
+    email = ""
+    d = m.store.userData
+    if d <> invalid and d.email <> invalid then email = d.email
+    m.dlg = keyboardDialog("Username", email, "onUser", false, ["Your Silo username (or the email your account uses)."])
+end sub
 
 sub onUser()
     if m.dlg.buttonSelected <> 0

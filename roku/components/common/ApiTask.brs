@@ -10,8 +10,8 @@ sub runRequest()
     xfer.SetMessagePort(port)
     xfer.SetUrl(url)
     if LCase(Left(url, 6)) = "https:"
+        ' Roku's bundle of public certificate authorities; no client certificate is needed.
         xfer.SetCertificatesFile("common:/certs/ca-bundle.crt")
-        xfer.InitClientCertificates()
     end if
     xfer.EnableEncodings(true)
     xfer.RetainBodyOnError(true)
