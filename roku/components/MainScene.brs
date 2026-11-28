@@ -152,8 +152,14 @@ sub onMe(event as object)
     r = event.getData()
     print "[startup] /api/me -> "; r.status; " "; r.error
     if r.ok
-        m.global.me = r.data
-        if r.data.profileCount > 1 and m.meReason <> "profile"
+        me_ = r.data
+        ' Older servers don't send every field; fill in safe defaults.
+        if me_.profileCount = invalid then me_.profileCount = 1
+        if me_.prefs = invalid then me_.prefs = {}
+        if me_.displayName = invalid then me_.displayName = toStr(me_.username)
+        m.global.me = me_
+        if m.meReason = "start" then api("GET", "/api/status", invalid, "onServerStatus")
+        if num(me_.profileCount) > 1 and m.meReason <> "profile"
             replaceWith("ProfileScreen", {})
         else
             replaceWith("HomeScreen", {})
@@ -166,6 +172,20 @@ sub onMe(event as object)
     else
         replaceWith("ServerScreen", { message: r.error })
     end if
+end sub
+
+' The TV app needs Silo 0.9 or newer on the server (TV sign-in, device playback, seek thumbnails).
+sub onServerStatus(event as object)
+    r = event.getData()
+    if not r.ok or r.data = invalid then return
+    v = toStr(r.data.version)
+    parts = v.Split(".")
+    major = 0
+    minor = 0
+    if parts.count() > 0 then major = Val(parts[0])
+    if parts.count() > 1 then minor = Val(parts[1])
+    print "[startup] server version "; v
+    if major = 0 and minor < 9 then showToast("Your Silo server is version " + v + ". Update it to 0.9 or newer for everything to work.")
 end sub
 
 sub onLaunchArgs()

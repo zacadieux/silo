@@ -92,7 +92,7 @@ sub onPage(event as object)
         toast(r.error)
         return
     end if
-    m.total = r.data.total
+    m.total = Int(num(r.data.total))
     sh = gridShape()
     for each it in r.data.items
         m.root.appendChild(cardNode(it, sh))

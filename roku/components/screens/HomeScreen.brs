@@ -46,7 +46,7 @@ sub onHome(event as object)
     end for
     if m.global.audio.content <> invalid then menu.appendChild(menuNode("Now playing", "nowPlaying"))
     menu.appendChild(menuNode("Search", "search"))
-    if m.global.me.profileCount > 1 then menu.appendChild(menuNode("Switch profile", "profiles"))
+    if num(m.global.me.profileCount) > 1 then menu.appendChild(menuNode("Switch profile", "profiles"))
     menu.appendChild(menuNode("Settings", "settings"))
     addRow(sizes, heights, "menu", "menu")
 
@@ -140,7 +140,7 @@ function heroLine(it as object) as string
     end if
     if it.contentRating <> invalid then parts.push(it.contentRating)
     if it.duration <> invalid and it.type <> "track" then parts.push(fmtLength(it.duration))
-    if it.position <> invalid and it.position > 0 and it.duration <> invalid and it.duration > 0
+    if num(it.position) > 0 and num(it.duration) > 0
         parts.push(fmtLength(it.duration - it.position) + " left")
     end if
     return parts.join("  ·  ")

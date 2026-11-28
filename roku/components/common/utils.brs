@@ -93,7 +93,7 @@ function itemSubtitle(item as object) as string
         if item.seriesTitle <> invalid then s = item.seriesTitle + "  " + s
         return s
     else if t = "series" or t = "artist"
-        if item.unplayed <> invalid and item.unplayed > 0 and t = "series" then return item.unplayed.ToStr() + " unwatched"
+        if num(item.unplayed) > 0 and t = "series" then return item.unplayed.ToStr() + " unwatched"
         if item.childCount <> invalid and t = "artist" then return item.childCount.ToStr() + " songs"
         return toStr(item.year)
     else if t = "album"
@@ -118,7 +118,7 @@ function cardNode(item as object, shape as string) as object
         if item.type <> "episode" and item.hasBackdrop = true then kind = "backdrop"
     end if
     n.hdPosterUrl = imageUrl(item.id, kind, w, item.artv)
-    if item.duration <> invalid and item.duration > 0 and item.position <> invalid and item.position > 0
+    if num(item.duration) > 0 and num(item.position) > 0
         n.progress = item.position / item.duration
     end if
     if item.played = true then n.played = true

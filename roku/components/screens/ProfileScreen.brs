@@ -22,7 +22,7 @@ sub onProfiles(event as object)
     for i = 0 to m.profiles.count() - 1
         p = m.profiles[i]
         c = root.createChild("ContentNode")
-        c.title = p.name
+        c.title = toStr(p.name)
         color = colors[i mod colors.count()]
         if p.color <> invalid and Len(p.color) = 7 then color = "0x" + UCase(Mid(p.color, 2)) + "FF"
         note = ""
@@ -47,7 +47,7 @@ sub onSelect()
         navigate("profileChosen")
     else if p.hasPin = true
         d = CreateObject("roSGNode", "StandardPinPadDialog")
-        d.title = "Enter the PIN for " + p.name
+        d.title = "Enter the PIN for " + toStr(p.name)
         d.buttons = ["OK", "Cancel"]
         if d.textEditBox <> invalid then d.textEditBox.maxTextLength = 4
         d.observeField("buttonSelected", "onPin")

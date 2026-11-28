@@ -7,7 +7,7 @@ end sub
 sub onRestore()
     prof = m.global.me
     m.items = []
-    if prof.profileCount > 1 then m.items.push(["Switch profile", "profiles"])
+    if num(prof.profileCount) > 1 then m.items.push(["Switch profile", "profiles"])
     direct = "On"
     if regRead("directPlay") = "off" then direct = "Off"
     m.items.push(["Direct play: " + direct, "direct"])
