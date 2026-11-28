@@ -1,0 +1,28 @@
+name: Roku app
+
+on:
+  push:
+    branches: [main]
+    paths: ['roku/**', '.github/workflows/roku.yml']
+  pull_request:
+    paths: ['roku/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Compile-check the BrightScript and SceneGraph XML (catches typos, unknown functions, reserved words).
+      - run: npx --yes brighterscript@0.73 --project roku/bsconfig.json
+      - run: roku/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: silo-roku
+          path: roku/dist/silo-roku.zip

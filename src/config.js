@@ -25,4 +25,6 @@ export const config = {
   // Set to 1 behind a reverse proxy so sign-in rate limits use the real client address (X-Forwarded-For).
   trustProxy: env.SILO_TRUST_PROXY === '1' || env.SILO_TRUST_PROXY === 'true',
   sessionDays: Number(env.SILO_SESSION_DAYS || 30),
+  // TVs and other device apps stay signed in this long since they were last used.
+  deviceDays: Number(env.SILO_DEVICE_DAYS || 365),
 };

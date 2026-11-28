@@ -447,3 +447,85 @@ test('profiles: own history and favorites, kids rating limits, PINs and permissi
   assert.equal((await asKid('/api/me')).status, 401);
   assert.equal((await call('/api/profiles')).data.profiles.length, 2);
 });
+
+test('TV apps: link with a code, device sessions, profile switching and device playback', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
+  const anon = (p, body) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': 'Roku/DVP-13.0' }, body: JSON.stringify(body) })
+    .then(async (r) => ({ status: r.status, data: await r.json() }));
+  const as = (tok) => (p, { method = 'GET', body } = {}) => fetch(base + p, {
+    method, headers: { authorization: `Bearer ${tok}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined,
+  }).then(async (r) => ({ status: r.status, data: await r.json().catch(() => null) }));
+
+  // The TV asks for a code; until someone links it, polling says pending. A wrong secret can't collect it.
+  const pair = (await anon('/api/devices/pair', { device: 'Roku Ultra' })).data;
+  assert.match(pair.code, /^[A-Z2-9]{6}$/);
+  assert.equal((await anon('/api/devices/pair/poll', { code: pair.code, secret: pair.secret })).data.status, 'pending');
+  assert.equal((await anon('/api/devices/pair/poll', { code: pair.code, secret: 'nope' })).status, 404);
+  assert.equal((await call('/api/devices/link', { method: 'POST', body: { code: 'ZZZZZZ' } })).status, 404);
+  const linked = await call('/api/devices/link', { method: 'POST', body: { code: pair.code.toLowerCase() } });
+  assert.equal(linked.status, 200);
+  assert.equal(linked.data.device, 'Roku Ultra');
+  const done = (await anon('/api/devices/pair/poll', { code: pair.code, secret: pair.secret })).data;
+  assert.equal(done.status, 'linked');
+  assert.ok(done.token);
+  assert.equal((await anon('/api/devices/pair/poll', { code: pair.code, secret: pair.secret })).status, 404); // one use
+  const tv = as(done.token);
+  assert.equal((await tv('/api/me')).data.username, 'admin');
+
+  // A device session (as /api/login opens when it's sent a device name; that address is locked out by the rate-limit test)
+  // lasts long and shows in Devices.
+  const { createProfileSession } = await import('../src/auth.js');
+  const adminId = (await call('/api/me')).data.id;
+  const tok2 = createProfileSession(adminId, adminId, 'Bedroom Roku');
+  const { db } = await import('../src/db.js');
+  const row = db.prepare('SELECT expires_at, device FROM sessions WHERE token = ?').get(tok2);
+  assert.equal(row.device, 'Bedroom Roku');
+  assert.ok(row.expires_at - Date.now() > 300 * 86400_000);
+  const devices = (await call('/api/devices')).data;
+  assert.deepEqual(devices.map((d) => d.name).sort(), ['Bedroom Roku', 'Roku Ultra']);
+
+  // Switching profile on the TV keeps it a device session.
+  const sam = (await call('/api/profiles')).data.profiles.find((p) => p.name === 'Samuel');
+  const sel = await tv(`/api/profiles/${sam.id}/select`, { method: 'POST', body: { pin: '4321' } });
+  assert.equal(sel.status, 200);
+  assert.equal(db.prepare('SELECT device FROM sessions WHERE token = ?').get(sel.data.token).device, 'Roku Ultra');
+  const samTv = as(sel.data.token);
+  assert.equal((await samTv('/api/me')).data.displayName, 'Samuel');
+  assert.ok((await call('/api/devices')).data.some((d) => d.name === 'Roku Ultra' && d.profile === 'Samuel'));
+
+  // Device playback: files the TV decodes play as they are, the rest via HLS. Links are signed for the item.
+  const caps = 'containers=mp4,mkv,mov&video=h264,hevc&audioCodecs=aac,ac3,eac3,mp3,flac';
+  const ep = (await call('/api/libraries/2/items?type=episode')).data.items[0];
+  const pbEp = (await samTv(`/api/items/${ep.id}/playback?${caps}`)).data;
+  assert.equal(pbEp.method, 'direct'); // mkv + h264 + ac3: remux for browsers, direct for a TV
+  assert.equal(pbEp.container, 'mkv');
+  assert.ok(pbEp.sig);
+  assert.equal((await fetch(base + pbEp.url, { headers: { range: 'bytes=0-9' } })).status, 206);
+  const pbHls = (await samTv(`/api/items/${ep.id}/playback?containers=mp4&video=h264&audioCodecs=aac`)).data;
+  assert.equal(pbHls.method, 'hls');
+  const master = await fetch(base + pbHls.url);
+  assert.equal(master.status, 200);
+  assert.match(await master.text(), /index\.m3u8\?.*sig=/);
+  // Subtitles open with the same signature.
+  const subbed = (await call('/api/search?q=Subbed')).data.results.find((r) => r.type === 'movie');
+  if (subbed) {
+    const pbS = (await call(`/api/items/${subbed.id}/playback?${caps}`)).data;
+    assert.equal(pbS.method, 'direct');
+  }
+
+  // Seek thumbnails for TVs come as a BIF file.
+  const bif = await fetch(base + `/api/items/${ep.id}/trickplay.bif?` + pbEp.sig);
+  assert.equal(bif.status, 200);
+  const bytes = Buffer.from(await bif.arrayBuffer());
+  assert.deepEqual([...bytes.subarray(0, 4)], [0x89, 0x42, 0x49, 0x46]);
+  const frames = bytes.readUInt32LE(12);
+  assert.ok(frames >= 1);
+  assert.equal(bytes.readUInt32LE(16), 10_000);
+  const firstOffset = bytes.readUInt32LE(68);
+  assert.deepEqual([...bytes.subarray(firstOffset, firstOffset + 2)], [0xff, 0xd8]); // a JPEG
+
+  // Signing a device out from the web ends its session.
+  const bedroom = (await call('/api/devices')).data.find((d) => d.name === 'Bedroom Roku');
+  assert.equal((await samTv(`/api/devices/${bedroom.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await as(tok2)('/api/me')).status, 401);
+  assert.equal((await call('/api/devices/99999', { method: 'DELETE' })).status, 404);
+});

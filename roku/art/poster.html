@@ -1,0 +1,29 @@
+<!doctype html><html><head><style>
+html,body{margin:0;width:540px;height:405px;overflow:hidden}
+body{font-family:'Inter Display','Inter',sans-serif;position:relative;
+ background:radial-gradient(120% 90% at 50% 38%,#2a2218 0%,#17171b 45%,#0e0f12 100%);}
+.glow{position:absolute;left:50%;top:150px;width:360px;height:260px;transform:translate(-50%,-50%);
+ background:radial-gradient(closest-side,rgba(242,169,59,.38),rgba(242,169,59,0));filter:blur(6px)}
+.rays{position:absolute;inset:0;opacity:.06;
+ background:repeating-linear-gradient(90deg,#fff 0 1px,transparent 1px 36px),repeating-linear-gradient(0deg,#fff 0 1px,transparent 1px 36px);
+ -webkit-mask:radial-gradient(70% 70% at 50% 40%,#000,transparent)}
+.floor{position:absolute;left:50%;top:232px;width:200px;height:26px;transform:translateX(-50%);
+ background:radial-gradient(closest-side,rgba(0,0,0,.55),transparent)}
+svg.icon{position:absolute;left:50%;top:52px;transform:translateX(-50%);filter:drop-shadow(0 10px 18px rgba(0,0,0,.45))}
+.word{position:absolute;left:0;right:0;top:262px;text-align:center;color:#f4f5f7;font-weight:800;font-size:76px;letter-spacing:-1.5px;line-height:1}
+.tag{position:absolute;left:0;right:0;top:350px;text-align:center;color:#c9a46a;font-weight:600;font-size:17px;letter-spacing:4.5px;text-transform:uppercase}
+.tag b{color:#f2a93b;font-weight:600;margin:0 6px}
+</style></head><body>
+<div class="rays"></div><div class="glow"></div><div class="floor"></div>
+<svg class="icon" width="180" height="190" viewBox="14 9 36 46">
+ <defs>
+  <linearGradient id="b" x1="0" x2="1"><stop offset="0" stop-color="#e39429"/><stop offset=".45" stop-color="#f7b54a"/><stop offset="1" stop-color="#d9871f"/></linearGradient>
+  <linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe2ad"/><stop offset="1" stop-color="#ffc977"/></linearGradient>
+ </defs>
+ <path d="M16 22c0-6 7.2-10 16-10s16 4 16 10v24c0 3.3-7.2 6-16 6s-16-2.7-16-6z" fill="url(#b)"/>
+ <ellipse cx="32" cy="22" rx="16" ry="6" fill="url(#t)"/>
+ <path d="M28 30l11 7-11 7z" fill="#1b1d22"/>
+</svg>
+<div class="word">Silo</div>
+<div class="tag">Movies<b>·</b>Shows<b>·</b>Music</div>
+</body></html>
