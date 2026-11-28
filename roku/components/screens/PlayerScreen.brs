@@ -73,7 +73,7 @@ end sub
 
 sub onChapters(event as object)
     r = event.getData()
-    if r.ok and r.data <> invalid then m.chapters = r.data else m.chapters = []
+    if r.ok and r.data <> invalid and r.data.chapters <> invalid then m.chapters = r.data.chapters else m.chapters = []
 end sub
 
 sub requestPlayback(mode as string)
