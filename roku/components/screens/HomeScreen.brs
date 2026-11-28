@@ -71,8 +71,9 @@ sub onHome(event as object)
         if col >= row.getChildCount() then col = row.getChildCount() - 1
         if col < 0 then col = 0
         m.rows.jumpToRowItem = [focus[0], col]
-    else if hasMedia and root.getChildCount() > 1
-        m.rows.jumpToRowItem = [1, 0]
+    else
+        ' Start on the libraries row; Down brings each row up to the same spot.
+        m.rows.jumpToRowItem = [0, 0]
     end if
     m.loaded = true
 end sub

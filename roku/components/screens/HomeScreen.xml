@@ -31,6 +31,6 @@
     </Label>
     <RowList id="rows" translation="[100,370]" itemComponentName="PosterItem" numRows="3" itemSize="[1820,300]"
       rowItemSpacing="[[30,0]]" showRowLabel="[true]" rowLabelOffset="[[0,14]]" rowLabelColor="0xF3F4F6FF"
-      drawFocusFeedback="true" focusBitmapUri="pkg:/images/focus.9.png" vertFocusAnimationStyle="floatingFocus" rowFocusAnimationStyle="floatingFocus" />
+      drawFocusFeedback="true" focusBitmapUri="pkg:/images/focus.9.png" vertFocusAnimationStyle="fixedFocus" rowFocusAnimationStyle="floatingFocus" />
   </children>
 </component>
