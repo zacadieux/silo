@@ -40,8 +40,8 @@ sub layout()
         m.grid.itemSpacing = [24, 30]
     else
         m.grid.numColumns = 7
-        m.grid.itemSize = [240, 440]
-        m.grid.itemSpacing = [22, 24]
+        m.grid.itemSize = [240, 432]
+        m.grid.itemSpacing = [22, 16]
     end if
 end sub
 

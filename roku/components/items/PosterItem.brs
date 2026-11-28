@@ -29,9 +29,22 @@ sub showContent()
     size = shapeSize(c.shape)
     w = size[0]
     h = size[1]
-    m.ring.translation = [-6, -6]
-    m.ring.width = w + 12
-    m.ring.height = h + 12
+    ' Focus border drawn on top of the artwork, inside the card, so grids never clip it.
+    b = 5
+    t = m.top.findNode("ringT")
+    t.width = w
+    t.height = b
+    bo = m.top.findNode("ringB")
+    bo.width = w
+    bo.height = b
+    bo.translation = [0, h - b]
+    l = m.top.findNode("ringL")
+    l.width = b
+    l.height = h
+    r = m.top.findNode("ringR")
+    r.width = b
+    r.height = h
+    r.translation = [w - b, 0]
     m.frame.width = w
     m.frame.height = h
     m.art.width = w
@@ -40,7 +53,7 @@ sub showContent()
     m.initial.height = h
     m.title.translation = [0, h + 10]
     m.title.width = w
-    m.sub.translation = [0, h + 44]
+    m.sub.translation = [0, h + 42]
     m.sub.width = w
 
     if c.shape = "menu"
@@ -108,8 +121,10 @@ sub showFocus()
     f = m.top.focusPercent
     if not (m.top.rowListHasFocus and m.top.gridHasFocus) then f = 0
     m.ring.opacity = f
+    if f > 0.5 then m.title.color = "0xFFFFFFFF" else m.title.color = "0xD1D5DBFF"
     c = m.top.itemContent
     if c <> invalid and c.shape = "menu"
+        m.ring.opacity = 0
         if f > 0.5 then m.frame.color = "0xF2A93BFF" else m.frame.color = "0x23262DFF"
         if f > 0.5 then m.menuText.color = "0x121316FF" else m.menuText.color = "0xF3F4F6FF"
     end if

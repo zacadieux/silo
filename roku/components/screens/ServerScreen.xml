@@ -10,17 +10,17 @@
   <children>
     <Poster uri="pkg:/images/logo.png" width="96" height="96" translation="[160,140]" />
     <Label text="Connect to your Silo server" translation="[160,280]" color="0xF3F4F6FF">
-      <Font role="font" uri="font:BoldSystemFontFile" size="60" />
+      <Font role="font" uri="pkg:/fonts/Inter-Bold.ttf" size="60" />
     </Label>
     <Label id="body" translation="[160,380]" width="1300" wrap="true" color="0xC9CDD3FF"
       text="Type the address you open Silo at in a browser, for example 192.168.1.20:8096 or https://silo.example.com. If you leave out the port, 8096 is used.">
-      <Font role="font" uri="font:SystemFontFile" size="32" />
+      <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="32" />
     </Label>
     <Label id="current" translation="[160,520]" width="1300" color="0xF2A93BFF">
-      <Font role="font" uri="font:MediumSystemFontFile" size="32" />
+      <Font role="font" uri="pkg:/fonts/Inter-Medium.ttf" size="32" />
     </Label>
     <Label id="error" translation="[160,580]" width="1500" wrap="true" color="0xF87171FF">
-      <Font role="font" uri="font:SystemFontFile" size="28" />
+      <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="28" />
     </Label>
     <ButtonGroup id="buttons" translation="[160,680]" minWidth="560" />
   </children>

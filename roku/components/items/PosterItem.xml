@@ -9,29 +9,34 @@
   </interface>
   <script type="text/brightscript" uri="pkg:/components/items/PosterItem.brs" />
   <children>
-    <Rectangle id="ring" color="0xF2A93BFF" opacity="0" />
     <Rectangle id="frame" color="0x23262DFF" />
     <Label id="initial" horizAlign="center" vertAlign="center" color="0x6B7280FF">
-      <Font role="font" uri="font:BoldSystemFontFile" size="64" />
+      <Font role="font" uri="pkg:/fonts/Inter-Bold.ttf" size="64" />
     </Label>
     <Poster id="art" loadDisplayMode="scaleToZoom" />
     <Rectangle id="barBg" color="0x00000099" visible="false" />
     <Rectangle id="bar" color="0xF2A93BFF" visible="false" />
+    <Group id="ring" opacity="0">
+      <Rectangle id="ringT" color="0xF2A93BFF" />
+      <Rectangle id="ringB" color="0xF2A93BFF" />
+      <Rectangle id="ringL" color="0xF2A93BFF" />
+      <Rectangle id="ringR" color="0xF2A93BFF" />
+    </Group>
     <Group id="badge" visible="false">
       <Rectangle id="badgeBg" width="48" height="40" color="0xF2A93BFF" />
       <Label id="badgeText" width="48" height="40" horizAlign="center" vertAlign="center" color="0x121316FF">
-        <Font role="font" uri="font:BoldSystemFontFile" size="22" />
+        <Font role="font" uri="pkg:/fonts/Inter-Bold.ttf" size="22" />
       </Label>
       <Poster id="check" uri="pkg:/images/check.png" width="40" height="40" translation="[4,0]" visible="false" />
     </Group>
     <Label id="title" color="0xF3F4F6FF" wrap="false">
-      <Font role="font" uri="font:MediumSystemFontFile" size="26" />
+      <Font role="font" uri="pkg:/fonts/Inter-Medium.ttf" size="26" />
     </Label>
     <Label id="sub" color="0x9CA3AFFF" wrap="false">
-      <Font role="font" uri="font:SystemFontFile" size="22" />
+      <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="24" />
     </Label>
     <Label id="menuText" horizAlign="center" vertAlign="center" color="0xF3F4F6FF" wrap="true" visible="false">
-      <Font role="font" uri="font:BoldSystemFontFile" size="32" />
+      <Font role="font" uri="pkg:/fonts/Inter-Bold.ttf" size="32" />
     </Label>
   </children>
 </component>

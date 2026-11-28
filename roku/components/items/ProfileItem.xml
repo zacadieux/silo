@@ -11,13 +11,13 @@
     <Poster id="ring" uri="pkg:/images/circle.png" width="232" height="232" translation="[-6,-6]" blendColor="0xF3F4F6FF" opacity="0" />
     <Poster id="circle" uri="pkg:/images/circle.png" width="220" height="220" />
     <Label id="initial" width="220" height="220" horizAlign="center" vertAlign="center" color="0xFFFFFFFF">
-      <Font role="font" uri="font:BoldSystemFontFile" size="96" />
+      <Font role="font" uri="pkg:/fonts/Inter-Bold.ttf" size="96" />
     </Label>
     <Label id="name" width="260" translation="[-20,240]" horizAlign="center" color="0xF3F4F6FF" wrap="false">
-      <Font role="font" uri="font:MediumSystemFontFile" size="32" />
+      <Font role="font" uri="pkg:/fonts/Inter-Medium.ttf" size="32" />
     </Label>
     <Label id="note" width="260" translation="[-20,284]" horizAlign="center" color="0x9CA3AFFF" wrap="false">
-      <Font role="font" uri="font:SystemFontFile" size="24" />
+      <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="24" />
     </Label>
   </children>
 </component>

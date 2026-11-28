@@ -4,7 +4,7 @@ sub init()
     m.heroTitle = m.top.findNode("heroTitle")
     m.heroSub = m.top.findNode("heroSub")
     m.empty = m.top.findNode("empty")
-    m.rows.rowLabelFont = makeFont("font:MediumSystemFontFile", 30)
+    m.rows.rowLabelFont = makeFont("pkg:/fonts/Inter-Medium.ttf", 30)
     m.rows.observeField("rowItemFocused", "onFocus")
     m.rows.observeField("rowItemSelected", "onSelect")
     m.loaded = false
@@ -81,7 +81,7 @@ sub addRow(sizes as object, heights as object, shape as string, kind as string)
     s = sizeFor(shape)
     sizes.push(s)
     ' Item height plus room for the row title.
-    if shape = "menu" then heights.push(s[1] + 40) else heights.push(s[1] + 50)
+    if shape = "menu" then heights.push(s[1] + 70) else heights.push(s[1] + 64)
     m.rowData.push({ kind: kind, shape: shape })
 end sub
 
@@ -118,11 +118,13 @@ sub onFocus()
         if c.action = "profiles" then m.heroSub.text = "Change who's watching"
         if c.action = "settings" then m.heroSub.text = "Server, direct play, sign out and app info"
         if c.action = "nowPlaying" then m.heroSub.text = "Back to the music"
+        placeHeroSub()
         return
     end if
     it = c.item
     m.heroTitle.text = c.title
     m.heroSub.text = heroLine(it)
+    placeHeroSub()
     if it.hasBackdrop = true and it.type <> "episode"
         m.backdrop.uri = imageUrl(it.id, "backdrop", 1280, it.artv)
     else
@@ -234,4 +236,9 @@ end sub
 sub onEpisodeForShow(event as object)
     r = event.getData()
     if r.ok and r.data.ancestors <> invalid and r.data.ancestors.count() > 0 then navigate("push", { screen: "DetailsScreen", id: r.data.ancestors[0].id })
+end sub
+
+' The detail line sits right under the title, whether it takes one line or two.
+sub placeHeroSub()
+    m.heroSub.translation = [100, 150 + m.heroTitle.boundingRect().height + 14]
 end sub

@@ -12,18 +12,18 @@
     <Rectangle width="1920" height="1080" color="0x000000FF" />
     <Video id="video" width="1920" height="1080" enableUI="true" />
     <Label id="loading" width="1920" height="1080" horizAlign="center" vertAlign="center" color="0x9CA3AFFF" text="Loading...">
-      <Font role="font" uri="font:MediumSystemFontFile" size="36" />
+      <Font role="font" uri="pkg:/fonts/Inter-Medium.ttf" size="36" />
     </Label>
     <Group id="skip" visible="false" translation="[1440,860]">
       <Rectangle width="400" height="80" color="0xF3F4F6EE" />
       <Label id="skipText" width="400" height="80" horizAlign="center" vertAlign="center" color="0x121316FF">
-        <Font role="font" uri="font:BoldSystemFontFile" size="30" />
+        <Font role="font" uri="pkg:/fonts/Inter-Bold.ttf" size="30" />
       </Label>
     </Group>
     <Group id="menu" visible="false" translation="[1240,0]">
       <Rectangle width="680" height="1080" color="0x121316F2" />
       <Label text="Audio and subtitles" translation="[50,70]" color="0xF3F4F6FF">
-        <Font role="font" uri="font:BoldSystemFontFile" size="40" />
+        <Font role="font" uri="pkg:/fonts/Inter-Bold.ttf" size="40" />
       </Label>
       <LabelList id="menuList" translation="[50,160]" itemSize="[580,64]" numRows="13" color="0xC9CDD3FF" focusedColor="0x121316FF"
         focusBitmapBlendColor="0xF2A93BFF" />
@@ -31,14 +31,14 @@
     <Group id="upNext" visible="false">
       <Rectangle width="1920" height="1080" color="0x000000CC" />
       <Label text="Up next" translation="[160,300]" color="0xF2A93BFF">
-        <Font role="font" uri="font:MediumSystemFontFile" size="34" />
+        <Font role="font" uri="pkg:/fonts/Inter-Medium.ttf" size="34" />
       </Label>
       <Poster id="nextThumb" translation="[160,370]" width="560" height="315" loadDisplayMode="scaleToZoom" />
       <Label id="nextTitle" translation="[780,370]" width="980" wrap="true" maxLines="2" color="0xF3F4F6FF">
-        <Font role="font" uri="font:BoldSystemFontFile" size="50" />
+        <Font role="font" uri="pkg:/fonts/Inter-Bold.ttf" size="50" />
       </Label>
       <Label id="nextCount" translation="[780,520]" width="980" color="0x9CA3AFFF">
-        <Font role="font" uri="font:SystemFontFile" size="30" />
+        <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="30" />
       </Label>
       <ButtonGroup id="nextButtons" translation="[780,590]" minWidth="420" />
     </Group>

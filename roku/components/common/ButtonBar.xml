@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A row of pill buttons. Same fields as ButtonGroup (buttons, buttonSelected, buttonFocused, focusButton), laid out left to right. -->
+<component name="ButtonBar" extends="Group">
+  <interface>
+    <field id="buttons" type="array" onChange="build" />
+    <field id="buttonSelected" type="integer" alwaysNotify="true" />
+    <field id="buttonFocused" type="integer" value="0" />
+    <field id="focusButton" type="integer" onChange="onFocusButton" />
+    <field id="minWidth" type="integer" value="200" />
+    <field id="spacing" type="integer" value="20" />
+    <field id="barWidth" type="float" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/common/ButtonBar.brs" />
+</component>

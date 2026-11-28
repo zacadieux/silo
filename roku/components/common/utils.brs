@@ -33,7 +33,7 @@ function toStr(v as dynamic) as string
     if v = invalid then return ""
     t = type(v)
     if t = "roString" or t = "String" then return v
-    if t = "roInteger" or t = "Integer" or t = "roLongInteger" or t = "LongInteger" then return v.ToStr()
+    if t = "roInteger" or t = "roInt" or t = "Integer" or t = "roLongInteger" or t = "LongInteger" then return v.ToStr()
     if t = "roFloat" or t = "Float" or t = "roDouble" or t = "Double"
         if v = Int(v) then return Int(v).ToStr()
         return Str(v).Trim()
@@ -42,6 +42,7 @@ function toStr(v as dynamic) as string
         if v then return "true"
         return "false"
     end if
+    if GetInterface(v, "ifToStr") <> invalid then return v.ToStr()
     return ""
 end function
 

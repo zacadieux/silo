@@ -22,13 +22,13 @@ build() {
   rm -f dist/silo-roku.zip
   if [ "$1" = "store" ]; then
     stage=$(mktemp -d)
-    cp -R manifest source components images "$stage/"
+    cp -R manifest source components images fonts "$stage/"
     sed -i.bak 's/STORE=false/STORE=true/' "$stage/manifest" && rm -f "$stage/manifest.bak"
-    (cd "$stage" && zip -qr - manifest source components images -x '*.DS_Store') > dist/silo-roku.zip
+    (cd "$stage" && zip -qr - manifest source components images fonts -x '*.DS_Store') > dist/silo-roku.zip
     rm -rf "$stage"
     echo "Built $(pwd)/dist/silo-roku.zip (version $version, Channel Store build)"
   else
-    zip -qr dist/silo-roku.zip manifest source components images -x '*.DS_Store'
+    zip -qr dist/silo-roku.zip manifest source components images fonts -x '*.DS_Store'
     echo "Built $(pwd)/dist/silo-roku.zip (version $version)"
   fi
 }

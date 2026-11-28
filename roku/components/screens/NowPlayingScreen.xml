@@ -12,30 +12,30 @@
     <Rectangle translation="[160,190]" width="600" height="600" color="0x23262DFF" />
     <Poster id="art" translation="[160,190]" width="600" height="600" loadDisplayMode="scaleToFit" />
     <Label text="Now playing" translation="[860,200]" color="0xF2A93BFF">
-      <Font role="font" uri="font:MediumSystemFontFile" size="30" />
+      <Font role="font" uri="pkg:/fonts/Inter-Medium.ttf" size="30" />
     </Label>
     <Label id="title" translation="[860,250]" width="900" wrap="true" maxLines="2" color="0xF3F4F6FF">
-      <Font role="font" uri="font:BoldSystemFontFile" size="64" />
+      <Font role="font" uri="pkg:/fonts/Inter-Bold.ttf" size="64" />
     </Label>
     <Label id="artist" translation="[860,420]" width="900" color="0xC9CDD3FF">
-      <Font role="font" uri="font:MediumSystemFontFile" size="36" />
+      <Font role="font" uri="pkg:/fonts/Inter-Medium.ttf" size="36" />
     </Label>
     <Label id="album" translation="[860,476]" width="900" color="0x9CA3AFFF">
-      <Font role="font" uri="font:SystemFontFile" size="30" />
+      <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="30" />
     </Label>
     <Rectangle translation="[860,640]" width="900" height="8" color="0x3A3D45FF" />
     <Rectangle id="bar" translation="[860,640]" width="0" height="8" color="0xF2A93BFF" />
     <Label id="time" translation="[860,664]" width="900" color="0x9CA3AFFF">
-      <Font role="font" uri="font:SystemFontFile" size="26" />
+      <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="26" />
     </Label>
     <Label id="state" translation="[860,720]" width="900" color="0x9CA3AFFF">
-      <Font role="font" uri="font:SystemFontFile" size="26" />
+      <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="26" />
     </Label>
     <Label id="upNext" translation="[860,780]" width="900" color="0x6B7280FF" wrap="false">
-      <Font role="font" uri="font:SystemFontFile" size="26" />
+      <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="26" />
     </Label>
     <Label translation="[160,900]" width="1600" color="0x6B7280FF" text="Play/Pause: pause or resume  ·  Left/Right: previous/next song  ·  Back: keep listening while you browse  ·  *: stop">
-      <Font role="font" uri="font:SystemFontFile" size="24" />
+      <Font role="font" uri="pkg:/fonts/Inter-Regular.ttf" size="24" />
     </Label>
   </children>
 </component>
