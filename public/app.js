@@ -2,6 +2,7 @@
 import { openVideo } from './video.js';
 import { music } from './music.js';
 import { playlistsView, playlistView, addToPlaylistDialog } from './playlists.js';
+import { profilesView, avatarHtml } from './profiles.js';
 
 import { $, esc, api, toast, fmtTime, img, state, LANGUAGES, modal } from './util.js';
 
@@ -90,8 +91,11 @@ function renderNav() {
     ...state.libraries.map((l) => link(`#/library/${l.id}`, LIB_ICON[l.type], l.name)),
     state.me?.isAdmin ? '<div class="section">Server</div>' + link('#/admin', '⚙', 'Dashboard') : '',
   ].join('');
-  $('#side-foot').innerHTML = state.me
-    ? `<a href="#/account" title="Account">👤 ${esc(state.me.username)}</a><a href="#" id="logout">Sign out</a>`
+  const me = state.me;
+  document.body.classList.toggle('kid', !!me?.kid);
+  $('#side-foot').innerHTML = me
+    ? `<a href="#/account" class="me-link" title="Account and playback settings">${avatarHtml({ ...me, name: me.displayName }, 'sm')}<span class="me-name">${esc(me.displayName || me.username)}</span>${me.kid ? '<span class="badge kids">Kids</span>' : ''}</a>
+       <div class="foot-row"><a href="#/profiles" title="Switch to another profile">${me.profileCount > 1 ? 'Switch profile' : 'Profiles'}</a><a href="#" id="logout">Sign out</a></div>`
     : '';
   const lo = $('#logout');
   if (lo) lo.onclick = async (e) => {
@@ -172,11 +176,12 @@ function authView(kind) {
     const f = new FormData(e.target);
     if (setup && f.get('password') !== f.get('confirm')) { $('#auth-err').textContent = 'Passwords do not match'; return; }
     try {
-      await api(setup ? '/api/setup' : '/api/login', { method: 'POST', body: { username: f.get('username'), password: f.get('password') } });
+      const r = await api(setup ? '/api/setup' : '/api/login', { method: 'POST', body: { username: f.get('username'), password: f.get('password') } });
       state.me = await api('/api/me');
       state.status.setupRequired = false;
       await loadLibraries();
-      location.hash = setup ? '#/admin' : '#/';
+      state.justSignedIn = r.profiles > 0;
+      location.hash = setup ? '#/admin' : r.profiles > 0 ? '#/profiles' : '#/';
     } catch (err) {
       $('#auth-err').textContent = err.message;
     }
@@ -471,6 +476,7 @@ function editDialog(item) {
       ${hasYear ? `<div class="row" style="gap:12px"><label class="field" style="flex:1">Year<input name="year" type="number" min="1870" max="2100" value="${item.year ?? ''}"></label>
         <label class="field" style="flex:1">Rating (0–10)<input name="rating" type="number" min="0" max="10" step="0.1" value="${item.rating ?? ''}"></label></div>` : ''}
       ${item.type !== 'season' ? `<label class="field">Genres<input name="genres" value="${esc(item.genres || '')}" placeholder="Drama, Sci-Fi"></label>` : ''}
+      ${['movie', 'series'].includes(item.type) ? `<label class="field">Age rating <span class="muted small">(used by kids profiles)</span><input name="contentRating" value="${esc(item.contentRating || '')}" placeholder="e.g. PG-13, TV-Y7, 12" maxlength="20"></label>` : ''}
       ${item.type === 'movie' ? `<label class="field">Collection<input name="collection" value="${esc(item.collection || '')}" placeholder="e.g. The Matrix Collection"></label>` : ''}
       <label class="field">Plot<textarea name="overview" rows="4">${esc(item.overview || '')}</textarea></label>
       <div class="art-row">${box('poster', item.type === 'episode' ? 'Thumbnail' : 'Poster')}${['movie', 'series'].includes(item.type) ? box('backdrop', 'Backdrop') : ''}</div>
@@ -618,18 +624,24 @@ async function accountView() {
   const prefs = state.me.prefs || {};
   const langOpts = (sel, none) => `<option value="">${none}</option>` + LANGUAGES.map(([c, n]) => `<option value="${c}" ${c === sel ? 'selected' : ''}>${n}</option>`).join('');
   const modes = [['auto', 'Only when the audio is in another language'], ['always', 'Always'], ['forced', 'Only forced subtitles (signs, foreign dialogue)'], ['off', 'Never']];
-  view().innerHTML = `<h1>Account</h1><div class="panel" style="max-width:420px;margin-bottom:18px"><form id="prefs-form">
+  const me = state.me;
+  view().innerHTML = `<h1>Account</h1>
+  <div class="panel me-panel" style="max-width:420px;margin-bottom:18px">${avatarHtml({ ...me, name: me.displayName }, 'lg')}
+    <div style="flex:1"><div style="font-weight:600">${esc(me.displayName)}${me.kid ? ' <span class="badge kids">Kids</span>' : ''}</div>
+      <div class="muted small">${me.isProfile ? 'Profile' : `Signed in as ${esc(me.username)}`}. History, favorites, playlists and these settings are your own.</div></div>
+    <a class="btn sm" href="#/profiles">Profiles</a></div>
+  <div class="panel" style="max-width:420px;margin-bottom:18px"><form id="prefs-form">
     <h3 style="margin-top:0">Playback</h3>
     <label class="field">Preferred audio language<select name="audioLanguage">${langOpts(prefs.audioLanguage, 'The file’s default track')}</select></label>
     <label class="field">Subtitle language<select name="subtitleLanguage">${langOpts(prefs.subtitleLanguage, 'Same as audio language')}</select></label>
     <label class="field">Show subtitles<select name="subtitleMode">${modes.map(([v, l]) => `<option value="${v}" ${v === (prefs.subtitleMode || 'forced') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <p class="muted small" style="margin-top:0">The player picks these tracks when a video starts. You can still change them while watching.</p>
     <button class="btn primary">Save</button></form></div>
-  <div class="panel" style="max-width:420px"><form id="pw-form">
+  ${me.isProfile ? '' : `<div class="panel" style="max-width:420px"><form id="pw-form">
     <h3 style="margin-top:0">Change password</h3>
     <label class="field">Current password<input type="password" name="current" required autocomplete="current-password"></label>
     <label class="field">New password<input type="password" name="password" required autocomplete="new-password"></label>
-    <button class="btn primary">Save</button></form></div>`;
+    <button class="btn primary">Save</button></form></div>`}`;
   $('#prefs-form').onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -637,7 +649,7 @@ async function accountView() {
       toast('Playback preferences saved');
     } catch (err) { toast(err.message, true); }
   };
-  $('#pw-form').onsubmit = async (e) => {
+  if ($('#pw-form')) $('#pw-form').onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
@@ -670,6 +682,22 @@ async function router() {
   if (seg[0] === 'login') return authView('login');
   if (!state.me) {
     try { state.me = await api('/api/me'); await loadLibraries(); } catch { return; }
+  }
+  if (seg[0] === 'profiles') {
+    setShell(false);
+    view().onclick = null;
+    return profilesView(view(), {
+      manage: params.get('manage') === '1',
+      onSelected: async (switched) => {
+        state.justSignedIn = false;
+        if (switched) {
+          music.stop();
+          state.me = await api('/api/me');
+          await loadLibraries();
+        }
+        location.hash = '#/';
+      },
+    }).catch((err) => { view().innerHTML = `<div class="empty">${esc(err.message)}</div>`; });
   }
   setShell(true);
   renderNav();

@@ -49,6 +49,7 @@ export function parseNfo(text) {
     rating: rating && rating > 0 ? rating : null,
     tmdbId: tmdb,
     collection,
+    contentRating: first(body, 'mpaa') || first(body, 'certification') || null,
     season: num(first(body, 'season')),
     episode: num(first(body, 'episode')),
   };

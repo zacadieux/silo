@@ -346,3 +346,104 @@ test('hand edits survive rescans, artwork upload, history and cache', { skip: !h
   if (before > 1) assert.ok(r.removed > 0);
   assert.equal((await call('/api/cache/nope', { method: 'DELETE' })).status, 404);
 });
+
+test('profiles: own history and favorites, kids rating limits, PINs and permissions', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
+  // A library with rated movies: G, R (with another country's rating too) and one with no rating.
+  const kdir = path.join(media, 'rated');
+  const ff = (...a) => execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...a]);
+  for (const [name, mpaa] of [['Cartoon', 'Rated G'], ['Thriller', 'US:R / GB:15'], ['Plain', null]]) {
+    const dir = path.join(kdir, `${name} (2019)`);
+    fs.mkdirSync(dir, { recursive: true });
+    ff('-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=24', '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', path.join(dir, `${name} (2019).mp4`));
+    if (mpaa) fs.writeFileSync(path.join(dir, `${name} (2019).nfo`), `<movie><title>${name}</title><mpaa>${mpaa}</mpaa></movie>`);
+  }
+  const lib = (await call('/api/libraries', { method: 'POST', body: { name: 'Rated', type: 'movies', paths: [kdir] } })).data;
+  await waitScan();
+  const all = (await call(`/api/libraries/${lib.id}/items`)).data.items;
+  assert.equal(all.length, 3);
+  const byTitle = Object.fromEntries(all.map((m) => [m.title, m]));
+  assert.equal(byTitle.Thriller.contentRating, 'R');
+  assert.equal(byTitle.Cartoon.contentRating, 'G');
+
+  // The main profile manages profiles. Only accounts show up as users.
+  const list0 = (await call('/api/profiles')).data;
+  assert.equal(list0.canManage, true);
+  assert.equal(list0.profiles.length, 1);
+  assert.ok(list0.profiles[0].isAccount && list0.profiles[0].current);
+  const kid = (await call('/api/profiles', { method: 'POST', body: { name: 'Mia', avatar: '🦊', color: '#4f8df5', kid: true } })).data;
+  assert.equal(kid.kid, true);
+  assert.equal(kid.maxLevel, 1);
+  assert.equal(kid.allowUnrated, false);
+  const sam = (await call('/api/profiles', { method: 'POST', body: { name: 'Sam', pin: '4321' } })).data;
+  assert.equal(sam.hasPin, true);
+  assert.equal((await call('/api/profiles', { method: 'POST', body: { name: 'Bad', pin: '12' } })).status, 400);
+  assert.equal((await call('/api/profiles', { method: 'POST', body: { name: 'Bad', avatar: '<b>' } })).status, 400);
+  assert.ok(!(await call('/api/users')).data.some((u) => u.username.startsWith('profile:')));
+  assert.equal((await call('/api/users')).data.find((u) => u.username === 'admin').profiles, 2);
+
+  // Favorite something as the main profile.
+  await call(`/api/items/${byTitle.Thriller.id}/favorite`, { method: 'PUT', body: { favorite: true } });
+  await call(`/api/items/${byTitle.Thriller.id}/progress`, { method: 'POST', body: { position: 0.4 } });
+
+  // Switching: profiles without a PIN need none; a wrong PIN is refused.
+  const { createProfileSession } = await import('../src/auth.js');
+  const { db } = await import('../src/db.js');
+  const adminId = (await call('/api/me')).data.id;
+  const spare = () => createProfileSession(adminId, adminId);
+  const as = (tok) => (p, { method = 'GET', body } = {}) => fetch(base + p, {
+    method, headers: { authorization: `Bearer ${tok}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined,
+  }).then(async (r) => ({ status: r.status, data: await r.json().catch(() => null) }));
+  const t1 = spare();
+  assert.equal((await as(t1)(`/api/profiles/${sam.id}/select`, { method: 'POST', body: { pin: '0000' } })).status, 401);
+  const samSel = await as(t1)(`/api/profiles/${sam.id}/select`, { method: 'POST', body: { pin: '4321' } });
+  assert.equal(samSel.status, 200);
+  assert.equal((await as(t1)('/api/me')).status, 401); // the old session is gone
+  const asSam = as(samSel.data.token);
+  const samMe = (await asSam('/api/me')).data;
+  assert.equal(samMe.displayName, 'Sam');
+  assert.equal(samMe.isProfile, true);
+  assert.equal(samMe.isAdmin, false);
+  // Sam has their own favorites, history and preferences.
+  assert.equal((await asSam('/api/favorites')).data.items.length, 0);
+  assert.equal((await asSam(`/api/items/${byTitle.Thriller.id}`)).data.favorite, false);
+  await asSam('/api/me/prefs', { method: 'PUT', body: { audioLanguage: 'fre' } });
+  assert.notEqual((await call('/api/me')).data.prefs.audioLanguage, 'fre');
+  assert.equal((await asSam('/api/users')).status, 403);
+  assert.equal((await asSam('/api/me/password', { method: 'PUT', body: { current: 'x', password: 'yyyy' } })).status, 403);
+  // Profiles other than the main one can rename themselves but not manage others.
+  assert.equal((await asSam(`/api/profiles/${sam.id}`, { method: 'PUT', body: { name: 'Samuel' } })).status, 200);
+  assert.equal((await asSam(`/api/profiles/${sam.id}`, { method: 'PUT', body: { pin: '' } })).status, 403);
+  assert.equal((await asSam('/api/profiles', { method: 'POST', body: { name: 'Extra' } })).status, 403);
+  assert.equal((await asSam(`/api/profiles/${kid.id}`, { method: 'DELETE' })).status, 403);
+
+  // Kids profile: only titles rated within the limit.
+  const kidSel = await asSam(`/api/profiles/${kid.id}/select`, { method: 'POST' });
+  assert.equal(kidSel.status, 200);
+  const asKid = as(kidSel.data.token);
+  const seen = (await asKid(`/api/libraries/${lib.id}/items`)).data.items.map((m) => m.title);
+  assert.deepEqual(seen, ['Cartoon']);
+  assert.equal((await asKid(`/api/items/${byTitle.Thriller.id}`)).status, 404);
+  assert.equal((await asKid(`/api/items/${byTitle.Thriller.id}/stream`)).status, 404);
+  assert.ok(!(await asKid('/api/search?q=Thriller')).data.results.length);
+  assert.ok(!(await asKid('/api/home')).data.spotlight.some((s) => s.title === 'Thriller'));
+  // The main profile's PIN guards it from the kids profile.
+  await call(`/api/profiles/${adminId}`, { method: 'PUT', body: { pin: '1111' } });
+  assert.equal((await asKid(`/api/profiles/${adminId}/select`, { method: 'POST' })).status, 401);
+  // Unrated titles appear once allowed; a hand-set rating hides a title.
+  await call(`/api/profiles/${kid.id}`, { method: 'PUT', body: { allowUnrated: true } });
+  assert.deepEqual((await asKid(`/api/libraries/${lib.id}/items`)).data.items.map((m) => m.title).sort(), ['Cartoon', 'Plain']);
+  await call(`/api/items/${byTitle.Plain.id}/metadata`, { method: 'PUT', body: { contentRating: 'PG-13' } });
+  assert.deepEqual((await asKid(`/api/libraries/${lib.id}/items`)).data.items.map((m) => m.title), ['Cartoon']);
+  // The rating survives a rescan.
+  db.prepare('UPDATE items SET mtime = 0 WHERE library_id = ?').run(lib.id);
+  await call(`/api/libraries/${lib.id}/scan`, { method: 'POST' });
+  await waitScan();
+  assert.equal((await call(`/api/items/${byTitle.Plain.id}`)).data.contentRating, 'PG-13');
+  assert.equal((await asKid(`/api/items/${byTitle.Plain.id}`)).status, 404);
+
+  // Deleting a profile removes its sessions and data.
+  assert.equal((await call(`/api/profiles/${adminId}`, { method: 'DELETE' })).status, 400);
+  assert.equal((await call(`/api/profiles/${kid.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await asKid('/api/me')).status, 401);
+  assert.equal((await call('/api/profiles')).data.profiles.length, 2);
+});

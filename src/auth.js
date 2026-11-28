@@ -19,7 +19,7 @@ export function verifyPassword(password, stored) {
 }
 
 export function userCount() {
-  return q('SELECT COUNT(*) AS n FROM users').get().n;
+  return q('SELECT COUNT(*) AS n FROM users WHERE parent_id IS NULL').get().n;
 }
 
 export function createUser(username, password, isAdmin = false, libraryIds = null) {
@@ -69,16 +69,56 @@ export function tokenFromRequest(req, url) {
   return url.searchParams.get('api_key') || null;
 }
 
+/**
+ * The person behind a request. With profiles, a session belongs to a profile (a user row with parent_id)
+ * and remembers the account it was opened from, so the profile picker can switch without a password.
+ */
 export function userFromRequest(req, url) {
   const token = tokenFromRequest(req, url);
   if (!token) return null;
-  const row = q(`SELECT u.id, u.username, u.is_admin, u.library_ids, s.token FROM sessions s JOIN users u ON u.id = s.user_id
+  const row = q(`SELECT u.*, s.token, s.account_id FROM sessions s JOIN users u ON u.id = s.user_id
                  WHERE s.token = ? AND s.expires_at > ?`).get(token, Date.now());
   if (!row) return null;
-  let libraries = null;
-  if (!row.is_admin && row.library_ids) { try { libraries = JSON.parse(row.library_ids).map(Number); } catch { libraries = []; } }
-  // libraries: null = can see every library; otherwise the ids this user may browse and play.
-  return { id: row.id, username: row.username, isAdmin: !!row.is_admin, libraries, token: row.token };
+  return describeUser(row, row.token, row.account_id);
+}
+
+function libsOf(row) {
+  if (row.is_admin || !row.library_ids) return null;
+  try { return JSON.parse(row.library_ids).map(Number); } catch { return []; }
+}
+
+/** Effective permissions: a profile gets its account's library access (narrowed further if set) and never admin. */
+export function describeUser(row, token = null, accountId = null) {
+  let libraries = libsOf(row);
+  let isAdmin = !!row.is_admin;
+  let account = row;
+  if (row.parent_id) {
+    account = q('SELECT * FROM users WHERE id = ?').get(row.parent_id) || row;
+    isAdmin = false;
+    const own = row.library_ids ? (() => { try { return JSON.parse(row.library_ids).map(Number); } catch { return []; } })() : null;
+    const parentLibs = libsOf(account);
+    libraries = own && parentLibs ? own.filter((id) => parentLibs.includes(id)) : own || parentLibs;
+  }
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.display_name || row.username,
+    isAdmin,
+    libraries, // null = every library; otherwise the ids this person may browse and play
+    maxLevel: row.max_level ?? null, // age-rating cap (ratings.js), null = no limit
+    allowUnrated: row.allow_unrated !== 0,
+    kid: !!row.kid,
+    accountId: accountId || row.parent_id || row.id,
+    isProfile: !!row.parent_id,
+    token,
+  };
+}
+
+/** Open a session for `userId` (an account or one of its profiles). */
+export function createProfileSession(userId, accountId) {
+  const token = createSession(userId);
+  q('UPDATE sessions SET account_id = ? WHERE token = ?').run(accountId, token);
+  return token;
 }
 
 export function httpError(status, message) {
@@ -116,9 +156,7 @@ export function userFromSignature(url, itemId) {
   const want = Buffer.from(signature(u, Number(itemId), exp));
   const got = Buffer.from(sig);
   if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
-  const row = q('SELECT id, username, is_admin, library_ids FROM users WHERE id = ?').get(u);
+  const row = q('SELECT * FROM users WHERE id = ?').get(u);
   if (!row) return null;
-  let libraries = null;
-  if (!row.is_admin && row.library_ids) { try { libraries = JSON.parse(row.library_ids).map(Number); } catch { libraries = []; } }
-  return { id: row.id, username: row.username, isAdmin: false, libraries, token: null, signed: true };
+  return { ...describeUser(row), isAdmin: false, signed: true };
 }

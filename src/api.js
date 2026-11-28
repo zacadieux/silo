@@ -1,9 +1,10 @@
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { db, q, tx, getSetting, setSetting, OVERRIDABLE } from './db.js';
 import { sortTitle } from './parse.js';
 import {
-  createUser, createSession, destroySession, sessionCookie, verifyPassword, userCount, hashPassword, httpError, signParams,
+  createUser, createSession, createProfileSession, describeUser, destroySession, sessionCookie, verifyPassword, userCount, hashPassword, httpError, signParams,
 } from './auth.js';
 import { scanState, queueScan, offlineRoots } from './scanner.js';
 import { refreshWatchers, watchState } from './watcher.js';
@@ -16,6 +17,7 @@ import {
   sendFile, playbackInfo, keyframeBefore, canCopy, previewFrame, transcodeVideo, transcodeAudio, subtitleFile, imageFor, streamsOf, transcodeStats,
 } from './stream.js';
 import { config } from './config.js';
+import { cleanRating, ratingLevel, LEVELS } from './ratings.js';
 
 const PLAYABLE = new Set(['movie', 'episode', 'track']);
 
@@ -80,6 +82,7 @@ function serialize(item, user, { detail = false, ctx = null } = {}) {
     rating: item.rating,
     genres: item.genres,
     collection: item.collection || null,
+    contentRating: item.content_rating || null,
     addedAt: item.added_at,
     hasBackdrop: !!item.backdrop,
     artv: artVersion(item),
@@ -139,15 +142,30 @@ function canSee(user, libraryId) {
   return !user || !user.libraries || user.libraries.includes(Number(libraryId));
 }
 
-/** SQL fragment limiting rows to the libraries this user may see. Ids are integers, so inlining is safe. */
+/**
+ * SQL fragment limiting rows to what this person may see: their libraries and, for kids profiles,
+ * the age-rating cap. `col` names the library column, e.g. 'i.library_id'. Values are integers, so inlining is safe.
+ */
 function libSql(user, col = 'library_id') {
-  if (!user?.libraries) return '';
-  return user.libraries.length ? ` AND ${col} IN (${user.libraries.map(Number).join(',')})` : ' AND 0';
+  let sql = '';
+  if (user?.libraries) sql += user.libraries.length ? ` AND ${col} IN (${user.libraries.map(Number).join(',')})` : ' AND 0';
+  return sql + ratingSql(user, col.slice(0, -'library_id'.length));
+}
+const RATED_TYPES = "('movie','series','season','episode')";
+function ratingSql(user, prefix = '') {
+  if (user?.maxLevel === null || user?.maxLevel === undefined) return '';
+  const lvl = Number(user.maxLevel);
+  return ` AND (${prefix}type NOT IN ${RATED_TYPES} OR ${prefix}rating_level <= ${lvl}${user.allowUnrated ? ` OR ${prefix}rating_level IS NULL` : ''})`;
+}
+function ratingOk(user, item) {
+  if (user?.maxLevel === null || user?.maxLevel === undefined) return true;
+  if (!['movie', 'series', 'season', 'episode'].includes(item.type)) return true;
+  return item.rating_level === null || item.rating_level === undefined ? user.allowUnrated : item.rating_level <= user.maxLevel;
 }
 
 function getItem(id, user) {
   const item = q('SELECT * FROM items WHERE id = ?').get(Number(id));
-  if (!item || !canSee(user, item.library_id)) throw httpError(404, 'Item not found');
+  if (!item || !canSee(user, item.library_id) || !ratingOk(user, item)) throw httpError(404, 'Item not found');
   return item;
 }
 
@@ -175,8 +193,8 @@ function leaves(item) {
   return q('SELECT * FROM items WHERE parent_id = ? ORDER BY sort_title').all(item.id);
 }
 
-function nextEpisode(item) {
-  if (item.type !== 'episode') return null;
+function nextEpisode(item, user) {
+  if (item.type !== 'episode' || (user && !ratingOk(user, item))) return null;
   const season = q('SELECT * FROM items WHERE id = ?').get(item.parent_id);
   return q(`SELECT e.* FROM items s JOIN items e ON e.parent_id = s.id
             WHERE s.parent_id = ? AND e.sort_title > ? ORDER BY e.sort_title LIMIT 1`).get(season.parent_id, item.sort_title) || null;
@@ -202,12 +220,12 @@ export function matchRoute(method, pathname) {
 
 // --- auth / setup
 
-route('GET', '/api/status', () => ({ name: 'Silo', version: '0.7.0', setupRequired: userCount() === 0 }), { auth: false });
+route('GET', '/api/status', () => ({ name: 'Silo', version: '0.8.0', setupRequired: userCount() === 0 }), { auth: false });
 
 route('POST', '/api/setup', ({ body, req, res }) => {
   if (userCount() > 0) throw httpError(403, 'Setup is already complete');
   const id = createUser(body.username, body.password, true);
-  const token = createSession(id);
+  const token = createProfileSession(id, id);
   res.setHeader('Set-Cookie', sessionCookie(token, req));
   return { ok: true, token };
 }, { auth: false });
@@ -223,29 +241,38 @@ function clientIp(req) {
   return req.socket.remoteAddress || 'unknown';
 }
 
-route('POST', '/api/login', async ({ body, req, res }) => {
-  const ip = clientIp(req);
+function checkLockout(key, what) {
   const now = Date.now();
-  const rec = loginFailures.get(ip);
-  if (rec && now - rec.first > LOGIN_WINDOW) loginFailures.delete(ip);
-  const fails = loginFailures.get(ip);
+  const rec = loginFailures.get(key);
+  if (rec && now - rec.first > LOGIN_WINDOW) loginFailures.delete(key);
+  const fails = loginFailures.get(key);
   if (fails && fails.count >= 10) {
     const mins = Math.ceil((LOGIN_WINDOW - (now - fails.first)) / 60_000);
-    throw httpError(429, `Too many failed sign-ins. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`);
+    throw httpError(429, `Too many wrong ${what}. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`);
   }
-  const u = q('SELECT * FROM users WHERE username = ?').get(String(body.username || '').trim());
+}
+async function noteFailure(key) {
+  const f = loginFailures.get(key) || { count: 0, first: Date.now() };
+  f.count++;
+  loginFailures.set(key, f);
+  if (loginFailures.size > 10_000) loginFailures.clear();
+  await new Promise((r) => setTimeout(r, 400));
+}
+
+route('POST', '/api/login', async ({ body, req, res }) => {
+  const ip = clientIp(req);
+  checkLockout(ip, 'sign-ins');
+  // Profiles have no password; only accounts sign in.
+  const u = q('SELECT * FROM users WHERE username = ? AND parent_id IS NULL').get(String(body.username || '').trim());
   if (!u || !verifyPassword(String(body.password || ''), u.password_hash)) {
-    const f = loginFailures.get(ip) || { count: 0, first: now };
-    f.count++;
-    loginFailures.set(ip, f);
-    if (loginFailures.size > 10_000) loginFailures.clear();
-    await new Promise((r) => setTimeout(r, 400));
+    await noteFailure(ip);
     throw httpError(401, 'Wrong username or password');
   }
   loginFailures.delete(ip);
-  const token = createSession(u.id);
+  const token = createProfileSession(u.id, u.id);
   res.setHeader('Set-Cookie', sessionCookie(token, req));
-  return { ok: true, token };
+  const profiles = q('SELECT COUNT(*) AS n FROM users WHERE parent_id = ?').get(u.id).n;
+  return { ok: true, token, profiles };
 }, { auth: false });
 
 route('POST', '/api/logout', ({ user, req, res }) => {
@@ -265,7 +292,15 @@ function prefsOf(userId) {
   };
 }
 
-route('GET', '/api/me', ({ user }) => ({ id: user.id, username: user.username, isAdmin: user.isAdmin, prefs: prefsOf(user.id) }));
+route('GET', '/api/me', ({ user }) => {
+  const row = q('SELECT avatar, color, pin_hash FROM users WHERE id = ?').get(user.id);
+  return {
+    id: user.id, username: user.username, displayName: user.displayName, isAdmin: user.isAdmin, prefs: prefsOf(user.id),
+    accountId: user.accountId, isProfile: user.isProfile, kid: user.kid, maxLevel: user.maxLevel,
+    avatar: row?.avatar || null, color: row?.color || null, hasPin: !!row?.pin_hash,
+    profileCount: q('SELECT COUNT(*) AS n FROM users WHERE parent_id = ?').get(user.accountId).n + 1,
+  };
+});
 
 route('PUT', '/api/me/prefs', ({ user, body }) => {
   const lang = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '').slice(0, 3);
@@ -276,6 +311,135 @@ route('PUT', '/api/me/prefs', ({ user, body }) => {
   };
   q('UPDATE users SET prefs = ? WHERE id = ?').run(JSON.stringify(prefs), user.id);
   return prefs;
+});
+
+// --- profiles: several people sharing one account, each with their own history, favorites, playlists and prefs
+
+const MAX_PROFILES = 8; // per account, including the main one
+const COLOR_RE = /^#[0-9a-f]{6}$/i;
+function profileOut(r, user) {
+  return {
+    id: r.id, name: r.display_name || r.username, avatar: r.avatar || null, color: r.color || null,
+    kid: !!r.kid, maxLevel: r.max_level ?? null, allowUnrated: r.allow_unrated !== 0, hasPin: !!r.pin_hash,
+    isAccount: !r.parent_id, current: r.id === user.id, libraryIds: r.parent_id ? parseLibIds(r.library_ids) : null,
+  };
+}
+function accountProfiles(accountId) {
+  return q('SELECT * FROM users WHERE id = ? OR parent_id = ? ORDER BY parent_id IS NOT NULL, id').all(accountId, accountId);
+}
+function ownProfile(id, user) {
+  const r = q('SELECT * FROM users WHERE id = ? AND (id = ? OR parent_id = ?)').get(Number(id), user.accountId, user.accountId);
+  if (!r) throw httpError(404, 'Profile not found');
+  return r;
+}
+/** Only the account's own (main) profile may add, change or remove profiles. */
+function requireMain(user) {
+  if (user.id !== user.accountId) throw httpError(403, 'Switch to the main profile to manage profiles');
+}
+function profileFields(body, row, user) {
+  const set = {};
+  if ('name' in body) {
+    const n = String(body.name || '').trim().replace(/\s+/g, ' ');
+    if (!n || n.length > 30) throw httpError(400, 'Name must be 1 to 30 characters');
+    set.display_name = n;
+  }
+  if ('avatar' in body) {
+    const a = String(body.avatar || '').trim();
+    if (a && ([...a].length > 8 || /[<>&"'\w]/.test(a))) throw httpError(400, 'Avatar must be an emoji');
+    set.avatar = a || null;
+  }
+  if ('color' in body) {
+    if (body.color && !COLOR_RE.test(body.color)) throw httpError(400, 'Color must look like #3366ff');
+    set.color = body.color || null;
+  }
+  if ('pin' in body) {
+    const pin = String(body.pin ?? '');
+    if (pin && !/^\d{4}$/.test(pin)) throw httpError(400, 'PIN must be 4 digits');
+    set.pin_hash = pin ? hashPassword(pin) : null;
+  }
+  const isAccount = row ? !row.parent_id : false;
+  if (!isAccount) {
+    if ('kid' in body) {
+      set.kid = body.kid ? 1 : 0;
+      if (body.kid && !('maxLevel' in body)) { set.max_level = 1; set.allow_unrated = 0; }
+    }
+    if ('maxLevel' in body) {
+      const l = body.maxLevel === null || body.maxLevel === '' ? null : Number(body.maxLevel);
+      if (l !== null && !(Number.isInteger(l) && l >= 0 && l <= 4)) throw httpError(400, 'Rating limit must be 0 to 4');
+      set.max_level = l;
+    }
+    if ('allowUnrated' in body) set.allow_unrated = body.allowUnrated ? 1 : 0;
+    if ('libraryIds' in body) {
+      let ids = normLibIds(body.libraryIds);
+      const acc = describeUser(q('SELECT * FROM users WHERE id = ?').get(user.accountId));
+      if (ids && acc.libraries) ids = ids.filter((id) => acc.libraries.includes(id));
+      set.library_ids = ids ? JSON.stringify(ids) : null;
+    }
+  } else if ('kid' in body || 'maxLevel' in body) {
+    throw httpError(400, 'The main profile can’t be limited');
+  }
+  return set;
+}
+function applyFields(id, set) {
+  const keys = Object.keys(set);
+  if (!keys.length) return;
+  q(`UPDATE users SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => set[k]), id);
+}
+
+route('GET', '/api/profiles', ({ user }) => ({
+  canManage: user.id === user.accountId,
+  max: MAX_PROFILES,
+  levels: LEVELS,
+  profiles: accountProfiles(user.accountId).map((r) => profileOut(r, user)),
+}));
+
+route('POST', '/api/profiles', ({ body, user }) => {
+  requireMain(user);
+  if (accountProfiles(user.accountId).length >= MAX_PROFILES) throw httpError(400, `An account can have up to ${MAX_PROFILES} profiles`);
+  if (!('name' in body)) throw httpError(400, 'Name must be 1 to 30 characters');
+  const set = profileFields({ ...body, kid: !!body.kid }, null, user);
+  const username = `profile:${user.accountId}:${crypto.randomBytes(6).toString('hex')}`;
+  const r = q('INSERT INTO users (username, password_hash, is_admin, created_at, parent_id) VALUES (?, ?, 0, ?, ?)')
+    .run(username, '', Date.now(), user.accountId);
+  const id = Number(r.lastInsertRowid);
+  applyFields(id, set);
+  return profileOut(q('SELECT * FROM users WHERE id = ?').get(id), user);
+});
+
+route('PUT', '/api/profiles/:id', ({ params, body, user }) => {
+  const row = ownProfile(params.id, user);
+  // Anyone may rename or re-avatar themselves; everything else needs the main profile.
+  const self = row.id === user.id;
+  const limited = Object.keys(body).some((k) => !['name', 'avatar', 'color'].includes(k));
+  if (!self || limited) requireMain(user);
+  applyFields(row.id, profileFields(body, row, user));
+  return profileOut(q('SELECT * FROM users WHERE id = ?').get(row.id), user);
+});
+
+route('DELETE', '/api/profiles/:id', ({ params, user }) => {
+  requireMain(user);
+  const row = ownProfile(params.id, user);
+  if (!row.parent_id) throw httpError(400, 'The main profile can’t be removed');
+  q('DELETE FROM users WHERE id = ?').run(row.id);
+  return { ok: true };
+});
+
+/** Switch to a profile of the same account. Its PIN is asked for if it has one. */
+route('POST', '/api/profiles/:id/select', async ({ params, body, user, req, res }) => {
+  const row = ownProfile(params.id, user);
+  if (row.pin_hash && row.id !== user.id) {
+    const key = `pin:${user.accountId}:${row.id}`;
+    checkLockout(key, 'PINs');
+    if (!verifyPassword(String(body.pin || ''), row.pin_hash)) {
+      await noteFailure(key);
+      throw httpError(401, 'Wrong PIN');
+    }
+    loginFailures.delete(key);
+  }
+  const token = createProfileSession(row.id, user.accountId);
+  destroySession(user.token);
+  res.setHeader('Set-Cookie', sessionCookie(token, req));
+  return { ok: true, token, profile: profileOut(row, { id: row.id }) };
 });
 
 // --- favorites
@@ -294,6 +458,7 @@ route('GET', '/api/favorites', ({ user }) => {
 });
 
 route('PUT', '/api/me/password', ({ user, body }) => {
+  if (user.isProfile) throw httpError(403, 'Profiles don’t have a password. The account owner can change it.');
   const u = q('SELECT * FROM users WHERE id = ?').get(user.id);
   if (!verifyPassword(String(body.current || ''), u.password_hash)) throw httpError(400, 'Current password is wrong');
   if (!body.password || String(body.password).length < 4) throw httpError(400, 'Password must be at least 4 characters');
@@ -402,6 +567,8 @@ route('GET', '/api/libraries/:id/items', ({ params, url, user }) => {
         : 'EXISTS (SELECT 1 FROM progress p WHERE p.item_id = items.id AND p.user_id = ? AND p.played = 1)';
     if (playedLeaf) { where.push(watched === 'watched' ? playedLeaf : `NOT ${playedLeaf}`); args.push(user.id); }
   }
+  const rs = ratingSql(user);
+  if (rs) where.push(rs.slice(5));
   const total = q(`SELECT COUNT(*) AS n FROM items WHERE ${where.join(' AND ')}`).get(...args).n;
   const rows = q(`SELECT * FROM items WHERE ${where.join(' AND ')} ORDER BY ${sort} LIMIT ? OFFSET ?`).all(...args, limit, offset);
   return { total, items: serializeMany(rows, user) };
@@ -423,7 +590,7 @@ route('GET', '/api/libraries/:id/collections', ({ params, user }) => {
   if (!canSee(user, params.id)) throw httpError(404, 'Library not found');
   return q(`SELECT collection AS name, COUNT(*) AS count, MIN(year) AS yearFrom, MAX(year) AS yearTo,
               (SELECT i2.id FROM items i2 WHERE i2.library_id = items.library_id AND i2.collection = items.collection ORDER BY i2.year, i2.sort_title LIMIT 1) AS coverId
-            FROM items WHERE library_id = ? AND type = 'movie' AND collection IS NOT NULL
+            FROM items WHERE library_id = ? AND type = 'movie' AND collection IS NOT NULL${ratingSql(user)}
             GROUP BY collection HAVING COUNT(*) > 1 ORDER BY collection COLLATE NOCASE`).all(Number(params.id)).map((r) => ({ ...r }));
 });
 
@@ -435,11 +602,11 @@ route('GET', '/api/items/:id', ({ params, user }) => {
   out.ancestors = ancestors(item).map((a) => ({ id: a.id, type: a.type, title: a.title }));
   out.library = (() => { const l = q('SELECT id, name, type FROM libraries WHERE id = ?').get(item.library_id); return l && { ...l }; })();
   if (!PLAYABLE.has(item.type)) {
-    out.children = q(`SELECT * FROM items WHERE parent_id = ? ORDER BY ${childOrder(item.type)}`).all(item.id);
+    out.children = q(`SELECT * FROM items WHERE parent_id = ?${ratingSql(user)} ORDER BY ${childOrder(item.type)}`).all(item.id);
     out.children = serializeMany(out.children, user);
   }
   if (item.type === 'episode') {
-    const n = nextEpisode(item);
+    const n = nextEpisode(item, user);
     out.next = n ? serialize(n, user) : null;
     const series = ancestors(item)[0];
     out.seriesTitle = series?.title;
@@ -597,7 +764,21 @@ route('PUT', '/api/items/:id/metadata', ({ params, body, user }) => {
     o.rating = r;
   }
   if ('collection' in body && item.type === 'movie') o.collection = str(body.collection, 200);
+  const rated = item.type === 'movie' || item.type === 'series';
+  if ('contentRating' in body && rated) o.content_rating = cleanRating(str(body.contentRating, 20));
   saveOverrides(item.id, o);
+  if ('contentRating' in body && rated) {
+    tx(() => {
+      const cr = q('SELECT content_rating FROM items WHERE id = ?').get(item.id).content_rating;
+      const lvl = ratingLevel(cr);
+      q('UPDATE items SET rating_level = ? WHERE id = ?').run(lvl, item.id);
+      if (item.type === 'series') {
+        q("UPDATE items SET content_rating = ?, rating_level = ? WHERE parent_id = ? AND type = 'season'").run(cr, lvl, item.id);
+        q(`UPDATE items SET content_rating = ?, rating_level = ? WHERE type = 'episode'
+           AND parent_id IN (SELECT id FROM items WHERE parent_id = ? AND type = 'season')`).run(cr, lvl, item.id);
+      }
+    });
+  }
   return serialize(q('SELECT * FROM items WHERE id = ?').get(item.id), user, { detail: true });
 }, { admin: true });
 
@@ -796,14 +977,14 @@ route('GET', '/api/home', ({ user }) => {
   for (const r of recentSeries) {
     const n = q(`SELECT e.* FROM items s JOIN items e ON e.parent_id = s.id LEFT JOIN progress p ON p.item_id = e.id AND p.user_id = ?
                  WHERE s.parent_id = ? AND e.sort_title > ? AND COALESCE(p.played, 0) = 0 ORDER BY e.sort_title LIMIT 1`).get(user.id, r.series_id, r.last);
-    if (n && !resumeIds.has(n.id)) nextUp.push(n);
+    if (n && !resumeIds.has(n.id) && ratingOk(user, n)) nextUp.push(n);
   }
   const libs = q('SELECT * FROM libraries ORDER BY name').all().filter((l) => canSee(user, l.id)).map((l) => {
     const type = { movies: 'movie', tv: 'episode', music: 'album' }[l.type];
     const rows = l.type === 'tv'
       // One entry per series, newest episode first.
-      ? latestShows(l.id)
-      : q('SELECT * FROM items WHERE library_id = ? AND type = ? ORDER BY added_at DESC, id DESC LIMIT 20').all(l.id, type);
+      ? latestShows(l.id).filter((r) => ratingOk(user, r))
+      : q(`SELECT * FROM items WHERE library_id = ? AND type = ?${ratingSql(user)} ORDER BY added_at DESC, id DESC LIMIT 20`).all(l.id, type);
     return { id: l.id, name: l.name, type: l.type, items: serializeMany(rows, user) };
   });
   const favorites = q(`SELECT i.* FROM favorites f JOIN items i ON i.id = f.item_id WHERE f.user_id = ?${libSql(user, 'i.library_id')}
@@ -922,14 +1103,15 @@ function normLibIds(v) {
   return v.map(Number).filter(Number.isInteger);
 }
 
-route('GET', '/api/users', () => q('SELECT id, username, is_admin, created_at, library_ids FROM users ORDER BY username').all()
-  .map((u) => ({ id: u.id, username: u.username, isAdmin: !!u.is_admin, createdAt: u.created_at, libraryIds: parseLibIds(u.library_ids) })), { admin: true });
+route('GET', '/api/users', () => q(`SELECT id, username, is_admin, created_at, library_ids,
+    (SELECT COUNT(*) FROM users p WHERE p.parent_id = users.id) AS profiles FROM users WHERE parent_id IS NULL ORDER BY username`).all()
+  .map((u) => ({ id: u.id, username: u.username, isAdmin: !!u.is_admin, createdAt: u.created_at, libraryIds: parseLibIds(u.library_ids), profiles: u.profiles })), { admin: true });
 
 route('POST', '/api/users', ({ body }) => ({ id: createUser(body.username, body.password, !!body.isAdmin, normLibIds(body.libraryIds)) }), { admin: true });
 
 route('PUT', '/api/users/:id', ({ params, body, user }) => {
   const id = Number(params.id);
-  const target = q('SELECT * FROM users WHERE id = ?').get(id);
+  const target = q('SELECT * FROM users WHERE id = ? AND parent_id IS NULL').get(id);
   if (!target) throw httpError(404, 'User not found');
   if (body.password) {
     if (String(body.password).length < 4) throw httpError(400, 'Password must be at least 4 characters');
@@ -948,8 +1130,8 @@ route('PUT', '/api/users/:id', ({ params, body, user }) => {
 }, { admin: true });
 
 route('DELETE', '/api/users/:id', ({ params, user }) => {
-  if (Number(params.id) === user.id) throw httpError(400, "You can't delete yourself");
-  q('DELETE FROM users WHERE id = ?').run(Number(params.id));
+  if (Number(params.id) === user.accountId) throw httpError(400, "You can't delete yourself");
+  q('DELETE FROM users WHERE id = ? AND parent_id IS NULL').run(Number(params.id)); // its profiles go with it
   return { ok: true };
 }, { admin: true });
 

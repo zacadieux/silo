@@ -111,12 +111,23 @@ const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name)
 const itemCols = db.prepare('PRAGMA table_info(items)').all().map((c) => c.name);
 if (!itemCols.includes('collection')) db.exec('ALTER TABLE items ADD COLUMN collection TEXT'); // movie set, e.g. "The Matrix Collection"
 if (!itemCols.includes('overrides')) db.exec('ALTER TABLE items ADD COLUMN overrides TEXT'); // JSON: fields an admin edited by hand
+if (!itemCols.includes('content_rating')) db.exec('ALTER TABLE items ADD COLUMN content_rating TEXT'); // "PG-13", "TV-MA", "FSK 12"
+if (!itemCols.includes('rating_level')) db.exec('ALTER TABLE items ADD COLUMN rating_level INTEGER'); // 0-4, see ratings.js
+// Profiles are users that belong to an account (parent_id). They have no password of their own.
+for (const [col, def] of [['parent_id', 'INTEGER REFERENCES users(id) ON DELETE CASCADE'], ['display_name', 'TEXT'], ['avatar', 'TEXT'], ['color', 'TEXT'],
+  ['pin_hash', 'TEXT'], ['kid', 'INTEGER NOT NULL DEFAULT 0'], ['max_level', 'INTEGER'], ['allow_unrated', 'INTEGER NOT NULL DEFAULT 1']]) {
+  if (!userCols.includes(col)) db.exec(`ALTER TABLE users ADD COLUMN ${col} ${def}`);
+}
+const sessionCols = db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name);
+if (!sessionCols.includes('account_id')) db.exec('ALTER TABLE sessions ADD COLUMN account_id INTEGER'); // account a profile session was opened from
+db.exec('CREATE INDEX IF NOT EXISTS users_parent ON users(parent_id)');
+db.exec('CREATE INDEX IF NOT EXISTS items_rating ON items(library_id, type, rating_level)');
 if (!userCols.includes('prefs')) db.exec('ALTER TABLE users ADD COLUMN prefs TEXT'); // JSON: playback language preferences
 if (!userCols.includes('library_ids')) db.exec('ALTER TABLE users ADD COLUMN library_ids TEXT'); // JSON array, NULL = all libraries
 
 // Hand-edited metadata wins over scans and online lookups: after any update, re-apply the item's overrides.
 // (SQLite doesn't re-fire a trigger from its own UPDATE, so this can't loop.)
-export const OVERRIDABLE = ['title', 'sort_title', 'year', 'overview', 'genres', 'rating', 'collection', 'poster', 'backdrop'];
+export const OVERRIDABLE = ['title', 'sort_title', 'year', 'overview', 'genres', 'rating', 'collection', 'poster', 'backdrop', 'content_rating'];
 db.exec('DROP TRIGGER IF EXISTS items_overrides');
 db.exec(`CREATE TRIGGER items_overrides AFTER UPDATE ON items WHEN NEW.overrides IS NOT NULL BEGIN
   UPDATE items SET ${OVERRIDABLE.map((c) => `${c} = CASE WHEN json_type(NEW.overrides, '$.${c}') IS NULL THEN ${c} ELSE json_extract(NEW.overrides, '$.${c}') END`).join(', ')}

@@ -18,6 +18,7 @@ A self-hosted media server for your movies, TV shows and music. Point it at fold
 - **Installable app**: "Install" / "Add to Home Screen" on phones and desktops (needs HTTPS, see below)
 - **Now playing** in the Dashboard: who is watching what, on which device, and whether it's direct play or transcoding
 - **Streaming**: direct play with HTTP range requests, remuxing (copy the video, convert audio/container) and full transcoding to H.264/AAC, with optional Intel/AMD (VAAPI) or NVIDIA hardware encoding
+- **Profiles**: several people can share one account and pick *Who's watching?* after signing in. Each profile has its own avatar, optional 4-digit PIN, watch history, Continue watching, favorites, playlists and language settings. **Kids profiles** only see movies and shows up to an age rating you choose
 - **Accounts**: an admin plus as many users as you like, each with their own watch history and "continue watching". Admins can limit a user to certain libraries (for example a kids account that only sees Kids Movies)
 - **Safe with external drives**: if a drive is unplugged when a scan runs, Silo marks the folder offline and keeps its items and watch history instead of deleting them
 - **Small**: Node.js 22, built-in SQLite, ffmpeg. No other dependencies.
@@ -200,6 +201,14 @@ Skip intro appears when a file has chapters named Intro, Opening, Recap or simil
 
 Press 🎤 in the music bar. Silo looks for a `.lrc` or `.txt` file with the same name as the song, then for lyrics embedded in the file's tags. Synced `.lrc` lyrics highlight the current line as the song plays, and clicking a line jumps there.
 
+## Profiles and kids
+
+Open **Profiles** at the bottom of the sidebar (or *Switch profile*), then **Manage profiles** to add up to 8 per account. Each profile keeps its own history, Continue watching, favorites, playlists and language settings. Profiles don't have passwords; anyone signed in to the account can switch between them, so give a profile a 4-digit PIN if it should stay private. Only the account's own (main) profile can add, change or delete profiles. Give the main profile a PIN if you share the account with kids, so they can't switch to it.
+
+A **kids profile** shows movies and shows up to the age rating you pick (All ages, Kids, Teens, Adults). Music isn't filtered. Silo reads ratings from the `<mpaa>` or `<certification>` tag in `.nfo` files (US, UK, German FSK, Canadian, Australian and plain ages like `12` or `16+` are understood), and a show's episodes take the show's rating. Titles with no rating are hidden from kids profiles unless you tick *Also show movies and shows with no rating*. Admins can set or fix a rating with **✎ Edit → Age rating**. You can also limit a profile to some of the account's libraries.
+
+Profiles never have admin rights. To manage the server, switch back to the main profile.
+
 ## Installing it as an app, and casting
 
 Browsers only offer "Install app" / "Add to Home Screen" (and only allow casting from some devices) when the site is served over **HTTPS**. On your home network the easiest way is a reverse proxy with a certificate, such as Nginx Proxy Manager or Caddy (both run fine as Portainer stacks), or Tailscale's `tailscale serve`. Over plain `http://192.168.x.x:8096` everything else still works.
@@ -226,7 +235,7 @@ Library pages are built from a handful of indexed queries no matter how many pos
 
 ## Not in this version yet
 
-Native mobile/TV apps, DLNA, and intro skipping. The API is plain JSON under `/api`, so clients can be added later.
+Native mobile/TV apps and DLNA. The API is plain JSON under `/api`, so clients can be added later.
 
 ## Third-party code
 

@@ -8,6 +8,7 @@ import {
 } from './parse.js';
 import { enrichLibrary } from './metadata.js';
 import { readNfo, nfoFields, clearNfoCache } from './nfo.js';
+import { cleanRating, ratingLevel } from './ratings.js';
 
 /** Library id -> folders that were unreachable at the last scan. */
 export const offlineRoots = new Map();
@@ -274,6 +275,7 @@ export async function scanLibrary(libraryId) {
     offlineRoots.set(lib.id, offline);
   });
   dirCache.clear();
+  refreshRatings(lib);
   console.log(`[scan] ${lib.name}: ${files.length} files, ${added} added, ${updated} updated, ${removed} removed, ${failed} failed`);
 
   try {
@@ -282,6 +284,38 @@ export async function scanLibrary(libraryId) {
     console.warn(`[metadata] ${lib.name}: ${e.message}`);
   }
   return { files: files.length, added, updated, removed, failed, offline };
+}
+
+/**
+ * Age ratings for kids profiles: read from NFOs on every scan (cheap, NFOs are cached), so existing
+ * libraries get them without re-probing media. Seasons and episodes take their show's rating.
+ */
+export function refreshRatings(lib) {
+  if (lib.type === 'music') return;
+  const top = lib.type === 'movies' ? 'movie' : 'series';
+  tx(() => {
+    for (const it of q('SELECT id, path, overrides FROM items WHERE library_id = ? AND type = ?').all(lib.id, top)) {
+      if (!it.path) continue;
+      let candidates;
+      if (top === 'movie') {
+        const dir = path.dirname(it.path);
+        const base = path.basename(it.path, path.extname(it.path));
+        candidates = [path.join(dir, `${base}.nfo`), path.join(dir, 'movie.nfo')];
+      } else candidates = [path.join(it.path, 'tvshow.nfo')];
+      const rating = cleanRating(readNfo(candidates)?.contentRating);
+      q('UPDATE items SET content_rating = ? WHERE id = ?').run(rating, it.id); // hand edits are re-applied by the trigger
+    }
+    for (const it of q('SELECT id, content_rating FROM items WHERE library_id = ? AND type = ?').all(lib.id, top)) {
+      q('UPDATE items SET rating_level = ? WHERE id = ?').run(ratingLevel(it.content_rating), it.id);
+    }
+    if (top === 'series') {
+      for (const t of ['season', 'episode']) {
+        q(`UPDATE items SET content_rating = (SELECT p.content_rating FROM items p WHERE p.id = items.parent_id),
+                            rating_level = (SELECT p.rating_level FROM items p WHERE p.id = items.parent_id)
+           WHERE library_id = ? AND type = ?`).run(lib.id, t);
+      }
+    }
+  });
 }
 
 /** Queue scans so only one runs at a time. */
