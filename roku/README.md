@@ -2,12 +2,14 @@
 
 A Roku app for your Silo server: sign in once, pick who's watching, and browse and play your movies, shows and music on the TV.
 
-- **Sign in without typing a password on the remote.** The TV shows a 6-letter code; open Silo on your phone, go to **Account → Enter a TV code** (or `http://your-server:8096/#/link`) and type it. Username and password sign-in works too.
+- **Sign in without typing a password on the remote.** The TV shows a 6-letter code; open Silo on your phone, go to **Account → Enter a TV code** (or `http://your-server:8096/#/link`) and type it. Username and password sign-in works too (and is the only option in the Channel Store version, as Roku requires).
 - **Profiles.** "Who's watching?" appears when the account has more than one profile. PINs and kids rating limits work the same as on the web.
-- **Home** with your libraries, Continue watching, Next up, Favorites and the newest additions in each library. **Library grids** with sorting (press `*`), **show pages** with seasons, **episode lists** with plots and progress, **artist and album pages**, and **search**.
-- **Playback.** Files the Roku can decode (MP4 and MKV with H.264, HEVC, AAC, AC3/E-AC3, FLAC and so on, checked on your model) play as they are, with instant seeking. Everything else streams through Silo's adaptive HLS. Resume where you left off, watched marks and Continue watching sync with the web app, and the next episode starts on its own after a 10-second countdown.
-- **Subtitles and audio.** Your profile's language preferences pick the tracks. Press `*` while watching to change subtitles or audio. Text subtitles load as WebVTT; Blu-ray and DVD picture subtitles are drawn into the video by the server. Files with chapters named Intro or Recap get a **Skip intro** prompt (press Up).
-- **Music** keeps playing while you browse. Left/Right skip songs, Play/Pause works on every screen.
+- **Home** with your libraries, Continue watching, Next up, Favorites and the newest additions in each library. Press `*` on any card to mark it watched, favorite it, take it off Continue watching or jump to its show. **Library grids** with sorting and Unwatched / Favorites filters (press `*`), **show pages** with seasons, **episode lists** with plots and progress, **artist and album pages**, and **search**.
+- **Seek thumbnails** while fast-forwarding and rewinding, made by the server.
+- **Playback.** Files the Roku can decode (MP4 and MKV with H.264, HEVC, AAC, AC3/E-AC3, FLAC and so on, checked on your model) play as they are, with instant seeking. Everything else streams through Silo's adaptive HLS. Resume where you left off, watched marks and Continue watching sync with the web app. In the last 30 seconds of an episode, press Up to start the next one; otherwise it starts on its own after a 10-second countdown. If videos stutter on Wi-Fi, turn off **Settings → Direct play** and Silo streams everything adaptively.
+- **Subtitles and audio.** Your profile's language preferences pick the tracks. Press Down while watching to change subtitles or audio (`*` opens Roku's own options, including caption style). Subtitles show when the TV's captions are on, or when you pick a track. Text subtitles load as WebVTT; Blu-ray and DVD picture subtitles are drawn into the video by the server. Files with chapters named Intro or Recap get a **Skip intro** prompt (press Up).
+- **Music** keeps playing while you browse (a *Now playing* tile appears on Home). Left/Right skip songs, Play/Pause works on every screen.
+- **Signed out from the web?** The TV notices and goes back to the sign-in screen.
 
 ## What you need
 
@@ -68,20 +70,28 @@ On the TV: **Settings → Sign out of this TV**. From anywhere else: in Silo on 
 | Where | Button | Does |
 | --- | --- | --- |
 | Everywhere | Back | Previous screen |
-| Library | `*` | Sort, and Artists/Albums for music |
+| Home | `*` | Quick actions for the focused card |
+| Home | Back | Exit Silo (asks first) |
+| Library | `*` | Sort, filter (Unwatched, Favorites), and Artists/Albums for music |
 | Episode list | `*` | Episode details |
 | Album | `*` | Shuffle the album |
 | Details | Play | Play or resume |
-| Playing a video | `*` | Subtitles and audio tracks |
-| Playing a video | Up | Skip intro or recap (when shown) |
+| Playing a video | Down | Silo's subtitle and audio menu |
+| Playing a video | `*` | Roku's options (captions on/off and style) |
+| Playing a video | Instant replay | Back 15 seconds |
+| Playing a video | Up | Skip intro or recap, or play the next episode near the end (when shown) |
 | Now playing | Left / Right | Previous / next song |
 | Now playing | `*` | Stop the music |
 | Who's watching | `*` | Sign out of this TV |
 
+## Publishing to the Roku Channel Store
+
+See [STORE.md](STORE.md): signing the package (`./build.sh genkey`, then `./build.sh package`), what to fill in on the Roku Developer Dashboard, and the test server Roku's reviewers need.
+
 ## Limitations
 
-- Sideloaded apps aren't in the Roku Channel Store, and Roku allows one sideloaded app at a time per TV. Publishing to the store needs a Roku developer account and Roku's review.
-- No seek-bar thumbnails yet (Roku needs a special BIF file format).
+- A sideloaded copy isn't the store version, and Roku allows one sideloaded app at a time per TV.
+- Seek-bar thumbnails are made the first time a title plays on a TV (usually within a minute for a movie), so the very first play may not have them.
 - Picture subtitles and files the Roku can't decode use the server's CPU while they play, the same as in a browser.
 - The server address isn't found automatically; you type it once.
 

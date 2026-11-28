@@ -31,6 +31,9 @@
     <Label id="state" translation="[860,720]" width="900" color="0x9CA3AFFF">
       <Font role="font" uri="font:SystemFontFile" size="26" />
     </Label>
+    <Label id="upNext" translation="[860,780]" width="900" color="0x6B7280FF" wrap="false">
+      <Font role="font" uri="font:SystemFontFile" size="26" />
+    </Label>
     <Label translation="[160,900]" width="1600" color="0x6B7280FF" text="Play/Pause: pause or resume  ·  Left/Right: previous/next song  ·  Back: keep listening while you browse  ·  *: stop">
       <Font role="font" uri="font:SystemFontFile" size="24" />
     </Label>

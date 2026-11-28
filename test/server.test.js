@@ -512,6 +512,17 @@ test('TV apps: link with a code, device sessions, profile switching and device p
     assert.equal(pbS.method, 'direct');
   }
 
+  // Seek thumbnails for TVs come as a BIF file.
+  const bif = await fetch(base + `/api/items/${ep.id}/trickplay.bif?` + pbEp.sig);
+  assert.equal(bif.status, 200);
+  const bytes = Buffer.from(await bif.arrayBuffer());
+  assert.deepEqual([...bytes.subarray(0, 4)], [0x89, 0x42, 0x49, 0x46]);
+  const frames = bytes.readUInt32LE(12);
+  assert.ok(frames >= 1);
+  assert.equal(bytes.readUInt32LE(16), 10_000);
+  const firstOffset = bytes.readUInt32LE(68);
+  assert.deepEqual([...bytes.subarray(firstOffset, firstOffset + 2)], [0xff, 0xd8]); // a JPEG
+
   // Signing a device out from the web ends its session.
   const bedroom = (await call('/api/devices')).data.find((d) => d.name === 'Bedroom Roku');
   assert.equal((await samTv(`/api/devices/${bedroom.id}`, { method: 'DELETE' })).status, 200);

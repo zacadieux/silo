@@ -49,6 +49,7 @@ sub onSelect()
         d = CreateObject("roSGNode", "StandardPinPadDialog")
         d.title = "Enter the PIN for " + p.name
         d.buttons = ["OK", "Cancel"]
+        if d.textEditBox <> invalid then d.textEditBox.maxTextLength = 4
         d.observeField("buttonSelected", "onPin")
         m.pinDlg = d
         showDialog(d)

@@ -17,6 +17,7 @@ import {
   sendFile, playbackInfo, keyframeBefore, canCopy, previewFrame, transcodeVideo, transcodeAudio, subtitleFile, imageFor, streamsOf, transcodeStats,
 } from './stream.js';
 import { config } from './config.js';
+import { trickplayFor } from './trickplay.js';
 import { cleanRating, ratingLevel, LEVELS } from './ratings.js';
 
 const PLAYABLE = new Set(['movie', 'episode', 'track']);
@@ -998,6 +999,8 @@ route('GET', '/api/items/:id/playback', async ({ user, params, url }) => {
   const sig = signParams(user.id, item.id);
   // A link anyone holding it can open for the next 12 hours (VLC, cast devices).
   const shareUrl = `${base}/stream?${sig}`;
+  // TV apps show seek thumbnails; start making them so they're ready (they usually are within a minute).
+  if (url.searchParams.has('containers') && item.video_codec && item.duration > 900) trickplayFor(item);
   const burn = burnIndex(item, url.searchParams.get('burn'));
   // Device apps say what they can decode (?containers=mkv,mp4&video=h264,hevc&audioCodecs=aac,ac3), which is often more than a browser.
   const deviceDirect = url.searchParams.has('containers') && deviceCanPlay(item, url.searchParams, Number(url.searchParams.get('audio')) || 0);
@@ -1022,6 +1025,15 @@ route('GET', '/api/items/:id/playback', async ({ user, params, url }) => {
   if (opts.mode) qs.set('mode', opts.mode);
   return { method: copy ? 'remux' : 'transcode', url: `${base}/transcode?${qs}&${sig}`, offset, seekable: false, mime: 'video/mp4', shareUrl };
 });
+
+// Seek-bar thumbnails for TVs (Roku BIF). The first request makes them; players fetch this when playback starts.
+route('GET', '/api/items/:id/trickplay.bif', async ({ user, params, req, res }) => {
+  const item = getItem(params.id, user);
+  if (!item.video_codec) throw httpError(400, 'Not a video');
+  const file = await trickplayFor(item);
+  if (!file) throw httpError(404, 'No thumbnails for this video');
+  sendFile(req, res, file, { type: 'application/octet-stream', cache: 'private, max-age=86400' });
+}, { signable: true });
 
 route('GET', '/api/items/:id/subtitles/:kind/:index', async ({ user, params, req, res }) => {
   const item = getItem(params.id, user);

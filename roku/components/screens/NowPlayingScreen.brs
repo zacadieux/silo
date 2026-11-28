@@ -8,6 +8,7 @@ sub init()
     m.bar = m.top.findNode("bar")
     m.time = m.top.findNode("time")
     m.stateLabel = m.top.findNode("state")
+    m.upNext = m.top.findNode("upNext")
     m.audio.observeField("contentIndex", "showTrack")
     m.audio.observeField("position", "showPosition")
     m.audio.observeField("state", "showState")
@@ -38,6 +39,8 @@ sub showTrack()
     m.album.text = c.album
     m.art.uri = c.hdPosterUrl
     m.blur.uri = c.hdPosterUrl
+    nxt = m.audio.content.getChild(m.audio.contentIndex + 1)
+    if nxt <> invalid then m.upNext.text = "Next: " + nxt.title + "  ·  " + nxt.artist else m.upNext.text = ""
     showPosition()
 end sub
 

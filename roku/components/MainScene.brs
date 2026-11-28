@@ -41,6 +41,7 @@ function topScreen() as dynamic
 end function
 
 sub push(name as string, args as object)
+    if name = "HomeScreen" or name = "ServerScreen" or name = "SignInScreen" or name = "ProfileScreen" then launchComplete()
     prev = topScreen()
     if prev <> invalid then prev.visible = false
     s = CreateObject("roSGNode", name)
@@ -89,7 +90,7 @@ sub onNav(event as object)
         m.global.token = ""
         m.global.me = {}
         regDelete("token")
-        replaceWith("SignInScreen", {})
+        replaceWith("SignInScreen", { message: nav.message })
     else if a = "changeServer"
         stopMusic()
         m.global.token = ""
@@ -146,6 +147,13 @@ sub openLaunchItem()
 end sub
 
 ' ---------- toasts ----------
+
+' Roku certification measures launch time with these beacons.
+sub launchComplete()
+    if m.launchSignaled = true then return
+    m.launchSignaled = true
+    m.top.signalBeacon("AppLaunchComplete")
+end sub
 
 sub showToast(text as string)
     m.toastText.text = text
@@ -260,6 +268,16 @@ sub stopMusic()
     m.lastTrack = -1
 end sub
 
+sub onExitChoice()
+    d = m.top.dialog
+    choice = d.buttonSelected
+    d.close = true
+    if choice = 0
+        stopMusic()
+        m.top.exitApp = true
+    end if
+end sub
+
 sub ignore(event as object)
 end sub
 
@@ -267,6 +285,14 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if not press then return false
     if key = "back" and m.stack.getChildCount() > 1
         pop()
+        return true
+    end if
+    if key = "back" and topScreen() <> invalid and topScreen().subtype() = "HomeScreen"
+        d = CreateObject("roSGNode", "StandardMessageDialog")
+        d.title = "Exit Silo?"
+        d.buttons = ["Exit", "Cancel"]
+        d.observeField("buttonSelected", "onExitChoice")
+        m.top.dialog = d
         return true
     end if
     if key = "play" and m.audio.content <> invalid

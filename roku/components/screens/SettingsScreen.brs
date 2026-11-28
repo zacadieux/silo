@@ -8,6 +8,9 @@ sub onRestore()
     prof = m.global.me
     m.items = []
     if prof.profileCount > 1 then m.items.push(["Switch profile", "profiles"])
+    direct = "On"
+    if regRead("directPlay") = "off" then direct = "Off"
+    m.items.push(["Direct play: " + direct, "direct"])
     m.items.push(["Sign out of this TV", "signout"])
     m.items.push(["Change server", "server"])
     root = CreateObject("roSGNode", "ContentNode")
@@ -20,13 +23,23 @@ sub onRestore()
     if prof.isProfile = true then who = who + " (profile)"
     if prof.kid = true then who = who + ", kids limits on"
     nl = Chr(10)
-    m.info.text = "Signed in as: " + who + nl + "Server: " + m.global.server + nl + "This TV: " + m.global.deviceName + nl + "App version: " + m.global.version + nl + nl + "Manage the TVs signed in to your account in Silo on the web, under Account > TVs and devices. Audio and subtitle languages follow the profile's playback settings there too."
+    m.info.text = "Signed in as: " + who + nl + "Server: " + m.global.server + nl + "This TV: " + m.global.deviceName + nl + "App version: " + m.global.version + nl + nl + "Direct play sends files the TV can decode straight to it, with instant seeking. Turn it off if videos stutter on Wi-Fi; Silo then converts them to an adaptive stream." + nl + nl + "Manage the TVs signed in to your account in Silo on the web, under Account > TVs and devices. Audio and subtitle languages follow the profile's playback settings there too."
     m.list.setFocus(true)
+end sub
+
+sub onRestoreKeepFocus()
+    f = m.list.itemFocused
+    onRestore()
+    if f >= 0 then m.list.jumpToItem = f
 end sub
 
 sub onPick()
     a = m.items[m.list.itemSelected][1]
-    if a = "profiles"
+    if a = "direct"
+        if regRead("directPlay") = "off" then regDelete("directPlay") else regWrite("directPlay", "off")
+        if regRead("directPlay") = "off" then toast("Videos will stream through the server (smoother on weak Wi-Fi)") else toast("Videos the TV can play will play directly")
+        onRestoreKeepFocus()
+    else if a = "profiles"
         navigate("replace", { screen: "ProfileScreen" })
     else if a = "signout"
         m.dlg = messageDialog("Sign out of this TV?", ["You'll need to sign in again to use Silo here."], ["Sign out", "Cancel"], "onSignOut")

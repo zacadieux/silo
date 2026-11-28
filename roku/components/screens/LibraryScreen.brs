@@ -8,6 +8,7 @@ sub init()
     m.sorts = [["title", "A to Z"], ["added", "Recently added"], ["year", "Newest first"], ["rating", "Top rated"], ["random", "Shuffle"]]
     m.sortIndex = 0
     m.view = ""
+    m.filter = ""
     m.started = false
     m.top.observeField("args", "onArgs")
 end sub
@@ -61,12 +62,17 @@ sub updateInfo()
     end if
     count = ""
     if m.total >= 0 then count = m.total.ToStr() + " titles  ·  "
-    m.info.text = what + count + "Sorted: " + m.sorts[m.sortIndex][1] + "  ·  Press * for options"
+    shown = ""
+    if m.filter = "unwatched" then shown = "Unwatched only  ·  "
+    if m.filter = "favorites" then shown = "Favorites only  ·  "
+    m.info.text = what + count + shown + "Sorted: " + m.sorts[m.sortIndex][1] + "  ·  Press * for options"
 end sub
 
 function query(offset as integer, limit as integer) as string
     q = "/api/libraries/" + toStr(m.lib.id) + "/items?limit=" + limit.ToStr() + "&offset=" + offset.ToStr() + "&sort=" + m.sorts[m.sortIndex][0]
     if m.view <> "" then q = q + "&type=" + m.view
+    if m.filter = "unwatched" then q = q + "&watched=unwatched"
+    if m.filter = "favorites" then q = q + "&favorites=1"
     return q
 end function
 
@@ -92,6 +98,7 @@ sub onPage(event as object)
         m.root.appendChild(cardNode(it, sh))
     end for
     m.empty.visible = m.total = 0
+    if m.filter <> "" then m.empty.text = "Nothing matches. Press * to change the filter." else m.empty.text = "Nothing in this library yet."
     updateInfo()
 end sub
 
@@ -140,9 +147,16 @@ function onKeyEvent(key as string, press as boolean) as boolean
         for each s in m.sorts
             buttons.push("Sort: " + s[1])
         end for
+        m.optExtra = []
         if m.lib.type = "music"
             if m.view = "album" then buttons.push("Show artists") else buttons.push("Show albums")
+            m.optExtra.push("view")
+        else
+            if m.filter = "unwatched" then buttons.push("Show watched too") else buttons.push("Unwatched only")
+            m.optExtra.push("unwatched")
         end if
+        if m.filter = "favorites" then buttons.push("Show all, not just favorites") else buttons.push("Favorites only")
+        m.optExtra.push("favorites")
         m.optDlg = messageDialog(m.lib.name, ["Choose how to list this library."], buttons, "onOption")
         return true
     end if
@@ -155,7 +169,14 @@ sub onOption()
     if i < m.sorts.count()
         m.sortIndex = i
     else
-        if m.view = "album" then m.view = "artist" else m.view = "album"
+        extra = m.optExtra[i - m.sorts.count()]
+        if extra = "view"
+            if m.view = "album" then m.view = "artist" else m.view = "album"
+        else if extra = "unwatched"
+            if m.filter = "unwatched" then m.filter = "" else m.filter = "unwatched"
+        else if extra = "favorites"
+            if m.filter = "favorites" then m.filter = "" else m.filter = "favorites"
+        end if
     end if
     reload()
     m.grid.jumpToItem = 0

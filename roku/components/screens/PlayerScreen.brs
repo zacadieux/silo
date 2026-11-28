@@ -33,6 +33,7 @@ end sub
 ' ---------- starting playback ----------
 
 sub start(id as dynamic, startAt as float)
+    m.exiting = false
     m.id = toStr(id)
     m.startAt = startAt
     m.item = invalid
@@ -73,10 +74,13 @@ end sub
 
 sub onChapters(event as object)
     r = event.getData()
-    if r.ok and r.data <> invalid then m.chapters = r.data else m.chapters = []
+    ' The server answers { chapters: [...] }.
+    if r.ok and r.data <> invalid and r.data.chapters <> invalid then m.chapters = r.data.chapters else m.chapters = []
 end sub
 
 sub requestPlayback(mode as string)
+    ' Settings > Direct play: Off sends everything through the server's adaptive stream (helps on weak Wi-Fi).
+    if mode = "auto" and regRead("directPlay") = "off" then mode = "hls"
     q = m.global.caps + "&s=" + m.session + "&audio=" + m.audioIndex.ToStr() + "&mode=" + mode
     if m.sub <> invalid and m.sub.kind = "burn" then q = q + "&burn=" + toStr(m.sub.index)
     m.pbReq = api("GET", "/api/items/" + m.id + "/playback?" + q, invalid, "onPlayback")
@@ -123,24 +127,33 @@ sub onPlayback(event as object)
         end for
     end if
     c.subtitleTracks = tracks
+    ' Seek-bar thumbnails (BIF), made by the server the first time a title plays on a TV.
+    if num(it.duration) > 60
+        bif = m.global.server + "/api/items/" + m.id + "/trickplay.bif?" + pb.sig
+        c.SDBifUrl = bif
+        c.HDBifUrl = bif
+        c.FHDBifUrl = bif
+    end if
 
     m.video.content = c
-    applySubtitle()
+    applySubtitle(false)
     m.video.control = "play"
     m.video.setFocus(true)
 end sub
 
-sub applySubtitle()
+' Pick the profile's subtitle track. Whether captions show follows the TV's caption setting (Roku rule 4.8),
+' except when someone picks subtitles in the menu, which turns captions on or off like Roku's own menu does.
+sub applySubtitle(chosen as boolean)
     s = m.sub
     if s <> invalid and s.kind <> "burn"
         url = m.subUrls[s.kind + toStr(s.index)]
         if url <> invalid
             m.video.subtitleTrack = url
-            m.video.globalCaptionMode = "On"
+            if chosen then m.video.globalCaptionMode = "On"
             return
         end if
     end if
-    m.video.globalCaptionMode = "Off"
+    if chosen then m.video.globalCaptionMode = "Off"
 end sub
 
 function subLabel(s as object) as string
@@ -169,6 +182,10 @@ sub onState()
         m.loading.visible = false
         m.reportTimer.control = "start"
         if m.pendingAudio <> invalid then applyDirectAudio()
+        if m.hinted <> true
+            m.hinted = true
+            toast("Press DOWN for audio and subtitles")
+        end if
         report("playing")
     else if st = "paused"
         report("paused")
@@ -197,9 +214,19 @@ sub onPosition()
     for each c in m.chapters
         if c.skip <> invalid and at >= c.start and at < c["end"] - 2 then ch = c
     end for
+    ' Near the end of an episode, offer the next one (credits often run long).
+    if ch = invalid and m.item <> invalid and m.item["next"] <> invalid and num(m.item.duration) > 120 and at > num(m.item.duration) - 30
+        ch = { skip: "next", start: at, "end": num(m.item.duration) }
+    end if
     if ch <> invalid
         m.skipChapter = ch
-        if ch.skip = "recap" then m.skipText.text = "Press UP to skip recap" else m.skipText.text = "Press UP to skip intro"
+        if ch.skip = "recap"
+            m.skipText.text = "Press UP to skip recap"
+        else if ch.skip = "next"
+            m.skipText.text = "Press UP for next episode"
+        else
+            m.skipText.text = "Press UP to skip intro"
+        end if
         m.skip.visible = true
     else if m.skip.visible
         m.skip.visible = false
@@ -354,7 +381,7 @@ sub onMenuPick()
         if wasBurn or isBurn
             restartHere()
         else
-            applySubtitle()
+            applySubtitle(true)
         end if
     else if a.action = "audio"
         m.audioIndex = a.value
@@ -408,8 +435,24 @@ function onKeyEvent(key as string, press as boolean) as boolean
     if key = "back"
         leave()
         return true
-    else if key = "options"
+    else if key = "replay"
+        ' Instant replay: back 15 seconds (Roku asks for 10 to 25).
+        back = m.video.position - 15
+        if back < 0 then back = 0
+        m.video.seek = back
+        return true
+    else if key = "down"
+        ' Roku keeps * for its own options during playback (rule 4.4); Silo's audio and subtitle menu is on Down.
         openMenu()
+        return true
+    else if key = "up" and m.skip.visible and m.skipChapter <> invalid and m.skipChapter.skip = "next"
+        m.skip.visible = false
+        m.exiting = true
+        report("stopped")
+        api("POST", "/api/items/" + m.id + "/progress", { position: num(m.item.duration), state: "stopped", method: m.pb.method, client: m.global.deviceName }, "ignore")
+        stopServerJob()
+        m.nextItem = m.item["next"]
+        playNext()
         return true
     else if key = "up" and m.skip.visible and m.skipChapter <> invalid
         m.video.seek = m.skipChapter["end"]

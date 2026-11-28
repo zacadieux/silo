@@ -47,6 +47,10 @@ sub runRequest()
         result.status = code
         result.data = data
         result.ok = code >= 200 and code < 300
+        ' The TV was signed out (from the web, or the session ended): go back to sign-in.
+        if code = 401 and token <> invalid and token <> "" and Left(m.top.path, 11) <> "/api/login" and Left(m.top.path, 15) <> "/api/profiles/"
+            m.global.nav = { action: "signOut", message: "This TV was signed out. Please sign in again." }
+        end if
         if not result.ok
             if code < 0
                 result.error = "Can't reach the server (" + msg.GetFailureReason() + ")"

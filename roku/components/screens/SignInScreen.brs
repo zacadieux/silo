@@ -7,12 +7,19 @@ sub init()
     m.err = m.top.findNode("error")
     m.poll = m.top.findNode("poll")
     m.top.findNode("server").text = "Server: " + m.global.server
-    m.buttons.buttons = ["Sign in with password", "Get a new code", "Change server"]
+    #if STORE
+        ' Channel Store rule 2.2: sign-in must happen on the TV, so store builds have no code linking.
+        m.buttons.buttons = ["Sign in", "Change server"]
+        m.storeBuild = true
+    #else
+        m.buttons.buttons = ["Sign in with password", "Get a new code", "Change server"]
+        m.storeBuild = false
+    #end if
     m.buttons.observeField("buttonSelected", "onButton")
     m.poll.observeField("fire", "onPoll")
     m.pair = invalid
     m.top.observeField("visible", "onVisible")
-    requestCode()
+    if not m.storeBuild then requestCode()
 end sub
 
 sub onRestore()
@@ -28,7 +35,7 @@ sub onButton()
     i = m.buttons.buttonSelected
     if i = 0
         m.dlg = keyboardDialog("Username", "", "onUser")
-    else if i = 1
+    else if i = 1 and not m.storeBuild
         requestCode()
     else
         m.poll.control = "stop"

@@ -3,6 +3,7 @@
 <component name="MainScene" extends="Scene">
   <interface>
     <field id="launchArgs" type="assocarray" onChange="onLaunchArgs" />
+    <field id="exitApp" type="boolean" alwaysNotify="true" />
   </interface>
   <script type="text/brightscript" uri="pkg:/components/common/utils.brs" />
   <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />

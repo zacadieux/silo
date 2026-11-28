@@ -15,7 +15,7 @@ A self-hosted media server for your movies, TV shows and music. Point it at fold
 - **Playlists** of songs, episodes and movies, and **movie collections** from `.nfo` sets
 - **New files show up on their own**: Silo watches your library folders and scans about 20 seconds after something changes
 - **Cast** to Chromecast (Chrome, Android) or AirPlay (Safari, iPhone), and **copy a stream link** for VLC or any other player
-- **Roku app** in [`roku/`](roku/README.md): sign in with a code from your phone, pick a profile, browse Home, libraries, shows and music, and play with resume, subtitles, audio tracks, Skip intro and Up next. Files the Roku can decode play as they are; the rest stream through adaptive HLS. Install it with Roku's free developer mode
+- **Roku app** in [`roku/`](roku/README.md): sign in with a code from your phone, pick a profile, browse Home, libraries, shows and music, and play with resume, subtitles, audio tracks, Skip intro, seek thumbnails and Up next. Files the Roku can decode play as they are; the rest stream through adaptive HLS. Install it with Roku's free developer mode
 - **Installable app**: "Install" / "Add to Home Screen" on phones and desktops (needs HTTPS, see below)
 - **Now playing** in the Dashboard: who is watching what, on which device, and whether it's direct play or transcoding
 - **Streaming**: direct play with HTTP range requests, remuxing (copy the video, convert audio/container) and full transcoding to H.264/AAC, with optional Intel/AMD (VAAPI) or NVIDIA hardware encoding
@@ -227,7 +227,7 @@ In the player, tap once to show or hide the controls, and double-tap the left or
 
 ## Watching on a Roku
 
-The Roku app lives in [`roku/`](roku/README.md), with step-by-step install instructions. In short: turn on developer mode on the Roku (Home ×3, Up ×2, Right, Left, Right, Left, Right), open the Roku's address in a browser, upload `silo-roku.zip`, then type your server's address on the TV and enter the code it shows under **Account → Enter a TV code**. TVs signed in to your account are listed under **Account → TVs and devices**, where you can sign one out.
+The Roku app lives in [`roku/`](roku/README.md), with step-by-step install instructions. In short: turn on developer mode on the Roku (Home ×3, Up ×2, Right, Left, Right, Left, Right), open the Roku's address in a browser, upload `silo-roku.zip`, then type your server's address on the TV and enter the code it shows under **Account → Enter a TV code**. TVs signed in to your account are listed under **Account → TVs and devices**, where you can sign one out. Seek thumbnails for TVs (Roku BIF files) are made the first time a title plays on a TV, in a fast keyframe-only pass, and kept in `/config/cache/trickplay`. [roku/STORE.md](roku/STORE.md) covers publishing to the Roku Channel Store.
 
 ## Performance
 
