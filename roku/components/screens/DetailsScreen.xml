@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A movie, episode, show or artist: artwork, plot and actions. Shows list their seasons, artists their albums. -->
+<component name="DetailsScreen" extends="Group">
+  <interface>
+    <field id="args" type="assocarray" />
+    <field id="restore" type="boolean" alwaysNotify="true" onChange="onRestore" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/common/utils.brs" />
+  <script type="text/brightscript" uri="pkg:/components/screens/DetailsScreen.brs" />
+  <children>
+    <Poster id="backdrop" width="1920" height="1080" loadDisplayMode="scaleToZoom" opacity="0.35" />
+    <Poster uri="pkg:/images/fade_left.png" width="1300" height="1080" />
+    <Poster uri="pkg:/images/fade_bottom.png" width="1920" height="500" translation="[0,580]" />
+    <Rectangle id="posterBg" translation="[100,120]" width="340" height="510" color="0x23262DFF" />
+    <Poster id="poster" translation="[100,120]" width="340" height="510" loadDisplayMode="scaleToZoom" />
+    <Label id="kicker" translation="[500,120]" width="1320" color="0xF2A93BFF" wrap="false">
+      <Font role="font" uri="font:MediumSystemFontFile" size="30" />
+    </Label>
+    <Label id="title" translation="[500,160]" width="1320" wrap="true" maxLines="2" color="0xF3F4F6FF">
+      <Font role="font" uri="font:BoldSystemFontFile" size="62" />
+    </Label>
+    <Label id="meta" width="1320" color="0xC9CDD3FF" wrap="false">
+      <Font role="font" uri="font:MediumSystemFontFile" size="28" />
+    </Label>
+    <Label id="genres" width="1320" color="0x9CA3AFFF" wrap="false">
+      <Font role="font" uri="font:SystemFontFile" size="26" />
+    </Label>
+    <Label id="overview" width="1320" wrap="true" maxLines="5" lineSpacing="6" color="0xE5E7EBFF">
+      <Font role="font" uri="font:SystemFontFile" size="28" />
+    </Label>
+    <ButtonGroup id="buttons" layoutDirection="horiz" itemSpacings="[20]" minWidth="240" />
+    <RowList id="children" translation="[100,690]" itemComponentName="PosterItem" numRows="1" itemSize="[1820,390]"
+      rowItemSize="[[180,330]]" rowItemSpacing="[[28,0]]" showRowLabel="[true]" rowLabelOffset="[[0,10]]" rowLabelColor="0xF3F4F6FF"
+      drawFocusFeedback="false" rowFocusAnimationStyle="floatingFocus" visible="false" />
+  </children>
+</component>

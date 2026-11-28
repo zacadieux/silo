@@ -637,11 +637,32 @@ async function accountView() {
     <label class="field">Show subtitles<select name="subtitleMode">${modes.map(([v, l]) => `<option value="${v}" ${v === (prefs.subtitleMode || 'forced') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <p class="muted small" style="margin-top:0">The player picks these tracks when a video starts. You can still change them while watching.</p>
     <button class="btn primary">Save</button></form></div>
+  <div class="panel" style="max-width:420px;margin-bottom:18px">
+    <h3 style="margin-top:0">TVs and devices</h3>
+    <p class="muted small" style="margin-top:0">Using the Silo app on a Roku? Open it on the TV, and type the code it shows here.</p>
+    <a class="btn sm" href="#/link">Enter a TV code</a>
+    <div id="device-list" class="device-list" style="margin-top:12px"></div></div>
   ${me.isProfile ? '' : `<div class="panel" style="max-width:420px"><form id="pw-form">
     <h3 style="margin-top:0">Change password</h3>
     <label class="field">Current password<input type="password" name="current" required autocomplete="current-password"></label>
     <label class="field">New password<input type="password" name="password" required autocomplete="new-password"></label>
     <button class="btn primary">Save</button></form></div>`}`;
+  const ago = (t) => {
+    const m = Math.round((Date.now() - t) / 60_000);
+    return m < 2 ? 'just now' : m < 60 ? `${m} minutes ago` : m < 48 * 60 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`;
+  };
+  const loadDevices = async () => {
+    const list = await api('/api/devices');
+    $('#device-list').innerHTML = list.length ? list.map((d) => `<div class="row device"><div style="flex:1"><div>${esc(d.name)}</div>
+      <div class="muted small">${esc(d.profile)} · used ${ago(d.lastSeen || d.signedInAt)}</div></div>
+      <button class="btn sm ghost" data-signout="${d.id}">Sign out</button></div>`).join('') : '<div class="muted small">No TVs are signed in.</div>';
+  };
+  loadDevices().catch(() => {});
+  $('#device-list').onclick = async (e) => {
+    const b = e.target.closest('[data-signout]');
+    if (!b) return;
+    try { await api(`/api/devices/${b.dataset.signout}`, { method: 'DELETE' }); toast('Signed out of that device'); loadDevices(); } catch (err) { toast(err.message, true); }
+  };
   $('#prefs-form').onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -656,6 +677,25 @@ async function accountView() {
       await api('/api/me/password', { method: 'PUT', body: { current: f.get('current'), password: f.get('password') } });
       toast('Password changed');
       e.target.reset();
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
+// Link a TV: the TV shows a 6-letter code, the person types it here while signed in.
+function linkView(params) {
+  view().innerHTML = `<h1>Link a TV</h1>
+  <div class="panel" style="max-width:420px"><form id="link-form">
+    <p class="muted" style="margin-top:0">Open Silo on your TV. Type the 6-letter code it shows. The TV will be signed in as <b>${esc(state.me.displayName)}</b>.</p>
+    <label class="field">Code<input name="code" required maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false"
+      style="font-size:28px;letter-spacing:6px;text-transform:uppercase;text-align:center" value="${esc(params.get('code') || '')}"></label>
+    <button class="btn primary">Link TV</button></form></div>`;
+  const input = $('#link-form [name=code]');
+  input.focus();
+  $('#link-form').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api('/api/devices/link', { method: 'POST', body: { code: input.value } });
+      view().innerHTML = `<h1>Link a TV</h1><div class="panel" style="max-width:420px"><p style="margin-top:0"><b>${esc(r.device)}</b> is signed in. You can put your phone down and pick up the remote.</p><a class="btn" href="#/account">Done</a></div>`;
     } catch (err) { toast(err.message, true); }
   };
 }
@@ -710,6 +750,7 @@ async function router() {
     else if (seg[0] === 'item') await itemView(seg[1]);
     else if (seg[0] === 'search') await searchView(params);
     else if (seg[0] === 'account') await accountView();
+    else if (seg[0] === 'link') linkView(params);
     else if (seg[0] === 'playlists') await playlistsView(view());
     else if (seg[0] === 'favorites') await favoritesView();
     else if (seg[0] === 'history') await historyView();

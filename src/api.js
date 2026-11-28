@@ -220,7 +220,7 @@ export function matchRoute(method, pathname) {
 
 // --- auth / setup
 
-route('GET', '/api/status', () => ({ name: 'Silo', version: '0.8.0', setupRequired: userCount() === 0 }), { auth: false });
+route('GET', '/api/status', () => ({ name: 'Silo', version: '0.9.0', setupRequired: userCount() === 0, pairing: true }), { auth: false });
 
 route('POST', '/api/setup', ({ body, req, res }) => {
   if (userCount() > 0) throw httpError(403, 'Setup is already complete');
@@ -269,8 +269,9 @@ route('POST', '/api/login', async ({ body, req, res }) => {
     throw httpError(401, 'Wrong username or password');
   }
   loginFailures.delete(ip);
-  const token = createProfileSession(u.id, u.id);
-  res.setHeader('Set-Cookie', sessionCookie(token, req));
+  // TV apps send a device name and keep the token; browsers get the cookie.
+  const token = createProfileSession(u.id, u.id, body.device || null);
+  if (!body.device) res.setHeader('Set-Cookie', sessionCookie(token, req));
   const profiles = q('SELECT COUNT(*) AS n FROM users WHERE parent_id = ?').get(u.id).n;
   return { ok: true, token, profiles };
 }, { auth: false });
@@ -436,10 +437,74 @@ route('POST', '/api/profiles/:id/select', async ({ params, body, user, req, res 
     }
     loginFailures.delete(key);
   }
-  const token = createProfileSession(row.id, user.accountId);
+  const token = createProfileSession(row.id, user.accountId, user.device);
   destroySession(user.token);
-  res.setHeader('Set-Cookie', sessionCookie(token, req));
+  if (!user.device) res.setHeader('Set-Cookie', sessionCookie(token, req));
   return { ok: true, token, profile: profileOut(row, { id: row.id }) };
+});
+
+// --- devices: TVs sign in with a short code typed into the web app, and show up in Account > Devices
+
+const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I
+const PAIR_TTL = 10 * 60_000;
+const pairings = new Map(); // code -> { secret, device, created, token, profiles }
+function prunePairings() {
+  const now = Date.now();
+  for (const [k, v] of pairings) if (now - v.created > PAIR_TTL) pairings.delete(k);
+}
+
+// The TV asks for a code and shows it; it then polls with the secret until someone links it.
+route('POST', '/api/devices/pair', ({ body }) => {
+  prunePairings();
+  if (pairings.size > 500) throw httpError(429, 'Too many devices are waiting to be linked. Try again in a few minutes.');
+  let code;
+  do code = Array.from(crypto.randomBytes(6), (b) => PAIR_ALPHABET[b % PAIR_ALPHABET.length]).join('');
+  while (pairings.has(code));
+  const secret = crypto.randomBytes(24).toString('base64url');
+  const device = String(body.device || 'TV').slice(0, 60);
+  pairings.set(code, { secret, device, created: Date.now(), token: null });
+  return { code, secret, expiresIn: PAIR_TTL / 1000, interval: 3 };
+}, { auth: false });
+
+route('POST', '/api/devices/pair/poll', ({ body }) => {
+  prunePairings();
+  const p = pairings.get(String(body.code || '').toUpperCase());
+  const ok = p && Buffer.from(String(body.secret || '')).length === Buffer.from(p.secret).length
+    && crypto.timingSafeEqual(Buffer.from(String(body.secret || '')), Buffer.from(p.secret));
+  if (!ok) throw httpError(404, 'This code has expired. Get a new one.');
+  if (!p.token) return { status: 'pending' };
+  pairings.delete(String(body.code).toUpperCase());
+  return { status: 'linked', token: p.token, profiles: p.profiles };
+}, { auth: false });
+
+// Someone signed in on the web types the TV's code. The TV gets a session for that same person.
+route('POST', '/api/devices/link', async ({ body, user, req }) => {
+  prunePairings();
+  const key = `link:${clientIp(req)}`;
+  checkLockout(key, 'codes');
+  const code = String(body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const p = pairings.get(code);
+  if (!p || p.token) {
+    await noteFailure(key);
+    throw httpError(404, 'That code isn’t right or has expired. Check the TV and try again.');
+  }
+  loginFailures.delete(key);
+  p.token = createProfileSession(user.id, user.accountId, p.device);
+  p.profiles = q('SELECT COUNT(*) AS n FROM users WHERE parent_id = ?').get(user.accountId).n;
+  return { ok: true, device: p.device };
+});
+
+route('GET', '/api/devices', ({ user }) => q(`SELECT s.rowid AS id, s.device, s.created_at, s.last_seen, s.token, u.display_name, u.username
+    FROM sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.device IS NOT NULL AND s.expires_at > ? AND (s.account_id = ? OR s.user_id = ?) ORDER BY s.last_seen DESC`)
+  .all(Date.now(), user.accountId, user.accountId).map((r) => ({
+    id: r.id, name: r.device, profile: r.display_name || r.username, signedInAt: r.created_at, lastSeen: r.last_seen, current: r.token === user.token,
+  })));
+
+route('DELETE', '/api/devices/:id', ({ params, user }) => {
+  const r = q('DELETE FROM sessions WHERE rowid = ? AND device IS NOT NULL AND (account_id = ? OR user_id = ?)').run(Number(params.id), user.accountId, user.accountId);
+  if (!r.changes) throw httpError(404, 'Device not found');
+  return { ok: true };
 });
 
 // --- favorites
@@ -602,8 +667,10 @@ route('GET', '/api/items/:id', ({ params, user }) => {
   out.ancestors = ancestors(item).map((a) => ({ id: a.id, type: a.type, title: a.title }));
   out.library = (() => { const l = q('SELECT id, name, type FROM libraries WHERE id = ?').get(item.library_id); return l && { ...l }; })();
   if (!PLAYABLE.has(item.type)) {
-    out.children = q(`SELECT * FROM items WHERE parent_id = ?${ratingSql(user)} ORDER BY ${childOrder(item.type)}`).all(item.id);
-    out.children = serializeMany(out.children, user);
+    const rows = q(`SELECT * FROM items WHERE parent_id = ?${ratingSql(user)} ORDER BY ${childOrder(item.type)}`).all(item.id);
+    out.children = serializeMany(rows, user);
+    // Episode lists on TVs show each plot.
+    if (item.type === 'season') rows.forEach((r, i) => { out.children[i].overview = r.overview || null; });
   }
   if (item.type === 'episode') {
     const n = nextEpisode(item, user);
@@ -652,12 +719,13 @@ route('POST', '/api/items/:id/progress', ({ params, body, user, req }) => {
 // ---------- now playing ----------
 const activity = new Map(); // `${userId}:${client}` -> entry
 function clientName(ua = '') {
+  if (/roku/i.test(ua)) return 'Roku';
   const os = /iphone|ipad/i.test(ua) ? 'iOS' : /android/i.test(ua) ? 'Android' : /mac os/i.test(ua) ? 'macOS' : /windows/i.test(ua) ? 'Windows' : /linux|cros/i.test(ua) ? 'Linux' : '';
   const br = /edg\//i.test(ua) ? 'Edge' : /firefox/i.test(ua) ? 'Firefox' : /chrome|crios/i.test(ua) ? 'Chrome' : /safari/i.test(ua) ? 'Safari' : 'Browser';
   return os ? `${br} on ${os}` : br;
 }
 function noteActivity(user, item, pos, body, req) {
-  const client = clientName(req.headers['user-agent']);
+  const client = user.device || clientName(req.headers['user-agent']);
   const key = `${user.id}:${String(body.client || client)}`;
   if (body.state === 'stopped') { activity.delete(key); return; }
   activity.set(key, {
@@ -898,6 +966,27 @@ route('POST', '/api/hls/stop', ({ user, body }) => {
   return { ok: true };
 });
 
+const list = (v) => String(v || '').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean);
+/** Short container name of a file: mkv, mp4, webm, avi, mp3, flac ... */
+function containerOf(item) {
+  const fmt = String(item.container || '');
+  if (/matroska/.test(fmt)) return /webm/.test(fmt) && path.extname(item.path).toLowerCase() === '.webm' ? 'webm' : 'mkv';
+  if (/mov|mp4/.test(fmt)) return 'mp4';
+  return path.extname(item.path || '').slice(1).toLowerCase() || fmt.split(',')[0];
+}
+/** Whether a device that decodes the listed containers and codecs can play the file as it is. */
+function deviceCanPlay(item, sp, audioIndex = 0) {
+  const s = streamsOf(item);
+  if (!list(sp.get('containers')).includes(containerOf(item))) return false;
+  if (item.type === 'track') return list(sp.get('audioCodecs')).includes(String(item.audio_codec || '').toLowerCase());
+  if (!list(sp.get('video')).includes(String(item.video_codec || '').toLowerCase())) return false;
+  const tenBit = s.video?.pixFmt && /10|12/.test(s.video.pixFmt);
+  if (tenBit && !list(sp.get('video')).includes(`${item.video_codec}-10bit`)) return false;
+  if (item.height && Number(sp.get('maxHeight')) && item.height > Number(sp.get('maxHeight')) * 1.05) return false;
+  const a = (s.audio || [])[audioIndex];
+  return !a || list(sp.get('audioCodecs')).includes(String(a.codec || '').toLowerCase());
+}
+
 // Tells the player which URL to load for a given start time and how far into the file it begins.
 route('GET', '/api/items/:id/playback', async ({ user, params, url }) => {
   const item = getItem(params.id, user);
@@ -910,13 +999,16 @@ route('GET', '/api/items/:id/playback', async ({ user, params, url }) => {
   // A link anyone holding it can open for the next 12 hours (VLC, cast devices).
   const shareUrl = `${base}/stream?${sig}`;
   const burn = burnIndex(item, url.searchParams.get('burn'));
-  if (burn === null && (mode === 'direct' || (mode === 'auto' && info.mode === 'direct'))) {
-    return { method: 'direct', url: `${base}/stream?${sig}`, offset: 0, seekable: true, mime: info.mime, shareUrl };
+  // Device apps say what they can decode (?containers=mkv,mp4&video=h264,hevc&audioCodecs=aac,ac3), which is often more than a browser.
+  const deviceDirect = url.searchParams.has('containers') && deviceCanPlay(item, url.searchParams, Number(url.searchParams.get('audio')) || 0);
+  if (burn === null && (mode === 'direct' || (mode === 'auto' && (url.searchParams.has('containers') ? deviceDirect : info.mode === 'direct')))) {
+    return { method: 'direct', url: `${base}/stream?${sig}`, offset: 0, seekable: true, mime: info.mime, container: containerOf(item), shareUrl, sig };
   }
-  if (mode === 'hls' && item.video_codec) {
+  // Device apps get adaptive streaming whenever the file can't be played as it is.
+  if ((mode === 'hls' || (mode === 'auto' && url.searchParams.has('containers'))) && item.video_codec) {
     const qs = new URLSearchParams({ s: String(url.searchParams.get('s') || 'default') });
     for (const k of ['audio', 'burn']) if (url.searchParams.get(k)) qs.set(k, url.searchParams.get(k));
-    return { method: 'hls', url: `${base}/hls/master.m3u8?${qs}&${sig}`, offset: 0, seekable: true, mime: 'application/vnd.apple.mpegurl', shareUrl };
+    return { method: 'hls', url: `${base}/hls/master.m3u8?${qs}&${sig}`, offset: 0, seekable: true, mime: 'application/vnd.apple.mpegurl', shareUrl, sig };
   }
   if (item.type === 'track') {
     return { method: 'transcode', url: `${base}/transcode?start=${start}&${sig}`, offset: start, seekable: false, mime: 'audio/mpeg', shareUrl };

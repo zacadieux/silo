@@ -15,6 +15,7 @@ A self-hosted media server for your movies, TV shows and music. Point it at fold
 - **Playlists** of songs, episodes and movies, and **movie collections** from `.nfo` sets
 - **New files show up on their own**: Silo watches your library folders and scans about 20 seconds after something changes
 - **Cast** to Chromecast (Chrome, Android) or AirPlay (Safari, iPhone), and **copy a stream link** for VLC or any other player
+- **Roku app** in [`roku/`](roku/README.md): sign in with a code from your phone, pick a profile, browse Home, libraries, shows and music, and play with resume, subtitles, audio tracks, Skip intro and Up next. Files the Roku can decode play as they are; the rest stream through adaptive HLS. Install it with Roku's free developer mode
 - **Installable app**: "Install" / "Add to Home Screen" on phones and desktops (needs HTTPS, see below)
 - **Now playing** in the Dashboard: who is watching what, on which device, and whether it's direct play or transcoding
 - **Streaming**: direct play with HTTP range requests, remuxing (copy the video, convert audio/container) and full transcoding to H.264/AAC, with optional Intel/AMD (VAAPI) or NVIDIA hardware encoding
@@ -139,6 +140,7 @@ All settings are environment variables:
 | `SILO_WATCH` | on | `0` turns off folder watching (periodic scans still run) |
 | `SILO_WATCH_DELAY_SECONDS` | `20` | Wait this long after the last change before scanning, so big copies finish first |
 | `SILO_SESSION_DAYS` | `30` | How long sign-ins last |
+| `SILO_DEVICE_DAYS` | `365` | How long a TV (Roku app) stays signed in since it was last used |
 | `SILO_TRUST_PROXY` | off | Set to `1` behind a reverse proxy so the sign-in limit (10 failures per 15 minutes per address) sees real client addresses |
 | `SILO_IMAGE_JOBS` | `3` | How many artwork thumbnails ffmpeg makes at once |
 | `SILO_CACHE_MAX_MB` | `4096` | Size cap for generated thumbnails, previews and subtitles in `/config/cache` |
@@ -223,6 +225,10 @@ Everything Silo knows (users, libraries, watch progress, playlists) lives in one
 
 In the player, tap once to show or hide the controls, and double-tap the left or right side of the picture to jump back or forward 10 seconds. "Add to Home Screen" installs Silo like an app (needs HTTPS, see above).
 
+## Watching on a Roku
+
+The Roku app lives in [`roku/`](roku/README.md), with step-by-step install instructions. In short: turn on developer mode on the Roku (Home ×3, Up ×2, Right, Left, Right, Left, Right), open the Roku's address in a browser, upload `silo-roku.zip`, then type your server's address on the TV and enter the code it shows under **Account → Enter a TV code**. TVs signed in to your account are listed under **Account → TVs and devices**, where you can sign one out.
+
 ## Performance
 
 Library pages are built from a handful of indexed queries no matter how many posters they show, API responses and the web app's files are compressed (Brotli or gzip), and artwork is resized once and cached in `/config/cache`. That cache is capped at `SILO_CACHE_MAX_MB` (default 4096): the least recently used thumbnails and previews are removed hourly once it's full, and **Dashboard → Settings → Storage** shows its size with a Clear button per kind. On a test library of 5,000 movies, 300 shows and 14,000 songs, every page answers in under about 15 ms and a 120-poster page is about 1–2 KB over the wire.
@@ -235,7 +241,7 @@ Library pages are built from a handful of indexed queries no matter how many pos
 
 ## Not in this version yet
 
-Native mobile/TV apps and DLNA. The API is plain JSON under `/api`, so clients can be added later.
+Native phone apps, Apple TV / Android TV / Fire TV apps, and DLNA. The API is plain JSON under `/api` (the Roku app shows how a device client signs in and plays), so clients can be added later.
 
 ## Third-party code
 

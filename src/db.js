@@ -120,6 +120,8 @@ for (const [col, def] of [['parent_id', 'INTEGER REFERENCES users(id) ON DELETE 
 }
 const sessionCols = db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name);
 if (!sessionCols.includes('account_id')) db.exec('ALTER TABLE sessions ADD COLUMN account_id INTEGER'); // account a profile session was opened from
+if (!sessionCols.includes('device')) db.exec('ALTER TABLE sessions ADD COLUMN device TEXT'); // TV / app name; NULL = browser
+if (!sessionCols.includes('last_seen')) db.exec('ALTER TABLE sessions ADD COLUMN last_seen INTEGER');
 db.exec('CREATE INDEX IF NOT EXISTS users_parent ON users(parent_id)');
 db.exec('CREATE INDEX IF NOT EXISTS items_rating ON items(library_id, type, rating_level)');
 if (!userCols.includes('prefs')) db.exec('ALTER TABLE users ADD COLUMN prefs TEXT'); // JSON: playback language preferences

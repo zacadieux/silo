@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sign in: show a code to type on a phone (no remote typing), or enter a username and password. -->
+<component name="SignInScreen" extends="Group">
+  <interface>
+    <field id="args" type="assocarray" />
+    <field id="restore" type="boolean" alwaysNotify="true" onChange="onRestore" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/common/utils.brs" />
+  <script type="text/brightscript" uri="pkg:/components/screens/SignInScreen.brs" />
+  <children>
+    <Poster uri="pkg:/images/logo.png" width="96" height="96" translation="[160,120]" />
+    <Label text="Sign in to Silo" translation="[160,250]" color="0xF3F4F6FF">
+      <Font role="font" uri="font:BoldSystemFontFile" size="60" />
+    </Label>
+    <Label id="server" translation="[160,340]" color="0x9CA3AFFF">
+      <Font role="font" uri="font:SystemFontFile" size="28" />
+    </Label>
+    <Group id="codeBox" translation="[160,420]" visible="false">
+      <Label id="howto" width="1100" wrap="true" color="0xC9CDD3FF">
+        <Font role="font" uri="font:SystemFontFile" size="32" />
+      </Label>
+      <Rectangle translation="[0,150]" width="620" height="170" color="0x23262DFF" />
+      <Label id="code" translation="[0,150]" width="620" height="170" horizAlign="center" vertAlign="center" color="0xF2A93BFF">
+        <Font role="font" uri="font:BoldSystemFontFile" size="110" />
+      </Label>
+      <Label id="codeNote" translation="[0,340]" width="1100" wrap="true" color="0x9CA3AFFF" text="Waiting for you to enter the code...">
+        <Font role="font" uri="font:SystemFontFile" size="26" />
+      </Label>
+    </Group>
+    <Label id="error" translation="[160,800]" width="1500" wrap="true" color="0xF87171FF">
+      <Font role="font" uri="font:SystemFontFile" size="28" />
+    </Label>
+    <ButtonGroup id="buttons" translation="[1320,420]" minWidth="460" />
+    <Timer id="poll" duration="3" repeat="true" />
+  </children>
+</component>

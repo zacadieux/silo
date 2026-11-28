@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app shell: a stack of screens, the music player that keeps playing between screens, and toasts. -->
+<component name="MainScene" extends="Scene">
+  <interface>
+    <field id="launchArgs" type="assocarray" onChange="onLaunchArgs" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/common/utils.brs" />
+  <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
+  <children>
+    <Rectangle id="bg" width="1920" height="1080" color="0x121316FF" />
+    <Group id="stack" />
+    <Audio id="audio" />
+    <Group id="toast" visible="false" translation="[560,940]">
+      <Rectangle id="toastBg" width="800" height="80" color="0x23262DEE" />
+      <Label id="toastText" width="760" height="80" translation="[20,0]" horizAlign="center" vertAlign="center" wrap="false" color="0xF3F4F6FF">
+        <Font role="font" uri="font:MediumSystemFontFile" size="30" />
+      </Label>
+    </Group>
+    <Timer id="toastTimer" duration="3" />
+  </children>
+</component>

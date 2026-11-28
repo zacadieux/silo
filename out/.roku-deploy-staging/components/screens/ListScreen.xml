@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="ListScreen" extends="Group">
+    <interface>
+        <field id="args" type="assocarray" />
+        <field id="restore" type="boolean" alwaysNotify="true" onChange="onRestore" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/components/common/utils.brs" />
+    <script type="text/brightscript" uri="pkg:/components/screens/ListScreen.brs" />
+    <script type="text/brightscript" uri="pkg:/source/bslib.brs" />
+    <children>
+        <Poster id="backdrop" width="1920" height="1080" loadDisplayMode="scaleToZoom" opacity="0.18" />
+        <Rectangle translation="[100,90]" width="240" height="360" color="0x23262DFF" />
+        <Poster id="poster" translation="[100,90]" width="240" height="360" loadDisplayMode="scaleToZoom" />
+        <Label id="kicker" translation="[100,480]" width="260" wrap="true" maxLines="2" color="0xF2A93BFF">
+            <Font role="font" uri="font:MediumSystemFontFile" size="28" />
+        </Label>
+        <Label id="title" translation="[100,560]" width="260" wrap="true" maxLines="3" color="0xF3F4F6FF">
+            <Font role="font" uri="font:BoldSystemFontFile" size="38" />
+        </Label>
+        <Label id="meta" translation="[100,720]" width="260" wrap="true" color="0x9CA3AFFF">
+            <Font role="font" uri="font:SystemFontFile" size="24" />
+        </Label>
+        <Label id="hint" translation="[100,960]" width="260" wrap="true" color="0x6B7280FF">
+            <Font role="font" uri="font:SystemFontFile" size="22" />
+        </Label>
+        <MarkupList id="list" translation="[400,70]" itemComponentName="ListItem" itemSize="[1500,190]" itemSpacing="[0,8]" numRows="5" drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus" />
+    </children>
+</component>

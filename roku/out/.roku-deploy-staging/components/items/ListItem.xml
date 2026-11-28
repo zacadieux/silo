@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="ListItem" extends="Group">
+    <interface>
+        <field id="itemContent" type="node" onChange="showContent" />
+        <field id="focusPercent" type="float" onChange="showFocus" />
+        <field id="listHasFocus" type="boolean" value="true" onChange="showFocus" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/components/items/ListItem.brs" />
+    <script type="text/brightscript" uri="pkg:/source/bslib.brs" />
+    <children>
+        <Rectangle id="bg" width="1500" color="0x23262DFF" opacity="0" />
+        <Rectangle id="thumbBg" color="0x1A1C21FF" translation="[16,14]" width="288" height="162" />
+        <Poster id="thumb" translation="[16,14]" width="288" height="162" loadDisplayMode="scaleToZoom" />
+        <Rectangle id="bar" color="0xF2A93BFF" translation="[16,170]" height="6" visible="false" />
+        <Label id="num" color="0x9CA3AFFF" horizAlign="right" width="60">
+            <Font role="font" uri="font:MediumSystemFontFile" size="28" />
+        </Label>
+        <Label id="title" color="0xF3F4F6FF" wrap="false">
+            <Font role="font" uri="font:MediumSystemFontFile" size="30" />
+        </Label>
+        <Label id="meta" color="0x9CA3AFFF" wrap="false">
+            <Font role="font" uri="font:SystemFontFile" size="24" />
+        </Label>
+        <Label id="desc" color="0xC9CDD3FF" wrap="true" maxLines="2">
+            <Font role="font" uri="font:SystemFontFile" size="24" />
+        </Label>
+        <Poster id="check" uri="pkg:/images/check.png" width="40" height="40" blendColor="0xF2A93BFF" visible="false" />
+    </children>
+</component>

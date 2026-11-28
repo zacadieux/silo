@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="HomeScreen" extends="Group">
+    <interface>
+        <field id="args" type="assocarray" />
+        <field id="restore" type="boolean" alwaysNotify="true" onChange="onRestore" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/components/common/utils.brs" />
+    <script type="text/brightscript" uri="pkg:/components/screens/HomeScreen.brs" />
+    <script type="text/brightscript" uri="pkg:/source/bslib.brs" />
+    <children>
+        <Poster id="backdrop" width="1340" height="754" translation="[580,0]" loadDisplayMode="scaleToZoom" opacity="0.55" />
+        <Poster uri="pkg:/images/fade_left.png" width="900" height="754" translation="[580,0]" />
+        <Poster uri="pkg:/images/fade_bottom.png" width="1920" height="400" translation="[0,354]" />
+        <Rectangle width="1920" height="340" translation="[0,740]" color="0x121316FF" />
+        <Poster uri="pkg:/images/logo.png" width="64" height="64" translation="[100,48]" />
+        <Label text="Silo" translation="[180,52]" color="0xF3F4F6FF">
+            <Font role="font" uri="font:BoldSystemFontFile" size="44" />
+        </Label>
+        <Label id="who" translation="[1220,60]" width="600" horizAlign="right" color="0x9CA3AFFF">
+            <Font role="font" uri="font:MediumSystemFontFile" size="30" />
+        </Label>
+        <Label id="heroTitle" translation="[100,170]" width="1100" wrap="true" maxLines="2" color="0xF3F4F6FF">
+            <Font role="font" uri="font:BoldSystemFontFile" size="58" />
+        </Label>
+        <Label id="heroSub" translation="[100,330]" width="1100" color="0xC9CDD3FF">
+            <Font role="font" uri="font:MediumSystemFontFile" size="30" />
+        </Label>
+        <Label id="empty" translation="[100,600]" width="1700" wrap="true" color="0x9CA3AFFF" visible="false" text="Nothing here yet. Add a library in Silo's Dashboard in a browser, then come back.">
+            <Font role="font" uri="font:SystemFontFile" size="32" />
+        </Label>
+        <RowList id="rows" translation="[100,410]" itemComponentName="PosterItem" numRows="3" itemSize="[1820,300]" rowItemSpacing="[[30,0]]" showRowLabel="[true]" rowLabelOffset="[[0,14]]" rowLabelColor="0xF3F4F6FF" drawFocusFeedback="false" vertFocusAnimationStyle="fixedFocus" rowFocusAnimationStyle="floatingFocus" />
+    </children>
+</component>

@@ -32,11 +32,16 @@ export function createUser(username, password, isAdmin = false, libraryIds = nul
   return Number(r.lastInsertRowid);
 }
 
-export function createSession(userId) {
+/**
+ * Open a session. `device` names a TV or other app (e.g. "Roku Ultra"): device sessions last
+ * SILO_DEVICE_DAYS (default a year) and slide forward while in use, so a TV never asks to sign in again.
+ */
+export function createSession(userId, device = null) {
   const token = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
-  q('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
-    .run(token, userId, now, now + config.sessionDays * 86400_000);
+  const name = device ? String(device).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60) || 'Device' : null;
+  q('INSERT INTO sessions (token, user_id, created_at, expires_at, device, last_seen) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(token, userId, now, now + (name ? config.deviceDays : config.sessionDays) * 86400_000, name, now);
   q('DELETE FROM sessions WHERE expires_at < ?').run(now);
   return token;
 }
@@ -76,10 +81,18 @@ export function tokenFromRequest(req, url) {
 export function userFromRequest(req, url) {
   const token = tokenFromRequest(req, url);
   if (!token) return null;
-  const row = q(`SELECT u.*, s.token, s.account_id FROM sessions s JOIN users u ON u.id = s.user_id
-                 WHERE s.token = ? AND s.expires_at > ?`).get(token, Date.now());
+  const now = Date.now();
+  const row = q(`SELECT u.*, s.token, s.account_id, s.device, s.last_seen FROM sessions s JOIN users u ON u.id = s.user_id
+                 WHERE s.token = ? AND s.expires_at > ?`).get(token, now);
   if (!row) return null;
-  return describeUser(row, row.token, row.account_id);
+  // Note use at most every 10 minutes; device sessions also push their expiry forward.
+  if (!row.last_seen || now - row.last_seen > 600_000) {
+    if (row.device) q('UPDATE sessions SET last_seen = ?, expires_at = ? WHERE token = ?').run(now, now + config.deviceDays * 86400_000, token);
+    else q('UPDATE sessions SET last_seen = ? WHERE token = ?').run(now, token);
+  }
+  const out = describeUser(row, row.token, row.account_id);
+  out.device = row.device || null;
+  return out;
 }
 
 function libsOf(row) {
@@ -115,8 +128,8 @@ export function describeUser(row, token = null, accountId = null) {
 }
 
 /** Open a session for `userId` (an account or one of its profiles). */
-export function createProfileSession(userId, accountId) {
-  const token = createSession(userId);
+export function createProfileSession(userId, accountId, device = null) {
+  const token = createSession(userId, device);
   q('UPDATE sessions SET account_id = ? WHERE token = ?').run(accountId, token);
   return token;
 }
