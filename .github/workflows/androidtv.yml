@@ -23,6 +23,8 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       # Optional release key (repository secrets). Without it the APK is signed with a debug key,
       # which means each new build has to be uninstalled before installing over it.
@@ -41,7 +43,13 @@ jobs:
           SILO_KEYSTORE_PASSWORD: ${{ secrets.SILO_KEYSTORE_PASSWORD }}
         run: |
           set -o pipefail
-          ./gradlew --no-daemon --stacktrace assembleRelease 2>&1 | tee "$RUNNER_TEMP/build.log"
+          # Maven Central sometimes rate-limits shared runners (HTTP 429): try again after a pause.
+          for attempt in 1 2 3; do
+            ./gradlew --no-daemon --stacktrace assembleRelease 2>&1 | tee "$RUNNER_TEMP/build.log" && break
+            grep -q 'status code 429' "$RUNNER_TEMP/build.log" || exit 1
+            [ $attempt = 3 ] && exit 1
+            sleep 60
+          done
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/silo-googletv.apk"
           echo "::notice title=APK::$(du -h "$RUNNER_TEMP/silo-googletv.apk" | cut -f1) built from ${GITHUB_SHA::7}"
 
