@@ -437,10 +437,11 @@ class PlayerActivity : ComponentActivity() {
     @Composable
     private fun MusicArt(t: Item) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Panel, Color.Black)))) {
-            Row(Modifier.align(Alignment.Center).padding(bottom = 80.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+            // Above the player's buttons, which sit in the middle of the screen.
+            Row(Modifier.align(Alignment.TopCenter).padding(top = 36.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                 AsyncImage(
                     model = App.api.imageUrl(t.id, 600, version = t.artv), contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(240.dp).clip(RoundedCornerShape(10.dp)),
+                    modifier = Modifier.size(180.dp).clip(RoundedCornerShape(10.dp)),
                 )
                 Column(Modifier.width(360.dp)) {
                     Text(t.title, color = TextColor, fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
