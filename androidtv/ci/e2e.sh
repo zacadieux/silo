@@ -50,6 +50,13 @@ move_to() {
   done
   echo "!! couldn't reach $2"; FAILS=$((FAILS + 1)); return 1
 }
+home() { # Back until Home shows (never one Back too many: Back on Home leaves the app)
+  for _ in 1 2 3 4 5 6; do dump | grep -q "Latest in" && return 0; adb shell input keyevent KEYCODE_BACK; sleep 2.5; done
+}
+leave_player() { # Back hides the controls first if they are showing
+  key KEYCODE_BACK; sleep 2
+  dump | grep -q "Hide player controls\|Pause" && { key KEYCODE_BACK; sleep 2; }
+}
 menu() { # go to the top menu and open an entry
   key KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP
   move_to KEYCODE_DPAD_LEFT "Home"
@@ -100,20 +107,15 @@ key KEYCODE_DPAD_CENTER
 sleep 3
 shot movie-after-skip
 key KEYCODE_DPAD_UP
-sleep 1
+sleep 0.5
 shot movie-controls
-key KEYCODE_BACK
+leave_player
 sleep 2
-shot movie-controls-hidden
-key KEYCODE_BACK
-sleep 4
 shot back-on-details
 check "Back from the player returns to the details page" "Mark watched"
 check "details now offer Resume" "Resume from"
-key KEYCODE_BACK
+home
 sleep 3
-key KEYCODE_BACK
-sleep 4
 shot home-after-movie
 check "Continue watching on Home" "Continue watching"
 
@@ -143,12 +145,11 @@ check "Up next card near the end" "Up next in"
 key KEYCODE_DPAD_CENTER
 sleep 8
 shot next-episode
-key KEYCODE_BACK
-sleep 1
-key KEYCODE_BACK
-sleep 4
+check "next episode plays" "player controls"
+leave_player
+sleep 3
 shot after-episodes
-for i in 1 2 3 4; do key KEYCODE_BACK; sleep 1; dump | grep -q "Latest in" && break; done
+home
 sleep 3
 shot home-after-show
 check "Next up on Home" "Next up"
@@ -171,7 +172,7 @@ key KEYCODE_BACK
 sleep 3
 
 # ---- Search
-for i in 1 2 3 4; do dump | grep -q "Latest in" && break; key KEYCODE_BACK; sleep 1; done
+home
 menu "Search"
 adb shell input text "pattern"
 sleep 4
