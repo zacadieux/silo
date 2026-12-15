@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.Silo" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+    <style name="Theme.Silo.Player" parent="Theme.Silo">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>
