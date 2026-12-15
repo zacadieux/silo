@@ -25,7 +25,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -382,9 +386,10 @@ class PlayerActivity : ComponentActivity() {
 
     // ---------- on screen ----------
 
+    @kotlin.OptIn(ExperimentalComposeUiApi::class)
     @Composable
     private fun PlayerUi() {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(Modifier.fillMaxSize().background(Color.Black).semantics { testTagsAsResourceId = true }.testTag(if (music.value) "screen-music-player" else "screen-player")) {
             if (music.value) nowPlaying.value?.let { MusicArt(it) }
             AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
 

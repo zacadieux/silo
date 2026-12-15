@@ -19,7 +19,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import com.cadicarp.silo.tv.data.ApiError
 import com.cadicarp.silo.tv.data.Item
 import com.cadicarp.silo.tv.data.Library
@@ -74,6 +78,7 @@ fun play(context: Context, item: Item, fromStart: Boolean = false, queue: List<I
     context.startActivity(intent)
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun Root() {
     val first = when {
@@ -96,7 +101,13 @@ private fun Root() {
     val (key, screen) = nav.current
     BackHandler(enabled = nav.stack.size > 1) { nav.back() }
 
-    Box(Modifier.fillMaxSize().background(Bg)) {
+    // Screen names for UI tests (uiautomator sees them as resource ids).
+    val tag = when (screen) {
+        is Screen.LibraryView -> "library"
+        is Screen.Details -> "details"
+        else -> screen.toString().lowercase()
+    }
+    Box(Modifier.fillMaxSize().background(Bg).semantics { testTagsAsResourceId = true }.testTag("screen-$tag")) {
         holder.SaveableStateProvider(key) {
             when (screen) {
                 Screen.Server -> ServerScreen(onConnected = { nav.reset(if (App.settings.token.isEmpty()) Screen.SignIn else Screen.Start) })

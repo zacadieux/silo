@@ -19,6 +19,8 @@ try: root = ET.fromstring(sys.stdin.read())
 except Exception: sys.exit()
 def walk(e, f):
     f = f or e.get("focused") == "true"
+    r = e.get("resource-id") or ""
+    if r.startswith("screen-"): print("[" + r + "]")
     t = e.get("text") or e.get("content-desc")
     if t: print(("* " if f else "  ") + t)
     for c in e: walk(c, f)
@@ -36,7 +38,7 @@ shot() {
 key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 0.9; done; }
 focused() { dump | texts | grep '^\* ' | head -3; }
 check() { # check <label> <text expected on screen>
-  if dump | texts | grep -q "$2"; then echo "ok: $1"; else echo "FAIL: $1 (no \"$2\")"; FAILS=$((FAILS + 1)); fi
+  if dump | texts | grep -q "$2" || dump | grep -q "$2"; then echo "ok: $1"; else echo "FAIL: $1 (no \"$2\")"; FAILS=$((FAILS + 1)); fi
 }
 wait_for() { # wait_for <text> <seconds>
   for _ in $(seq 1 "$2"); do dump | grep -q "$1" && return 0; sleep 1; done
@@ -51,7 +53,8 @@ move_to() {
   echo "!! couldn't reach $2"; FAILS=$((FAILS + 1)); return 1
 }
 home() { # Back until Home shows (never one Back too many: Back on Home leaves the app)
-  for _ in 1 2 3 4 5 6; do dump | grep -q "Latest in" && return 0; adb shell input keyevent KEYCODE_BACK; sleep 2.5; done
+  for _ in 1 2 3 4 5 6; do sleep 1.5; dump | grep -q 'resource-id="screen-home"' && return 0; adb shell input keyevent KEYCODE_BACK; sleep 1.5; done
+  echo "!! never got back to Home"; FAILS=$((FAILS + 1))
 }
 leave_player() { # Back hides the controls first if they are showing
   key KEYCODE_BACK; sleep 2
@@ -168,6 +171,7 @@ check "album: Play album focused" "^\* .*Play album"
 key KEYCODE_DPAD_CENTER
 sleep 8
 shot music-playing
+check "music player is open" "screen-music-player"
 check "music player shows the song" "Low Hum"
 key KEYCODE_BACK
 sleep 3
