@@ -69,3 +69,56 @@ jobs:
           gh release create "$tag" "$RUNNER_TEMP/silo-googletv.apk" --prerelease --target "$GITHUB_SHA" \
             --title "Silo for Google TV (test build)" \
             --notes "Built from ${GITHUB_REF_NAME} at ${GITHUB_SHA::7}. Install with the Downloader app: https://github.com/${GITHUB_REPOSITORY}/releases/download/$tag/silo-googletv.apk"
+
+  # Installs the APK on an Android TV emulator, signs in to a local Silo server with demo media, browses and plays.
+  # Screenshots and on-screen text are published as the "androidtv-e2e" pre-release.
+  e2e:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Silo server with demo media
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          if [ -f src/seed.js ]; then dir=.; else
+            git fetch -q --depth=1 origin claude/review-server && git worktree add -q /tmp/server FETCH_HEAD && dir=/tmp/server
+          fi
+          cd "$dir"
+          SILO_PORT=8197 SILO_DATA_DIR=/tmp/silo-data SILO_SEED_MEDIA=/tmp/silo-media SILO_SEED_DEMO=1 \
+          SILO_ADMIN_USERNAME=admin SILO_ADMIN_PASSWORD=ci-admin-pass SILO_SEED_USERNAME=reviewer SILO_SEED_PASSWORD=ci-review-pass \
+          nohup node --disable-warning=ExperimentalWarning src/start.js > /tmp/silo.log 2>&1 &
+          for i in $(seq 1 300); do [ -f /tmp/silo-media/.demo-media-complete ] && break; sleep 2; done
+          sleep 15
+          tail -20 /tmp/silo.log
+      - uses: actions/download-artifact@v5
+        with:
+          name: silo-googletv
+          path: /tmp/apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash androidtv/ci/e2e.sh /tmp/apk/silo-googletv.apk /tmp/e2e http://10.0.2.2:8197 http://127.0.0.1:8197 reviewer ci-review-pass
+      - name: Publish screenshots
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp /tmp/silo.log /tmp/e2e/ 2>/dev/null || true
+          tar czf /tmp/e2e.tgz -C /tmp e2e
+          gh release delete androidtv-e2e --yes --cleanup-tag || true
+          gh release create androidtv-e2e /tmp/e2e.tgz --prerelease --target "$GITHUB_SHA" \
+            --title "Google TV app: emulator test run" --notes "Screenshots and on-screen text from the emulator test of ${GITHUB_SHA::7}."
