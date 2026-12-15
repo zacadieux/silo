@@ -366,13 +366,13 @@ class PlayerActivity : ComponentActivity() {
             consumedKeys += code
             return true
         }
-        if (ok && !view.isControllerFullyVisible) {
+        if (ok && !controls.value) {
             skip.value?.let { c -> return consume { player.seekTo((c.end * 1000).toLong()); skip.value = null } }
             upNext.value?.let { n -> return consume { playNext(n) } }
         }
         if (code == KeyEvent.KEYCODE_BACK) {
             if (upNext.value != null) return consume { upNextDismissed = true; upNext.value = null }
-            if (!music.value && view.isControllerFullyVisible) return consume { view.hideController() }
+            if (!music.value && controls.value) return consume { view.hideController() }
             return super.dispatchKeyEvent(event)
         }
         return view.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
