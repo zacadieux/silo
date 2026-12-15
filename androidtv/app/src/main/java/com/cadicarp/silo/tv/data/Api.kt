@@ -62,7 +62,7 @@ class Api(private val settings: Settings) {
         if (base.isEmpty()) throw ApiError(0, "No server set")
         val b = Request.Builder().url(base + path).header("Accept", "application/json")
         if (token.isNotEmpty()) b.header("Authorization", "Bearer $token")
-        val rb = if (method == "GET") null else toJson(body ?: emptyMap()).toString().toRequestBody(JSON)
+        val rb = if (method == "GET") null else toJson(body ?: emptyMap<String, Any?>()).toString().toRequestBody(JSON)
         b.method(method, rb)
         try {
             http.newCall(b.build()).execute().use { r ->
