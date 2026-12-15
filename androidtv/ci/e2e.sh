@@ -129,6 +129,7 @@ check "series: Play S1:E1" "Play S1:E1"
 key KEYCODE_DPAD_DOWN
 sleep 1
 shot series-episodes
+check "Down lands on the first episode" "^\* Color Bars"
 key KEYCODE_DPAD_CENTER
 sleep 4
 shot episode

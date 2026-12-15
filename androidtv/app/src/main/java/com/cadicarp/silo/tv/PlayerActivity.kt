@@ -235,6 +235,8 @@ class PlayerActivity : ComponentActivity() {
                 .build()
         }
         nowPlaying.value = items.firstOrNull()
+        // No picture: hide the video surface so the cover art behind it shows through.
+        view.videoSurfaceView?.visibility = View.GONE
         player.setMediaItems(media, 0, 0)
         player.prepare()
         player.playWhenReady = true

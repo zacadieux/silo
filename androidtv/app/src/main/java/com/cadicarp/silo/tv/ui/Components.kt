@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -28,8 +28,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -160,17 +164,21 @@ fun PosterCard(item: Item, shape: Shape, onClick: () -> Unit, modifier: Modifier
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun ItemRow(title: String, items: List<Item>, onClick: (Item) -> Unit, wide: Boolean = false) {
     if (items.isEmpty()) return
     Column(Modifier.padding(bottom = 18.dp)) {
         Text(title, color = TextColor, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 48.dp, bottom = 10.dp))
+        // Coming into a row lands on its first card (or the one last focused), not whichever is nearest.
+        val first = remember { FocusRequester() }
         LazyRow(
+            modifier = Modifier.focusRestorer(first),
             contentPadding = PaddingValues(horizontal = 48.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            items(items, key = { it.id }) { item ->
-                PosterCard(item, shapeFor(item, wide), onClick = { onClick(item) })
+            itemsIndexed(items, key = { _, it -> it.id }) { i, item ->
+                PosterCard(item, shapeFor(item, wide), onClick = { onClick(item) }, modifier = if (i == 0) Modifier.focusRequester(first) else Modifier)
             }
         }
     }

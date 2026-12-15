@@ -59,7 +59,7 @@ object Device {
             h >= 1000 -> 1080
             else -> 720
         }
-        return "containers=mp4,mkv,webm,mov&video=${video.joinToString(",")}&audioCodecs=${audio.joinToString(",")}&maxHeight=$maxHeight"
+        return "containers=mp4,mkv,webm,mov,mp3,flac,ogg,oga,opus,wav,aac&video=${video.joinToString(",")}&audioCodecs=${audio.joinToString(",")}&maxHeight=$maxHeight"
     }
 }
 
