@@ -59,6 +59,8 @@ fun LibraryScreen(nav: Nav, library: Library) {
     val grid = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val shape = if (library.type == "music") Shape.Square else Shape.Portrait
+    val firstItem = remember { FocusRequester() }
+    var focusedOnce by rememberSaveable { mutableStateOf(false) }
 
     fun loadMore() {
         if (loading || (total >= 0 && items.size >= total)) return
@@ -100,7 +102,8 @@ fun LibraryScreen(nav: Nav, library: Library) {
             ) {
                 itemsIndexed(items, key = { _, it -> it.id }) { i, item ->
                     if (i >= items.size - 14) LaunchedEffect(items.size) { loadMore() }
-                    PosterCard(item, shape, onClick = { open(nav, item) }, fill = true)
+                    PosterCard(item, shape, onClick = { open(nav, item) }, modifier = if (i == 0) Modifier.focusRequester(firstItem) else Modifier, fill = true)
+                    if (i == 0) LaunchedEffect(Unit) { if (!focusedOnce) { focusedOnce = true; runCatching { firstItem.requestFocus() } } }
                 }
             }
         }

@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -83,6 +84,7 @@ fun HomeScreen(nav: Nav) {
     val context = LocalContext.current
     val list = rememberLazyListState()
     val navFocus = remember { FocusRequester() }
+    val heroFocus = remember { FocusRequester() }
     var focusedOnce by rememberSaveable { mutableStateOf(false) }
 
     OnResume {
@@ -105,10 +107,16 @@ fun HomeScreen(nav: Nav) {
                 Message(error ?: "Loading…")
             }
         } else {
-            LaunchedEffect(Unit) { if (!focusedOnce) { focusedOnce = true; runCatching { navFocus.requestFocus() } } }
+            LaunchedEffect(Unit) {
+                if (!focusedOnce) {
+                    focusedOnce = true
+                    // Start on the featured title's first button, or the menu when there's nothing featured.
+                    if (hero == null || runCatching { heroFocus.requestFocus() }.isFailure) runCatching { navFocus.requestFocus() }
+                }
+            }
             LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
                 item { NavBar(nav, LibraryCache.libraries, "home", navFocus) }
-                if (hero != null) item { Hero(hero, onPlay = { play(context, hero) }, onMore = { open(nav, hero) }) }
+                if (hero != null) item { Hero(hero, heroFocus, onPlay = { play(context, hero) }, onMore = { open(nav, hero) }) }
                 item { ItemRow("Continue watching", h.resume, { open(nav, it) }, wide = true) }
                 item { ItemRow("Next up", h.nextUp, { open(nav, it) }, wide = true) }
                 item { ItemRow("Favorites", h.favorites, { open(nav, it) }) }
@@ -124,7 +132,7 @@ fun HomeScreen(nav: Nav) {
 }
 
 @Composable
-private fun Hero(item: Item, onPlay: () -> Unit, onMore: () -> Unit) {
+private fun Hero(item: Item, focus: FocusRequester, onPlay: () -> Unit, onMore: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(start = 48.dp, top = 18.dp, bottom = 24.dp, end = 48.dp)) {
         Text(item.title, color = TextColor, fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(6.dp))
@@ -136,8 +144,10 @@ private fun Hero(item: Item, onPlay: () -> Unit, onMore: () -> Unit) {
         }
         Spacer(Modifier.height(18.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (item.isPlayable) SiloButton(if (item.resumeAt > 0) "▶  Resume" else "▶  Play", onPlay, primary = true)
-            SiloButton("More info", onMore)
+            if (item.isPlayable) SiloButton(if (item.resumeAt > 0) "▶  Resume" else "▶  Play", onPlay, Modifier.focusRequester(focus), primary = true)
+            // Right from the last button stays put instead of jumping up to the menu.
+            val last = Modifier.focusProperties { right = FocusRequester.Cancel }
+            SiloButton("More info", onMore, if (item.isPlayable) last else last.focusRequester(focus))
         }
     }
 }

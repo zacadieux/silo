@@ -1,34 +1,61 @@
 #!/bin/bash
 # End-to-end check on an Android TV emulator: install the APK, connect to a local Silo server, sign in with a
-# TV code, browse and play. Saves a screenshot and the on-screen text after each step into $OUT.
+# TV code, then browse and play a movie, an episode (Skip intro, Up next) and an album, using only remote keys.
+# Saves a screenshot and the on-screen text after each step into $OUT ("*" marks what has focus).
 #   e2e.sh <apk> <out dir> <server url as seen from the emulator> <server url from this machine> <user> <password>
 APK=$1; OUT=$2; EMU_SERVER=$3; SERVER=$4; USER=$5; PASS=$6
 PKG=com.cadicarp.silo.tv
 mkdir -p "$OUT"
 n=0
+FAILS=0
+
+dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml 2>/dev/null; }
+
+# Visible text, with the focused element's text marked.
+texts() {
+  python3 -c '
+import sys, xml.etree.ElementTree as ET
+try: root = ET.fromstring(sys.stdin.read())
+except Exception: sys.exit()
+def walk(e, f):
+    f = f or e.get("focused") == "true"
+    t = e.get("text") or e.get("content-desc")
+    if t: print(("* " if f else "  ") + t)
+    for c in e: walk(c, f)
+walk(root, False)'
+}
 
 shot() {
   n=$((n + 1))
   local name; name=$(printf '%02d-%s' "$n" "$1")
   adb exec-out screencap -p > "$OUT/$name.png"
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb pull /sdcard/ui.xml "$OUT/$name.xml" >/dev/null 2>&1
-  # The visible text, for a quick look without opening the picture.
-  python3 - "$OUT/$name.xml" > "$OUT/$name.txt" 2>/dev/null <<'PY'
-import sys, re
-x = open(sys.argv[1], encoding='utf-8', errors='replace').read()
-for m in re.finditer(r'<node [^>]*?text="([^"]*)"[^>]*?focused="(true|false)"', x):
-    if m.group(1): print(('* ' if m.group(2) == 'true' else '  ') + m.group(1))
-PY
-  echo "== $name"; cat "$OUT/$name.txt" 2>/dev/null | head -40
+  dump > "$OUT/$name.xml"
+  texts < "$OUT/$name.xml" > "$OUT/$name.txt"
+  echo "== $name"; head -40 "$OUT/$name.txt"
 }
-key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 0.8; done; }
+key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 0.9; done; }
+focused() { dump | texts | grep '^\* ' | head -3; }
+check() { # check <label> <text expected on screen>
+  if dump | texts | grep -q "$2"; then echo "ok: $1"; else echo "FAIL: $1 (no \"$2\")"; FAILS=$((FAILS + 1)); fi
+}
 wait_for() { # wait_for <text> <seconds>
-  for _ in $(seq 1 "$2"); do
-    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-    adb shell cat /sdcard/ui.xml 2>/dev/null | grep -q "$1" && return 0
-    sleep 1
-  done
+  for _ in $(seq 1 "$2"); do dump | grep -q "$1" && return 0; sleep 1; done
   echo "!! timed out waiting for: $1"; return 1
+}
+# Press <key> until the focused element shows <text> (at most 10 presses).
+move_to() {
+  for _ in $(seq 1 10); do
+    focused | grep -q "$2" && return 0
+    adb shell input keyevent "$1"; sleep 0.7
+  done
+  echo "!! couldn't reach $2"; FAILS=$((FAILS + 1)); return 1
+}
+menu() { # go to the top menu and open an entry
+  key KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP
+  move_to KEYCODE_DPAD_LEFT "Home"
+  move_to KEYCODE_DPAD_RIGHT "$1"
+  key KEYCODE_DPAD_CENTER
+  sleep 4
 }
 
 adb logcat -c
@@ -43,10 +70,7 @@ adb shell input text "${EMU_SERVER#http://}"
 sleep 1
 key KEYCODE_ENTER
 sleep 4
-if ! grep -q "type this code" <(adb shell uiautomator dump /sdcard/ui.xml >/dev/null; adb shell cat /sdcard/ui.xml); then
-  key KEYCODE_DPAD_DOWN KEYCODE_DPAD_CENTER
-  sleep 4
-fi
+dump | grep -q "type this code" || { key KEYCODE_BACK KEYCODE_DPAD_DOWN KEYCODE_DPAD_CENTER; sleep 4; }
 wait_for "type this code" 20
 shot signin
 
@@ -55,47 +79,51 @@ CODE=$(grep -oE '"[A-Z0-9]{3} [A-Z0-9]{3}"' "$OUT/$(printf '%02d' $n)-signin.xml
 echo "code: $CODE"
 TOKEN=$(curl -s -H 'content-type: application/json' -d "{\"username\":\"$USER\",\"password\":\"$PASS\"}" "$SERVER/api/login" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
 curl -s -H 'content-type: application/json' -H "authorization: Bearer $TOKEN" -d "{\"code\":\"$CODE\"}" "$SERVER/api/devices/link"; echo
-wait_for "Continue watching\|Latest in" 30
+wait_for "Latest in" 30
 sleep 4
 shot home
+check "home has the movies row" "Latest in Movies"
 
-# Hero: Play is below the menu, More info to its right.
-key KEYCODE_DPAD_DOWN
-shot home-hero
-key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
+# ---- A movie from the Movies library (A–Z: Mandelbrot Drift first)
+menu "Movies"
+shot movies
+check "library opens with a title focused" "^\* Mandelbrot Drift"
+key KEYCODE_DPAD_CENTER
 sleep 4
-shot details
-
+shot movie-details
+check "details: Play focused" "^\* .*Play"
 key KEYCODE_DPAD_CENTER
 sleep 10
-shot player
+shot movie-playing
+check "skip intro offered during the opening" "Skip intro"
 key KEYCODE_DPAD_CENTER
-sleep 2
-shot player-after-ok
+sleep 3
+shot movie-after-skip
 key KEYCODE_DPAD_UP
 sleep 1
-shot player-controls
-key KEYCODE_BACK KEYCODE_BACK
-sleep 3
-shot back-to-details
+shot movie-controls
+key KEYCODE_BACK
+sleep 2
+shot movie-controls-hidden
+key KEYCODE_BACK
+sleep 4
+shot back-on-details
+check "Back from the player returns to the details page" "Mark watched"
+check "details now offer Resume" "Resume from"
 key KEYCODE_BACK
 sleep 3
-shot back-home
+key KEYCODE_BACK
+sleep 4
+shot home-after-movie
+check "Continue watching on Home" "Continue watching"
 
-# Open the TV Shows library from the menu.
-key KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP
-for i in 1 2 3 4; do
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-  adb shell cat /sdcard/ui.xml | grep -q 'text="TV Shows"[^>]*focused="true"' && break
-  key KEYCODE_DPAD_RIGHT
-done
-shot menu-tv
+# ---- A show: Pattern Lab, first episode, Skip intro, Up next
+menu "TV Shows"
+shot shows
 key KEYCODE_DPAD_CENTER
 sleep 4
-shot library
-key KEYCODE_DPAD_DOWN KEYCODE_DPAD_CENTER
-sleep 4
 shot series
+check "series: Play S1:E1" "Play S1:E1"
 key KEYCODE_DPAD_DOWN
 sleep 1
 shot series-episodes
@@ -103,27 +131,57 @@ key KEYCODE_DPAD_CENTER
 sleep 4
 shot episode
 key KEYCODE_DPAD_CENTER
-sleep 9
+sleep 8
 shot episode-intro
+check "skip intro on the episode" "Skip intro"
 key KEYCODE_DPAD_CENTER
-sleep 3
-shot after-skip
-# Jump towards the end for Up next.
-for i in $(seq 1 7); do adb shell input keyevent KEYCODE_MEDIA_FAST_FORWARD; sleep 0.5; done
-sleep 6
+sleep 2
+for i in 1 2 3 4 5 6; do adb shell input keyevent KEYCODE_MEDIA_FAST_FORWARD; sleep 0.4; done
+sleep 18
 shot up-next
+check "Up next card near the end" "Up next in"
 key KEYCODE_DPAD_CENTER
 sleep 8
 shot next-episode
-key KEYCODE_BACK KEYCODE_BACK
+key KEYCODE_BACK
+sleep 1
+key KEYCODE_BACK
+sleep 4
+shot after-episodes
+for i in 1 2 3 4; do key KEYCODE_BACK; sleep 1; dump | grep -q "Latest in" && break; done
+sleep 3
+shot home-after-show
+check "Next up on Home" "Next up"
+
+# ---- Music: artist, album, play
+menu "Music"
+shot music
+key KEYCODE_DPAD_CENTER
+sleep 4
+shot artist
+key KEYCODE_DPAD_DOWN KEYCODE_DPAD_CENTER
+sleep 4
+shot album
+check "album: Play album focused" "^\* .*Play album"
+key KEYCODE_DPAD_CENTER
+sleep 8
+shot music-playing
+check "music player shows the song" "Low Hum"
+key KEYCODE_BACK
 sleep 3
 
-# Search.
-key KEYCODE_BACK KEYCODE_BACK KEYCODE_BACK
+# ---- Search
+for i in 1 2 3 4; do dump | grep -q "Latest in" && break; key KEYCODE_BACK; sleep 1; done
+menu "Search"
+adb shell input text "pattern"
+sleep 4
+key KEYCODE_BACK
 sleep 2
-shot home-again
+shot search
+check "search finds the show" "Pattern Lab"
 
 adb logcat -d > "$OUT/logcat.txt"
-grep -E "FATAL|AndroidRuntime|Silo|ExoPlayer|PlayerActivity" "$OUT/logcat.txt" | grep -v "^--" | tail -80 > "$OUT/logcat-app.txt"
-echo "progress on the server:"
-curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/home" | python3 -c 'import sys,json;d=json.load(sys.stdin);print("resume:",[(i["title"],i.get("position")) for i in d["resume"]]);print("nextUp:",[i["title"] for i in d["nextUp"]])' | tee "$OUT/server-state.txt"
+grep -E "FATAL|AndroidRuntime|com.cadicarp|ExoPlayer|MediaCodec.*rror" "$OUT/logcat.txt" | tail -120 > "$OUT/logcat-app.txt"
+curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/home" | python3 -c 'import sys,json;d=json.load(sys.stdin);print("resume:",[(i["title"],round(i.get("position") or 0)) for i in d["resume"]]);print("nextUp:",[i["title"] for i in d["nextUp"]])' | tee "$OUT/server-state.txt"
+echo "checks failed: $FAILS" | tee -a "$OUT/server-state.txt"
+exit 0

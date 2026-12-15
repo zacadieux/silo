@@ -158,10 +158,18 @@ private fun Header(it: Item, nav: Nav, onPlay: (Boolean) -> Unit, onChange: (Str
                         }
                     }
                     "album" -> item { SiloButton("▶  Play album", { onPlay(true) }, first, primary = true) }
-                    else -> item { SiloButton("Back", { nav.back() }, first) }
+                    "track" -> item { SiloButton("▶  Play", { onPlay(true) }, first, primary = true) }
+                    "season" -> item {
+                        val anyLeft = (it.unplayed ?: 1) != 0
+                        SiloButton(if (anyLeft) "Mark watched" else "Mark unwatched", { onChange("POST", "/api/items/${it.id}/played", mapOf("played" to anyLeft)) }, first)
+                    }
                 }
                 if (it.type != "season" && it.type != "track") item {
-                    SiloButton(if (it.favorite) "♥  Favorite" else "♡  Favorite", { onChange("PUT", "/api/items/${it.id}/favorite", mapOf("favorite" to !it.favorite)) })
+                    SiloButton(
+                        if (it.favorite) "♥  Favorite" else "♡  Favorite",
+                        { onChange("PUT", "/api/items/${it.id}/favorite", mapOf("favorite" to !it.favorite)) },
+                        if (it.type == "artist") first else Modifier,
+                    )
                 }
                 if (it.type == "episode") it.ancestors.firstOrNull { a -> a.type == "series" }?.let { s ->
                     item { SiloButton("Go to show", { nav.go(Screen.Details(s.id)) }) }
