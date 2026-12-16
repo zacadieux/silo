@@ -141,3 +141,6 @@ data class Chapter(val start: Double = 0.0, val end: Double = 0.0, val title: St
 
 @Serializable
 data class Chapters(val chapters: List<Chapter> = emptyList())
+
+@Serializable
+data class Genre(val name: String = "", val count: Int = 0)

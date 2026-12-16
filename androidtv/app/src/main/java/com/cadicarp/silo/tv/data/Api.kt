@@ -83,6 +83,7 @@ class Api(private val settings: Settings) {
 
     suspend inline fun <reified T> get(path: String): T = json.decodeFromString(raw("GET", path))
     suspend inline fun <reified T> post(path: String, body: Map<String, Any?> = emptyMap()): T = json.decodeFromString(raw("POST", path, body))
+    suspend inline fun <reified T> put(path: String, body: Map<String, Any?> = emptyMap()): T = json.decodeFromString(raw("PUT", path, body))
     suspend fun send(method: String, path: String, body: Map<String, Any?> = emptyMap()) { raw(method, path, body) }
 
     companion object {

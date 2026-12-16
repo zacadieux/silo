@@ -8,7 +8,13 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,7 +58,15 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.TimeBar
+import com.cadicarp.silo.tv.data.Bif
+import com.cadicarp.silo.tv.data.WatchNext
+import com.cadicarp.silo.tv.ui.formatTime
+import kotlinx.coroutines.Dispatchers
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.cadicarp.silo.tv.data.Chapter
@@ -111,6 +125,10 @@ class PlayerActivity : ComponentActivity() {
     private val loading = mutableStateOf(true)
     private val nowPlaying = mutableStateOf<Item?>(null)
     private val controls = mutableStateOf(false)
+    @Volatile private var bif: Bif? = null
+    private val scrub = mutableStateOf<Long?>(null)
+    private val preview = mutableStateOf<ImageBitmap?>(null)
+    private var mediaSession: MediaSession? = null
     private val title = mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -138,9 +156,18 @@ class PlayerActivity : ComponentActivity() {
             setBackgroundColor(AndroidColor.TRANSPARENT)
             setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> controls.value = v == View.VISIBLE })
         }
+        // Thumbnails above the seek bar while scrubbing (from the server's BIF file).
+        (view.findViewById<View>(androidx.media3.ui.R.id.exo_progress) as? TimeBar)?.addListener(object : TimeBar.OnScrubListener {
+            override fun onScrubStart(timeBar: TimeBar, position: Long) = showPreview(position)
+            override fun onScrubMove(timeBar: TimeBar, position: Long) = showPreview(position)
+            override fun onScrubStop(timeBar: TimeBar, position: Long, canceled: Boolean) { scrub.value = null }
+        })
+        // Lets Google Assistant ("pause"), the TV's own remote over HDMI-CEC and media keys control playback.
+        mediaSession = runCatching { MediaSession.Builder(this, player).setId(session).build() }.getOrNull()
         setContent { SiloTheme { PlayerUi() } }
 
-        val id = intent.getLongExtra(EXTRA_ID, 0)
+        // Opened from Google TV's Continue watching row (silo://play/<id>) or from inside the app.
+        val id = intent.data?.takeIf { it.scheme == "silo" }?.lastPathSegment?.toLongOrNull() ?: intent.getLongExtra(EXTRA_ID, 0)
         val fromStart = intent.getBooleanExtra(EXTRA_FROM_START, false)
         lifecycleScope.launch { load(id, fromStart) }
         lifecycleScope.launch {
@@ -219,6 +246,27 @@ class PlayerActivity : ComponentActivity() {
         player.prepare()
         player.playWhenReady = true
         startReporting()
+        loadBif(it.id, p.sig)
+    }
+
+    private fun loadBif(id: Long, sig: String?) {
+        bif = null
+        if (sig == null) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            // The server makes the thumbnails the first time a title plays on a TV, which can take a while.
+            val client = App.api.http.newBuilder().readTimeout(5, TimeUnit.MINUTES).build()
+            val b = runCatching {
+                client.newCall(Request.Builder().url(App.api.abs("/api/items/$id/trickplay.bif?$sig")).build()).execute().use { r ->
+                    if (r.isSuccessful) r.body?.bytes()?.let { bytes -> Bif(bytes) } else null
+                }
+            }.getOrNull()
+            if (b != null && item?.id == id) bif = b
+        }
+    }
+
+    private fun showPreview(position: Long) {
+        scrub.value = position
+        preview.value = bif?.frameAt(position)?.asImageBitmap()
     }
 
     private suspend fun playMusic(ids: List<Long>) {
@@ -349,12 +397,16 @@ class PlayerActivity : ComponentActivity() {
         super.onStop()
         if (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING) report("stopped")
         player.pause()
+        // Pressing Home closes a video, so the server isn't left converting it for nobody.
+        if (!music.value && !isChangingConfigurations) finish()
     }
 
     override fun onDestroy() {
         stopHls()
         reportJob?.cancel()
+        mediaSession?.release()
         player.release()
+        WatchNext.refreshSoon(applicationContext)
         super.onDestroy()
     }
 
@@ -418,6 +470,21 @@ class PlayerActivity : ComponentActivity() {
                         Text("Up next in ${upNextSeconds.intValue}", color = Accent, fontSize = 13.sp)
                         Text("${n.episodeCode}  ${n.title}", color = TextColor, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text("OK to play now  ·  Back to stay", color = Muted, fontSize = 12.sp)
+                    }
+                }
+            }
+            val pos = scrub.value
+            val img = preview.value
+            if (pos != null && img != null) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val w = 224.dp
+                    val h = w * img.height / img.width
+                    val dur = player.duration.takeIf { d -> d > 0 } ?: 1L
+                    val frac = (pos.toFloat() / dur).coerceIn(0f, 1f)
+                    val x = (8.dp + (maxWidth - 16.dp) * frac - w / 2).coerceIn(8.dp, maxWidth - w - 8.dp)
+                    Column(Modifier.align(Alignment.BottomStart).offset(x = x).padding(bottom = 92.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Image(img, null, Modifier.width(w).height(h).clip(RoundedCornerShape(6.dp)).border(2.dp, Color.White, RoundedCornerShape(6.dp)))
+                        Text(formatTime(pos / 1000.0), color = TextColor, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
                     }
                 }
             }

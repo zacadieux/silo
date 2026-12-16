@@ -37,6 +37,11 @@ import com.cadicarp.silo.tv.BuildConfig
 import com.cadicarp.silo.tv.Nav
 import com.cadicarp.silo.tv.Screen
 import com.cadicarp.silo.tv.data.ApiError
+import com.cadicarp.silo.tv.data.Genre
+import com.cadicarp.silo.tv.data.Me
+import com.cadicarp.silo.tv.data.Prefs
+import com.cadicarp.silo.tv.data.Tracks
+import com.cadicarp.silo.tv.data.WatchNext
 import com.cadicarp.silo.tv.data.Item
 import com.cadicarp.silo.tv.data.ItemsPage
 import com.cadicarp.silo.tv.data.Library
@@ -52,9 +57,11 @@ private fun columns(shape: Shape) = when (shape) { Shape.Portrait -> 6; Shape.Sq
 fun LibraryScreen(nav: Nav, library: Library) {
     var sort by rememberSaveable { mutableStateOf("title") }
     var unwatched by rememberSaveable { mutableStateOf(false) }
-    val items = remember(sort, unwatched) { mutableStateListOf<Item>() }
-    var total by remember(sort, unwatched) { mutableIntStateOf(-1) }
-    var loading by remember(sort, unwatched) { mutableStateOf(false) }
+    var genre by rememberSaveable { mutableStateOf("") }
+    var genres by remember { mutableStateOf<List<Genre>>(emptyList()) }
+    val items = remember(sort, unwatched, genre) { mutableStateListOf<Item>() }
+    var total by remember(sort, unwatched, genre) { mutableIntStateOf(-1) }
+    var loading by remember(sort, unwatched, genre) { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val grid = rememberLazyGridState()
     val scope = rememberCoroutineScope()
@@ -69,6 +76,7 @@ fun LibraryScreen(nav: Nav, library: Library) {
             try {
                 var q = "/api/libraries/${library.id}/items?limit=60&offset=${items.size}&sort=$sort"
                 if (unwatched) q += "&watched=unwatched"
+                if (genre.isNotEmpty()) q += "&genre=" + java.net.URLEncoder.encode(genre, "UTF-8")
                 val page: ItemsPage = App.api.get(q)
                 total = page.total
                 items.addAll(page.items)
@@ -80,14 +88,16 @@ fun LibraryScreen(nav: Nav, library: Library) {
             }
         }
     }
-    LaunchedEffect(sort, unwatched) { loadMore() }
+    LaunchedEffect(sort, unwatched, genre) { loadMore() }
+    LaunchedEffect(library.id) { runCatching { genres = App.api.get<List<Genre>>("/api/libraries/${library.id}/genres") } }
 
     Column(Modifier.fillMaxSize()) {
         NavBar(nav, LibraryCache.libraries, "lib${library.id}")
         Row(Modifier.padding(horizontal = 48.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(library.name, color = TextColor, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 12.dp))
-            SORTS.forEach { (key, label) -> SiloButton(label, { if (sort != key) sort = key }, primary = sort == key) }
+            PickerButton("Sort", SORTS.map { (k, l) -> Option(k, l) }, sort, { sort = it.value })
             if (library.type != "music") SiloButton(if (unwatched) "Unwatched only" else "All", { unwatched = !unwatched }, primary = unwatched)
+            if (genres.isNotEmpty()) PickerButton("Genre", listOf(Option("", "All")) + genres.map { Option(it.name, "${it.name} (${it.count})") }, genre, { genre = it.value }, primary = genre.isNotEmpty())
         }
         Spacer(Modifier.height(16.dp))
         if (items.isEmpty()) {
@@ -153,6 +163,7 @@ fun SearchScreen(nav: Nav) {
 
 @Composable
 fun SettingsScreen(nav: Nav) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var directPlay by remember { mutableStateOf(App.settings.directPlay) }
     var note by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -178,6 +189,7 @@ fun SettingsScreen(nav: Nav) {
                 SiloButton("Sign out of this TV", {
                     scope.launch {
                         runCatching { App.api.send("POST", "/api/logout") }
+                        WatchNext.clear(context.applicationContext)
                         App.settings.token = ""
                         App.me = null
                         nav.reset(Screen.SignIn)
@@ -185,6 +197,10 @@ fun SettingsScreen(nav: Nav) {
                 })
                 SiloButton("Change server", { nav.go(Screen.Server) })
             }
+            Spacer(Modifier.height(22.dp))
+            Text("Playback languages", color = TextColor, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(10.dp))
+            LanguageSettings(onError = { note = it })
             Spacer(Modifier.height(16.dp))
             Text(
                 "Direct play sends files the TV can decode as they are. Turn it off to always use the server's adaptive stream, which can help on weak Wi-Fi.",
@@ -200,5 +216,36 @@ private fun Line(label: String, value: String) {
     Row(Modifier.padding(vertical = 4.dp)) {
         Text(label, color = Muted, fontSize = 16.sp, modifier = Modifier.width(180.dp))
         Text(value, color = TextColor, fontSize = 16.sp)
+    }
+}
+
+private val SUBTITLE_MODES = listOf(
+    Option("auto", "When the audio is in another language"),
+    Option("always", "Always"),
+    Option("forced", "Only forced (signs, foreign dialogue)"),
+    Option("off", "Never"),
+)
+
+/** The profile's audio and subtitle choices, the same settings as Account › Playback on the web. */
+@Composable
+private fun LanguageSettings(onError: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val prefs = App.me?.prefs ?: Prefs()
+    val langs = Tracks.LANGUAGES.map { Option(it[0], it[1]) }
+    fun save(p: Prefs) {
+        scope.launch {
+            try {
+                val saved: Prefs = App.api.put("/api/me/prefs", mapOf("audioLanguage" to (p.audioLanguage ?: ""), "subtitleLanguage" to (p.subtitleLanguage ?: ""), "subtitleMode" to (p.subtitleMode ?: "forced")))
+                App.me = (App.me ?: Me()).copy(prefs = saved)
+                onError("")
+            } catch (e: ApiError) {
+                onError(e.message ?: "Couldn't save")
+            }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        PickerButton("Audio", listOf(Option("", "File’s default")) + langs, Tracks.langKey(prefs.audioLanguage), { save(prefs.copy(audioLanguage = it.value)) })
+        PickerButton("Subtitles", SUBTITLE_MODES, prefs.subtitleMode?.takeIf { it.isNotEmpty() } ?: "forced", { save(prefs.copy(subtitleMode = it.value)) })
+        PickerButton("Subtitle language", listOf(Option("", "Same as audio")) + langs, Tracks.langKey(prefs.subtitleLanguage), { save(prefs.copy(subtitleLanguage = it.value)) })
     }
 }

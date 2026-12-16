@@ -41,6 +41,7 @@ import com.cadicarp.silo.tv.data.ApiError
 import com.cadicarp.silo.tv.data.Home
 import com.cadicarp.silo.tv.data.Item
 import com.cadicarp.silo.tv.data.Library
+import com.cadicarp.silo.tv.data.WatchNext
 import com.cadicarp.silo.tv.play
 
 /** What happens when a card is chosen: playable things open their details page too, so there's always a Play / Resume choice. */
@@ -90,8 +91,10 @@ fun HomeScreen(nav: Nav) {
     OnResume {
         try {
             LibraryCache.load()
-            home = App.api.get<Home>("/api/home")
+            val h = App.api.get<Home>("/api/home")
+            home = h
             error = null
+            WatchNext.refreshFrom(context.applicationContext, h.resume)
         } catch (e: ApiError) {
             if (home == null) error = e.message
         }

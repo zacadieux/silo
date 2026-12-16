@@ -65,18 +65,21 @@ object Device {
 
 /** Picks the audio and subtitle tracks from the profile's language settings, the same way the web and Roku players do. */
 object Tracks {
-    private val SAME = listOf(
-        listOf("en", "eng"), listOf("fr", "fre", "fra"), listOf("de", "ger", "deu"), listOf("es", "spa"), listOf("it", "ita"),
-        listOf("ja", "jpn"), listOf("pt", "por"), listOf("nl", "dut", "nld"), listOf("ru", "rus"), listOf("zh", "chi", "zho"),
-        listOf("ko", "kor"), listOf("sv", "swe"), listOf("no", "nor"), listOf("da", "dan"), listOf("fi", "fin"), listOf("pl", "pol"),
+    /** Same list and codes as the web app: [code, name, other spellings…]. */
+    val LANGUAGES: List<List<String>> = listOf(
+        listOf("eng", "English", "en"), listOf("spa", "Spanish", "es"), listOf("fre", "French", "fr", "fra"), listOf("ger", "German", "de", "deu"),
+        listOf("ita", "Italian", "it"), listOf("por", "Portuguese", "pt"), listOf("dut", "Dutch", "nl", "nld"), listOf("swe", "Swedish", "sv"),
+        listOf("nor", "Norwegian", "no", "nob", "nno"), listOf("dan", "Danish", "da"), listOf("fin", "Finnish", "fi"), listOf("pol", "Polish", "pl"),
+        listOf("cze", "Czech", "cs", "ces"), listOf("hun", "Hungarian", "hu"), listOf("gre", "Greek", "el", "ell"), listOf("tur", "Turkish", "tr"),
+        listOf("rus", "Russian", "ru"), listOf("ukr", "Ukrainian", "uk"), listOf("ara", "Arabic", "ar"), listOf("heb", "Hebrew", "he"),
+        listOf("hin", "Hindi", "hi"), listOf("jpn", "Japanese", "ja"), listOf("kor", "Korean", "ko"), listOf("chi", "Chinese", "zh", "zho"),
+        listOf("tha", "Thai", "th"), listOf("vie", "Vietnamese", "vi"),
     )
+    private val KEY: Map<String, String> = buildMap { for (l in LANGUAGES) { put(l[0], l[0]); l.drop(2).forEach { put(it, l[0]) } } }
+    fun langKey(c: String?): String = c?.lowercase()?.let { KEY[it] ?: it } ?: ""
+    fun langName(c: String?): String = LANGUAGES.firstOrNull { it[0] == langKey(c) }?.get(1) ?: (c ?: "")
 
-    fun sameLang(a: String?, b: String?): Boolean {
-        if (a.isNullOrEmpty() || b.isNullOrEmpty()) return false
-        val x = a.lowercase()
-        val y = b.lowercase()
-        return x == y || SAME.any { x in it && y in it }
-    }
+    fun sameLang(a: String?, b: String?): Boolean = !a.isNullOrEmpty() && !b.isNullOrEmpty() && langKey(a) == langKey(b)
 
     data class Pick(val audio: Int, val sub: Subtitle?)
 

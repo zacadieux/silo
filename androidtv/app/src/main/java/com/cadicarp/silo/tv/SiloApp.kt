@@ -13,6 +13,7 @@ import com.cadicarp.silo.tv.data.Api
 import com.cadicarp.silo.tv.data.Device
 import com.cadicarp.silo.tv.data.Me
 import com.cadicarp.silo.tv.data.Settings
+import com.cadicarp.silo.tv.data.WatchNext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +42,7 @@ class SiloApp : Application(), SingletonImageLoader.Factory {
         App.api.onSignedOut = {
             App.settings.token = ""
             App.me = null
+            WatchNext.clear(this)
             App.signedOutCount++
         }
     }

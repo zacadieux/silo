@@ -6,6 +6,7 @@
 APK=$1; OUT=$2; EMU_SERVER=$3; SERVER=$4; USER=$5; PASS=$6
 PKG=com.cadicarp.silo.tv
 mkdir -p "$OUT"
+exec > >(tee -a "$OUT/run.log") 2>&1   # keep the whole run, checks included, with the screenshots
 n=0
 FAILS=0
 
@@ -112,6 +113,10 @@ shot movie-after-skip
 key KEYCODE_DPAD_UP
 sleep 0.5
 shot movie-controls
+# Scrub on the seek bar: a thumbnail from the server's BIF file should show above it.
+key KEYCODE_DPAD_DOWN
+adb shell input keyevent KEYCODE_DPAD_RIGHT; sleep 0.3; adb shell input keyevent KEYCODE_DPAD_RIGHT; sleep 0.2
+adb exec-out screencap -p > "$OUT/$(printf '%02d' $((n + 1)))-movie-scrub.png"; n=$((n + 1))
 leave_player
 sleep 2
 shot back-on-details
@@ -121,6 +126,43 @@ home
 sleep 3
 shot home-after-movie
 check "Continue watching on Home" "Continue watching"
+
+# ---- Google TV home screen: Continue watching row, and opening a title from it
+sleep 3
+adb shell content query --uri content://android.media.tv/watch_next_program --projection title:last_playback_position_millis:intent_uri > "$OUT/watch-next.txt" 2>&1
+cat "$OUT/watch-next.txt"
+grep -q "Mandelbrot" "$OUT/watch-next.txt" && echo "ok: in the home screen's Continue watching" || { echo "FAIL: not in Continue watching"; FAILS=$((FAILS + 1)); }
+key KEYCODE_HOME
+sleep 6
+shot tv-home-screen
+MID=$(curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/search?q=Mandelbrot" | python3 -c 'import sys,json;print(json.load(sys.stdin)["results"][0]["id"])')
+adb shell am start -a android.intent.action.VIEW -d "silo://play/$MID"
+sleep 9
+shot opened-from-home-screen
+check "a Continue watching link opens the player" "screen-player"
+key KEYCODE_BACK
+sleep 2
+dump | grep -q "screen-player" && key KEYCODE_BACK
+adb shell am start -n $PKG/.MainActivity
+sleep 5
+home
+
+# ---- Genre filter
+menu "Movies"
+key KEYCODE_DPAD_UP
+move_to KEYCODE_DPAD_RIGHT "Genre"
+key KEYCODE_DPAD_CENTER
+sleep 2
+shot genre-picker
+check "genres listed" "Documentary"
+move_to KEYCODE_DPAD_DOWN "Documentary"
+key KEYCODE_DPAD_CENTER
+sleep 3
+shot movies-documentary
+check "filter applied" "Genre: Documentary"
+dump | texts | grep -q "Mandelbrot" && { echo "FAIL: Mandelbrot shown under Documentary"; FAILS=$((FAILS + 1)); }
+home
+sleep 2
 
 # ---- A show: Pattern Lab, first episode, Skip intro, Up next
 menu "TV Shows"
@@ -175,6 +217,23 @@ check "music player is open" "screen-music-player"
 check "music player shows the song" "Low Hum"
 key KEYCODE_BACK
 sleep 3
+
+# ---- Settings: subtitle preference, saved to the profile on the server
+home
+menu "Settings"
+shot settings
+key KEYCODE_DPAD_DOWN
+move_to KEYCODE_DPAD_RIGHT "Subtitles:"
+key KEYCODE_DPAD_CENTER
+sleep 2
+shot subtitle-picker
+move_to KEYCODE_DPAD_UP "^\* Always"
+key KEYCODE_DPAD_CENTER
+sleep 3
+shot settings-saved
+check "setting shows the new choice" "Subtitles: Always"
+MODE=$(curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/me" | python3 -c 'import sys,json;print(json.load(sys.stdin)["prefs"].get("subtitleMode"))')
+[ "$MODE" = "always" ] && echo "ok: saved on the server" || { echo "FAIL: server has subtitleMode=$MODE"; FAILS=$((FAILS + 1)); }
 
 # ---- Search
 home
