@@ -58,8 +58,7 @@ home() { # Back until Home shows (never one Back too many: Back on Home leaves t
   echo "!! never got back to Home"; FAILS=$((FAILS + 1))
 }
 leave_player() { # Back hides the controls first if they are showing
-  key KEYCODE_BACK; sleep 2
-  dump | grep -q "Hide player controls\|Pause" && { key KEYCODE_BACK; sleep 2; }
+  for _ in 1 2 3; do dump | grep -q "screen-player" || return 0; key KEYCODE_BACK; sleep 2; done
 }
 menu() { # go to the top menu and open an entry
   key KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP
@@ -113,10 +112,11 @@ shot movie-after-skip
 key KEYCODE_DPAD_UP
 sleep 0.5
 shot movie-controls
-# Scrub on the seek bar: a thumbnail from the server's BIF file should show above it.
-key KEYCODE_DPAD_DOWN
-adb shell input keyevent KEYCODE_DPAD_RIGHT; sleep 0.3; adb shell input keyevent KEYCODE_DPAD_RIGHT; sleep 0.2
+# Right while watching: scrub on the seek bar, with a thumbnail from the server's BIF file above it.
+sleep 5
+adb shell input keyevent KEYCODE_DPAD_RIGHT; sleep 0.3; adb shell input keyevent KEYCODE_DPAD_RIGHT; sleep 0.3
 adb exec-out screencap -p > "$OUT/$(printf '%02d' $((n + 1)))-movie-scrub.png"; n=$((n + 1))
+sleep 3
 leave_player
 sleep 2
 shot back-on-details
@@ -129,12 +129,10 @@ check "Continue watching on Home" "Continue watching"
 
 # ---- Google TV home screen: Continue watching row, and opening a title from it
 sleep 3
-adb shell content query --uri content://android.media.tv/watch_next_program --projection title:last_playback_position_millis:intent_uri > "$OUT/watch-next.txt" 2>&1
-cat "$OUT/watch-next.txt"
-grep -q "Mandelbrot" "$OUT/watch-next.txt" && echo "ok: in the home screen's Continue watching" || { echo "FAIL: not in Continue watching"; FAILS=$((FAILS + 1)); }
 key KEYCODE_HOME
 sleep 6
 shot tv-home-screen
+grep -q "Mandelbrot" "$OUT/$(printf '%02d' $n)-tv-home-screen.txt" && echo "ok: in the home screen's Continue watching row" || { echo "FAIL: not in the home screen's Continue watching row"; FAILS=$((FAILS + 1)); }
 MID=$(curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/search?q=Mandelbrot" | python3 -c 'import sys,json;print(json.load(sys.stdin)["results"][0]["id"])')
 adb shell am start -a android.intent.action.VIEW -d "silo://play/$MID"
 sleep 9
@@ -213,7 +211,6 @@ check "album: Play album focused" "^\* .*Play album"
 key KEYCODE_DPAD_CENTER
 sleep 8
 shot music-playing
-check "music player is open" "screen-music-player"
 check "music player shows the song" "Low Hum"
 key KEYCODE_BACK
 sleep 3

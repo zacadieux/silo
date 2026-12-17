@@ -60,6 +60,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.TimeBar
 import com.cadicarp.silo.tv.data.Bif
 import com.cadicarp.silo.tv.data.WatchNext
@@ -129,6 +130,7 @@ class PlayerActivity : ComponentActivity() {
     private val scrub = mutableStateOf<Long?>(null)
     private val preview = mutableStateOf<ImageBitmap?>(null)
     private var mediaSession: MediaSession? = null
+    private var timeBar: View? = null
     private val title = mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -157,7 +159,9 @@ class PlayerActivity : ComponentActivity() {
             setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> controls.value = v == View.VISIBLE })
         }
         // Thumbnails above the seek bar while scrubbing (from the server's BIF file).
-        (view.findViewById<View>(androidx.media3.ui.R.id.exo_progress) as? TimeBar)?.addListener(object : TimeBar.OnScrubListener {
+        timeBar = view.findViewById(androidx.media3.ui.R.id.exo_progress)
+        (timeBar as? DefaultTimeBar)?.setKeyTimeIncrement(10_000) // 10 s per press; holding the button speeds through
+        (timeBar as? TimeBar)?.addListener(object : TimeBar.OnScrubListener {
             override fun onScrubStart(timeBar: TimeBar, position: Long) = showPreview(position)
             override fun onScrubMove(timeBar: TimeBar, position: Long) = showPreview(position)
             override fun onScrubStop(timeBar: TimeBar, position: Long, canceled: Boolean) { scrub.value = null }
@@ -427,6 +431,14 @@ class PlayerActivity : ComponentActivity() {
         if (ok && !controls.value) {
             skip.value?.let { c -> return consume { player.seekTo((c.end * 1000).toLong()); skip.value = null } }
             upNext.value?.let { n -> return consume { playNext(n) } }
+        }
+        // Left / Right while watching: straight onto the seek bar, with thumbnails, as on other TV apps.
+        val seekKey = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
+        val bar = timeBar
+        if (seekKey && !music.value && !controls.value && bar != null && player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) {
+            view.showController()
+            bar.requestFocus()
+            return bar.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
         }
         if (code == KeyEvent.KEYCODE_BACK) {
             if (upNext.value != null) return consume { upNextDismissed = true; upNext.value = null }
