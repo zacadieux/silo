@@ -137,9 +137,10 @@ table.list th { color: var(--muted); font-weight: 500; font-size: 12px; text-tra
 .card .s { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- detail ---------- */
-.hero { position: relative; margin: -8px -32px 0; padding: 40px 32px 28px; min-height: 340px; display: flex; gap: 32px; align-items: flex-end; overflow: hidden; }
+.hero { position: relative; isolation: isolate; margin: -8px -32px 0; padding: 40px 32px 28px; min-height: 340px; display: flex; gap: 32px; align-items: flex-end; overflow: hidden; }
 @media (max-width: 860px) { .hero { margin: -8px -16px 0; padding: 24px 16px; flex-direction: column; align-items: flex-start; } }
 .hero .bg { position: absolute; inset: 0; background-size: cover; background-position: center 25%; opacity: .32; filter: saturate(1.1); z-index: -1; }
+.hero .bg.soft { filter: blur(28px) saturate(1.2); transform: scale(1.15); opacity: .4; } /* poster stand-in when there is no backdrop */
 .hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 20%, var(--bg) 100%), linear-gradient(90deg, var(--bg) 0, transparent 70%); z-index: -1; }
 .hero .poster { width: 220px; flex: none; }
 .hero .poster.square { width: 240px; }
@@ -267,6 +268,7 @@ input.vol { width: 96px; }
 .spot .slide.on { opacity: 1; pointer-events: auto; }
 .spot .bg { position: absolute; inset: 0; background-size: cover; background-position: center 30%; transform: scale(1.04); transition: transform 9s linear; }
 .spot .slide.on .bg { transform: scale(1); }
+.spot .bg.soft, .spot .slide.on .bg.soft { filter: blur(30px) saturate(1.2); transform: scale(1.2); opacity: .55; }
 .spot .slide::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, var(--bg) 0%, #121316cc 35%, transparent 75%), linear-gradient(0deg, var(--bg) 0%, transparent 45%); }
 .spot .txt { position: relative; z-index: 1; padding: 0 32px 48px; max-width: 620px; }
 .spot .kicker { color: var(--accent-2); font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
@@ -374,3 +376,7 @@ label.field textarea { background: var(--bg-3); border: 1px solid #2f333b; borde
   .avatar.emoji.xl { font-size: 52px; }
 }
 #limits { margin-top: 10px; }
+
+/* Wide admin tables scroll sideways on phones instead of being cut off. */
+@media (max-width: 860px) { table.list { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; } table.list td, table.list th { white-space: nowrap; } }
+@media (max-width: 860px) { .tabs { overflow-x: auto; white-space: nowrap; scrollbar-width: none; } .tabs::-webkit-scrollbar { display: none; } }

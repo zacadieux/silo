@@ -167,7 +167,8 @@ export async function resolveChannel(input) {
 async function latestUploads(ch, count) {
   const info = await json(['--flat-playlist', '--playlist-end', String(count), `${ch.url}/videos`]);
   return (info.entries || [])
-    .filter((e) => e && e.id && !['is_live', 'is_upcoming'].includes(e.live_status))
+    // Video ids become folder names, so only accept ones shaped like YouTube's.
+    .filter((e) => e && /^[\w-]{6,20}$/.test(e.id || '') && !['is_live', 'is_upcoming'].includes(e.live_status))
     .map((e) => ({ id: e.id, title: e.title || e.id }));
 }
 

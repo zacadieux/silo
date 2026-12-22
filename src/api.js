@@ -1077,7 +1077,13 @@ route('GET', '/api/items/:id/subtitles/:kind/:index', async ({ user, params, req
 
 function decorateMany(rows, user) {
   const out = serializeMany(rows, user);
-  rows.forEach((r, i) => { if (r.type === 'episode') out[i].seriesTitle = seriesTitleOf(r); });
+  // Series titles for every episode in one query (season id -> show title), not one query per episode.
+  const seasons = [...new Set(rows.filter((r) => r.type === 'episode' && r.parent_id).map((r) => r.parent_id))];
+  if (seasons.length) {
+    const titles = new Map(q(`SELECT se.id AS sid, s.title FROM items se JOIN items s ON s.id = se.parent_id
+                              WHERE se.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(seasons)).map((r) => [r.sid, r.title]));
+    rows.forEach((r, i) => { if (r.type === 'episode') out[i].seriesTitle = titles.get(r.parent_id); });
+  }
   return out;
 }
 function seriesTitleOf(ep) {
@@ -1127,7 +1133,10 @@ route('GET', '/api/home', ({ user }) => {
   // Spotlight: a few recent movies and shows with artwork and a plot, for the banner at the top of Home.
   const spot = q(`SELECT * FROM items WHERE type IN ('movie','series') AND overview IS NOT NULL AND overview != ''${libSql(user)}
                   ORDER BY (backdrop IS NOT NULL) DESC, added_at DESC LIMIT 30`).all();
-  const picks = spot.map((r) => [Math.random(), r]).sort((a, b) => a[0] - b[0]).slice(0, 6).map((x) => x[1]);
+  // Titles with a backdrop make a better banner: use only those when there are a few.
+  const withArt = spot.filter((r) => r.backdrop);
+  const pool = withArt.length >= 3 ? withArt : spot;
+  const picks = pool.map((r) => [Math.random(), r]).sort((a, b) => a[0] - b[0]).slice(0, 6).map((x) => x[1]);
   const spotlight = serializeMany(picks, user).map((o, i) => ({ ...o, overview: picks[i].overview }));
   return { spotlight, resume: decorateMany(resume, user), nextUp: decorateMany(nextUp, user), favorites: decorateMany(favorites, user), latest: libs };
 });
@@ -1135,12 +1144,14 @@ route('GET', '/api/home', ({ user }) => {
 route('GET', '/api/search', ({ url, user }) => {
   const term = String(url.searchParams.get('q') || '').trim();
   if (term.length < 1) return { results: [] };
-  const like = `%${term}%`;
+  // % and _ are literal characters in a search, not wildcards.
+  const lit = term.replace(/[\\%_]/g, (c) => `\\${c}`);
+  const like = `%${lit}%`;
   const rows = q(`SELECT * FROM items WHERE type IN ('movie','series','episode','artist','album','track')
-                  AND (title LIKE ? OR artist LIKE ?)${libSql(user)}
-                  ORDER BY CASE WHEN title LIKE ? THEN 0 ELSE 1 END,
+                  AND (title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\')${libSql(user)}
+                  ORDER BY CASE WHEN title LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END,
                            CASE type WHEN 'movie' THEN 0 WHEN 'series' THEN 0 WHEN 'artist' THEN 1 WHEN 'album' THEN 2 ELSE 3 END, sort_title
-                  LIMIT 80`).all(like, like, `${term}%`);
+                  LIMIT 80`).all(like, like, `${lit}%`);
   return { results: decorateMany(rows, user) };
 });
 
