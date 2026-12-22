@@ -271,7 +271,7 @@ Silo checks GitHub for a new release twice a day. When one is out, admins see **
 - **From a git checkout:** **Update now** checks out the new release tag and restarts. It refuses if you've changed files locally.
 - **Docker / Portainer:** a container is updated by pulling the new image. In Portainer: *Stacks › Silo › Update the stack* with *Re-pull image* on. With Compose: `docker compose pull && docker compose up -d`. For one-click updates from the Dashboard, run [Watchtower](https://containrrr.dev/watchtower/) with `WATCHTOWER_HTTP_API_UPDATE=true` and a `WATCHTOWER_HTTP_API_TOKEN`, then give Silo `SILO_WATCHTOWER_URL` (e.g. `http://watchtower:8080`) and `SILO_WATCHTOWER_TOKEN`.
 
-**Publishing a release:** set `"version"` in package.json, commit, then tag and push (`git tag v0.10.0 && git push origin v0.10.0`). The Release workflow runs the tests, packages `silo-<version>.tar.gz` with its checksum and publishes the GitHub release; the Docker workflow publishes the matching image.
+**Publishing a release:** set `"version"` in package.json, commit, then tag and push (`git tag v0.10.0 && git push origin v0.10.0`). Or, in the browser: *Releases › Draft a new release*, type the new tag, and publish; the package is attached a few minutes later. The Release workflow runs the tests, packages `silo-<version>.tar.gz` with its checksum and publishes the GitHub release; the Docker workflow publishes the matching image.
 
 ## Backups
 

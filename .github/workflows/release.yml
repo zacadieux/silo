@@ -1,6 +1,7 @@
 name: Release
 
-# Push a tag like v0.10.0 (matching "version" in package.json) to publish a release.
+# Push a tag like v0.10.0 (matching "version" in package.json), or create a release with that tag on
+# GitHub's Releases page, to publish a version.
 # Silo's built-in updater installs from these releases; the Docker workflow publishes the matching image.
 on:
   push:
@@ -34,4 +35,10 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "silo-$VERSION.tar.gz" "silo-$VERSION.tar.gz.sha256" --title "Silo $VERSION" --generate-notes --verify-tag
+        run: |
+          # A release made on GitHub's "New release" page already exists: add the package to it.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "silo-$VERSION.tar.gz" "silo-$VERSION.tar.gz.sha256" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "silo-$VERSION.tar.gz" "silo-$VERSION.tar.gz.sha256" --title "Silo $VERSION" --generate-notes --verify-tag
+          fi
