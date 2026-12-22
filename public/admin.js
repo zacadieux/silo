@@ -224,10 +224,90 @@ async function usersTab(el) {
   };
 }
 
+
+// ---------- updates ----------
+
+const UPDATE_STEPS_DOCKER = `<ul class="small" style="margin:8px 0 0;padding-left:18px;line-height:1.7">
+  <li><b>Portainer:</b> Stacks › your Silo stack › <i>Update the stack</i> with <i>Re-pull image</i> on (or <i>Pull and redeploy</i> for a Git stack).</li>
+  <li><b>Docker Compose:</b> <code>docker compose pull &amp;&amp; docker compose up -d</code> (built from the repo: <code>git pull &amp;&amp; docker compose up -d --build</code>).</li>
+  <li><b>One click from here:</b> run <a href="https://containrrr.dev/watchtower/" target="_blank" rel="noopener" style="color:var(--accent)">Watchtower</a> with its HTTP API on, and set <code>SILO_WATCHTOWER_URL</code> and <code>SILO_WATCHTOWER_TOKEN</code> for Silo (see the README).</li></ul>`;
+
+/** Release notes are Markdown; show headings, bullets and links readably without a Markdown library. */
+function notesHtml(md) {
+  return md.split(/\r?\n/).map((line) => {
+    let h = esc(line).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(https:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:var(--accent)">$1</a>');
+    if (/^#{1,6}\s/.test(line)) return `<div style="font-weight:600;color:var(--text);margin-top:6px">${h.replace(/^#+\s*/, '')}</div>`;
+    if (/^\s*[-*]\s/.test(line)) return `<div style="padding-left:14px;text-indent:-10px">• ${h.replace(/^\s*[-*]\s/, '')}</div>`;
+    return h ? `<div>${h}</div>` : '';
+  }).join('');
+}
+
+function updatesPanel(u) {
+  const when = u.checkedAt ? `Checked ${ago(u.checkedAt)}` : 'Not checked yet';
+  let body;
+  if (!u.enabled) body = '<p class="muted small">Automatic checks are off (<code>SILO_UPDATE_CHECK=0</code>). You can still check now.</p>';
+  if (u.installing || u.step) {
+    body = `<p data-r="upd-step"><span class="spinner sm"></span> ${esc(u.step || 'Working')}…</p>`;
+  } else if (u.available) {
+    body = `<p style="margin:0 0 8px"><b>Silo ${esc(u.latest.version)}</b> is available. You have ${esc(u.current)}.</p>
+      ${u.latest.notes ? `<details><summary class="small" style="cursor:pointer">What's new</summary><div class="small muted" style="max-height:240px;overflow:auto;margin-top:8px;line-height:1.6">${notesHtml(u.latest.notes)}</div></details>` : ''}
+      <div class="row" style="margin-top:12px">${u.canInstall ? '<button class="btn primary" data-upd="install">Update now</button>' : ''}<a class="btn" href="${esc(u.latest.url)}" target="_blank" rel="noopener">Release page</a></div>
+      ${u.method === 'docker' && !u.watchtower ? `<p class="small" style="margin:12px 0 0">Silo runs in Docker, so it updates by pulling the new image:</p>${UPDATE_STEPS_DOCKER}` : ''}
+      ${u.canInstall ? `<p class="muted small" style="margin:10px 0 0">${u.method === 'docker' ? 'Watchtower pulls the new image and restarts Silo.' : u.method === 'git' ? 'Silo checks out the new version with git and restarts.' : 'Silo downloads the release, checks it, replaces its program files (the old ones are kept in .update-backup) and restarts.'} Your libraries, users and watch history aren't touched. Anyone watching will be interrupted for a few seconds.</p>` : ''}`;
+  } else {
+    body = `<p style="margin:0">Silo ${esc(u.current)} is up to date.</p>`;
+  }
+  return `<div class="panel" style="max-width:640px;margin-bottom:18px" id="updates"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Updates</h3>
+      <button class="btn sm" data-upd="check" ${u.checking || u.installing ? 'disabled' : ''}>Check now</button></div>
+    <div style="margin-top:10px">${body}</div>
+    <div class="muted small" style="margin-top:10px">${when}${u.checkError ? ` · <span style="color:var(--danger)">Couldn't check: ${esc(u.checkError)}</span>` : ''}${u.error ? ` · <span style="color:var(--danger)">${esc(u.error)}</span>` : ''}</div></div>`;
+}
+
+/** Wires the Updates panel: check, install, then follow the restart and reload into the new version. */
+function wireUpdates(el, refresh) {
+  if (el.dataset.updWired) return; // the Settings tab re-renders into the same element
+  el.dataset.updWired = '1';
+  el.addEventListener('click', async (e) => {
+    const a = e.target.closest('[data-upd]')?.dataset.upd;
+    if (!a) return;
+    e.preventDefault();
+    try {
+      if (a === 'check') {
+        e.target.disabled = true;
+        await api('/api/update/check', { method: 'POST' });
+        return refresh();
+      }
+      if (a === 'install') {
+        const u = await api('/api/update');
+        await api('/api/update/install', { method: 'POST' });
+        followInstall(u.latest.version, refresh);
+      }
+    } catch (err) { toast(err.message, true); refresh(); }
+  });
+}
+
+async function followInstall(target, refresh) {
+  const box = $('#updates');
+  const say = (t) => { if (box) $('div', box).nextElementSibling.innerHTML = `<p><span class="spinner sm"></span> ${esc(t)}</p>`; };
+  say('Installing…');
+  const until = Date.now() + 10 * 60_000;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 1500));
+    try {
+      const st = await fetch('/api/status', { cache: 'no-store' }).then((r) => r.json());
+      if (st.version === target) { toast(`Updated to Silo ${target}`); setTimeout(() => location.reload(), 800); return; }
+      const u = await api('/api/update').catch(() => null);
+      if (u && !u.installing && u.error) { toast(u.error, true); return refresh(); }
+      if (u?.step) say(`${u.step}…`);
+    } catch { say('Restarting…'); }
+  }
+  toast('Silo is taking a while to come back. Reload the page in a minute.', true);
+}
+
 async function settingsTab(el) {
-  const [s, sys, cache] = await Promise.all([api('/api/settings'), api('/api/system'), api('/api/cache')]);
+  const [s, sys, cache, upd] = await Promise.all([api('/api/settings'), api('/api/system'), api('/api/cache'), api('/api/update')]);
   const mb = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b >= 1048576 ? `${Math.round(b / 1048576)} MB` : `${Math.max(0, Math.round(b / 1024))} KB`);
-  el.innerHTML = `<div class="panel" style="max-width:640px;margin-bottom:18px"><form id="tmdb">
+  el.innerHTML = `${updatesPanel(upd)}<div class="panel" style="max-width:640px;margin-bottom:18px"><form id="tmdb">
       <h3 style="margin-top:0">Online metadata (optional)</h3>
       <p class="muted small">Silo works fully offline using file names, folder artwork and embedded tags. Add a free <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener" style="color:var(--accent)">TMDB API key</a> to also fetch posters, backdrops, plots, genres and episode titles for movies and TV.</p>
       <label class="field">TMDB API key or read access token<input type="password" name="key" placeholder="${s.tmdbKeySet ? '•••••••• (saved)' : 'Paste key'}" autocomplete="off"></label>
@@ -256,6 +336,7 @@ async function settingsTab(el) {
         <tr><td class="muted">Data folder</td><td>${esc(s.dataDir)}</td></tr>
         <tr><td class="muted">Items</td><td>${esc(Object.entries(sys.items).map(([k, v]) => `${v} ${k}`).join(', ') || 'none')}</td></tr>
       </tbody></table></div>`;
+  wireUpdates(el, () => settingsTab(el));
   $('#lang').onsubmit = async (e) => {
     e.preventDefault();
     try { await api('/api/settings', { method: 'PUT', body: { language: e.target.language.value } }); toast('Saved'); } catch (err) { toast(err.message, true); }
@@ -398,6 +479,10 @@ export async function adminView(params, ctx) {
     ${[['libraries', 'Libraries'], ['youtube', 'YouTube'], ['activity', 'Now playing'], ['users', 'Users'], ['settings', 'Settings']].map(([t, l]) => `<a href="#/admin?tab=${t}" class="${t === tab ? 'active' : ''}">${l}</a>`).join('')}
     </div><div id="admin-body"><div class="spinner"></div></div>`;
   const el = $('#admin-body');
+  api('/api/update').then((u) => {
+    if (!u.available || tab === 'settings') return;
+    el.insertAdjacentHTML('beforebegin', `<div class="panel" style="margin-bottom:16px;border-color:var(--accent)">Silo ${esc(u.latest.version)} is available (you have ${esc(u.current)}). <a href="#/admin?tab=settings" style="color:var(--accent)">See what's new and update</a></div>`);
+  }).catch(() => {});
   if (tab === 'users') await usersTab(el);
   else if (tab === 'activity') await activityTab(el);
   else if (tab === 'settings') await settingsTab(el);

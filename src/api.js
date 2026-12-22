@@ -20,6 +20,7 @@ import { config } from './config.js';
 import { trickplayFor } from './trickplay.js';
 import { youtubeState, youtubeDir, channelsOut, addChannel, removeChannel, queueYouTube, trimChannel, clampKeep, recentDownloads, youtubeDisks } from './youtube.js';
 import { diskSpace, isLow } from './disk.js';
+import { currentVersion, updateStatus, checkForUpdate, startInstall } from './updater.js';
 import { cleanRating, ratingLevel, LEVELS } from './ratings.js';
 
 const PLAYABLE = new Set(['movie', 'episode', 'track']);
@@ -224,7 +225,7 @@ export function matchRoute(method, pathname) {
 
 // --- auth / setup
 
-route('GET', '/api/status', () => ({ name: 'Silo', version: '0.9.0', setupRequired: userCount() === 0, pairing: true }), { auth: false });
+route('GET', '/api/status', () => ({ name: 'Silo', version: currentVersion(), setupRequired: userCount() === 0, pairing: true }), { auth: false });
 
 route('POST', '/api/setup', ({ body, req, res }) => {
   if (userCount() > 0) throw httpError(403, 'Setup is already complete');
@@ -1322,6 +1323,13 @@ route('PUT', '/api/settings', ({ body }) => {
     setSetting('language', l);
   }
   return { ok: true };
+}, { admin: true });
+
+// Updates: see updater.js.
+route('GET', '/api/update', () => updateStatus(), { admin: true });
+route('POST', '/api/update/check', async () => { await checkForUpdate(); return updateStatus(); }, { admin: true });
+route('POST', '/api/update/install', () => {
+  try { return startInstall(); } catch (e) { throw httpError(409, e.message); }
 }, { admin: true });
 
 route('GET', '/api/system', () => ({

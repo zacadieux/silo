@@ -13,7 +13,8 @@ COPY public ./public
 ENV NODE_ENV=production \
     SILO_PORT=8096 \
     SILO_DATA_DIR=/config \
-    SILO_MEDIA_ROOT=/media
+    SILO_MEDIA_ROOT=/media \
+    SILO_IN_DOCKER=1
 
 RUN mkdir -p /config /media && chown -R node:node /config
 VOLUME ["/config"]

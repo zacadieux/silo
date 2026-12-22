@@ -81,7 +81,7 @@ const LIB_ICON = { movies: '🎬', tv: '📺', music: '🎵' };
 
 function renderNav() {
   const r = location.hash || '#/';
-  const link = (href, ico, label) => `<a href="${href}" class="${r === href || (href !== '#/' && r.startsWith(href + '/')) || r.startsWith(href + '?') ? 'active' : ''}"><span class="ico">${ico}</span>${esc(label)}</a>`;
+  const link = (href, ico, label, extra = '') => `<a href="${href}" class="${r === href || (href !== '#/' && r.startsWith(href + '/')) || r.startsWith(href + '?') ? 'active' : ''}"><span class="ico">${ico}</span>${esc(label)}${extra}</a>`;
   $('#nav').innerHTML = [
     link('#/', '⌂', 'Home'),
     link('#/playlists', '♫', 'Playlists'),
@@ -89,7 +89,7 @@ function renderNav() {
     link('#/history', '⟲', 'History'),
     state.libraries.length ? '<div class="section">Libraries</div>' : '',
     ...state.libraries.map((l) => link(`#/library/${l.id}`, LIB_ICON[l.type], l.name)),
-    state.me?.isAdmin ? '<div class="section">Server</div>' + link('#/admin', '⚙', 'Dashboard') : '',
+    state.me?.isAdmin ? '<div class="section">Server</div>' + link('#/admin', '⚙', 'Dashboard', state.update?.available ? ' <span class="nav-badge" title="An update is available">Update</span>' : '') : '',
   ].join('');
   const me = state.me;
   document.body.classList.toggle('kid', !!me?.kid);
@@ -109,6 +109,8 @@ function renderNav() {
 
 async function loadLibraries() {
   state.libraries = await api('/api/libraries');
+  // Admins see a notice in the menu when a new version of Silo is out.
+  if (state.me?.isAdmin && !state.update) api('/api/update').then((u) => { state.update = u; if (u.available) renderNav(); }).catch(() => {});
 }
 
 // ---------- views ----------

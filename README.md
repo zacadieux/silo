@@ -157,6 +157,9 @@ Silo uses [yt-dlp](https://github.com/yt-dlp/yt-dlp): it downloads the official 
 | `SILO_YOUTUBE_DIR` | `<data>/youtube` | Folder for the "YouTube" library Silo creates. With Docker, point it at a media folder (e.g. `/media/youtube`) rather than `/config` |
 | `SILO_YOUTUBE_HOURS` | `6` | How often each channel is checked |
 | `SILO_YTDLP` | | Use this yt-dlp instead of Silo's own copy |
+| `SILO_UPDATE_CHECK` | `1` | Set to `0` to stop Silo checking GitHub for new versions |
+| `SILO_WATCHTOWER_URL`, `SILO_WATCHTOWER_TOKEN` | | Docker only: lets **Update now** ask Watchtower to pull the new image (see Updates) |
+| `SILO_SUPERVISED` | | Set to `1` when a service manager (systemd, pm2, your host) restarts Silo after it exits, so updates hand the restart to it |
 
 ## Running without Docker
 
@@ -228,6 +231,16 @@ Profiles never have admin rights. To manage the server, switch back to the main 
 Browsers only offer "Install app" / "Add to Home Screen" (and only allow casting from some devices) when the site is served over **HTTPS**. On your home network the easiest way is a reverse proxy with a certificate, such as Nginx Proxy Manager or Caddy (both run fine as Portainer stacks), or Tailscale's `tailscale serve`. Over plain `http://192.168.x.x:8096` everything else still works.
 
 Folder watching relies on the OS reporting file changes. That works for local and USB drives on Linux. Network shares (SMB/NFS) often don't report changes; for those Silo falls back to the hourly scan. Very large libraries on Linux can hit the inotify limit; raise it on the host with `sysctl fs.inotify.max_user_watches=524288`.
+
+## Updates
+
+Silo checks GitHub for a new release twice a day. When one is out, admins see **Update** next to Dashboard in the menu and a notice on the Dashboard; **Dashboard → Settings → Updates** shows what's new. Your libraries, users and watch history are never touched by an update.
+
+- **Without Docker** (a download, a hosting panel, systemd): **Update now** downloads the release, checks its SHA-256 checksum, replaces Silo's program files (the old ones stay in `.update-backup`, and it rolls back if anything fails) and restarts. If a service manager runs Silo, set `SILO_SUPERVISED=1` so it does the restart.
+- **From a git checkout:** **Update now** checks out the new release tag and restarts. It refuses if you've changed files locally.
+- **Docker / Portainer:** a container is updated by pulling the new image. In Portainer: *Stacks › Silo › Update the stack* with *Re-pull image* on. With Compose: `docker compose pull && docker compose up -d`. For one-click updates from the Dashboard, run [Watchtower](https://containrrr.dev/watchtower/) with `WATCHTOWER_HTTP_API_UPDATE=true` and a `WATCHTOWER_HTTP_API_TOKEN`, then give Silo `SILO_WATCHTOWER_URL` (e.g. `http://watchtower:8080`) and `SILO_WATCHTOWER_TOKEN`.
+
+**Publishing a release:** set `"version"` in package.json, commit, then tag and push (`git tag v0.10.0 && git push origin v0.10.0`). The Release workflow runs the tests, packages `silo-<version>.tar.gz` with its checksum and publishes the GitHub release; the Docker workflow publishes the matching image.
 
 ## Backups
 
