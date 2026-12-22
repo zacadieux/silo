@@ -8,6 +8,7 @@ import { matchRoute } from './api.js';
 import { scanAll } from './scanner.js';
 import { refreshWatchers } from './watcher.js';
 import { pruneCache } from './cache.js';
+import { seedFromEnv } from './seed.js';
 import zlib from 'node:zlib';
 import { sendFile, mimeFor } from './stream.js';
 
@@ -119,12 +120,14 @@ export function createServer() {
   });
 }
 
-const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
-if (isMain) {
+/** Start listening and the background jobs (scans, folder watching, cache pruning). */
+export function startServer() {
+  seedFromEnv();
   const server = createServer();
   server.listen(config.port, config.host, () => {
     console.log(`Silo is running on http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.port}`);
     console.log(`Data directory: ${config.dataDir}`);
+    console.log(`ffmpeg: ${config.ffmpeg}  ffprobe: ${config.ffprobe}`);
   });
   // Rescan shortly after start, then on an interval.
   setTimeout(scanAll, 5_000).unref();
@@ -137,4 +140,8 @@ if (isMain) {
   const stop = () => { server.close(); process.exit(0); };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
+  return server;
 }
+
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+if (isMain) startServer();

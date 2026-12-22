@@ -145,6 +145,18 @@ All settings are environment variables:
 | `SILO_IMAGE_JOBS` | `3` | How many artwork thumbnails ffmpeg makes at once |
 | `SILO_CACHE_MAX_MB` | `4096` | Size cap for generated thumbnails, previews and subtitles in `/config/cache` |
 | `SILO_HLS_MAX_HEIGHT` | `1080` | Highest quality the adaptive stream offers. Lower it (e.g. `720`) on a weak CPU |
+| `SILO_FFMPEG` / `SILO_FFPROBE` | from `PATH` | Paths to ffmpeg and ffprobe. Without them or a system copy, Silo uses the static builds from the optional npm packages |
+
+### Setting up without a browser
+
+For servers set up from a hosting panel or a script, these variables do the first-run steps on start. Each step only adds what is missing, so they can stay set:
+
+| Variable | |
+| --- | --- |
+| `SILO_ADMIN_USERNAME` / `SILO_ADMIN_PASSWORD` | Create this admin if the server has no accounts yet |
+| `SILO_SEED_MEDIA` | A folder with `movies/`, `shows/` and/or `music/` inside. Each becomes a library |
+| `SILO_SEED_DEMO` | `1` fills `SILO_SEED_MEDIA` with generated test videos and songs first (`npm run demo:media`, about 3 minutes, once) |
+| `SILO_SEED_USERNAME` / `SILO_SEED_PASSWORD` | A regular account that only sees those libraries, e.g. for Roku's app reviewers. Its password follows the variable |
 
 ## Running without Docker
 
@@ -154,6 +166,25 @@ Requires Node.js 22.13+ and ffmpeg/ffprobe on the `PATH`.
 npm start           # http://localhost:8096
 npm test            # unit + end-to-end tests (end-to-end needs ffmpeg)
 ```
+
+On a host without ffmpeg, `npm install` adds static ffmpeg and ffprobe builds (optional dependencies), which Silo picks up by itself. Hosts that load the app through a wrapper, such as Hostinger's Node.js hosting, should start `src/start.js`, and keep `SILO_DATA_DIR` outside the deployed folder so redeploys don't reset the database.
+
+### Demo or review server on Hostinger
+
+The Roku store's test server (see [roku/STORE.md](roku/STORE.md)) can run on Hostinger Business or Cloud web hosting: a Node.js website deployed from this repository with Node 22, entry file `src/start.js`, no build script, and these environment variables:
+
+```
+SILO_DATA_DIR=/home/<user>/domains/<domain>/silo-data
+SILO_SEED_MEDIA=/home/<user>/domains/<domain>/silo-data/media
+SILO_SEED_DEMO=1
+SILO_ADMIN_USERNAME=...   SILO_ADMIN_PASSWORD=...
+SILO_SEED_USERNAME=...    SILO_SEED_PASSWORD=...
+SILO_TRUST_PROXY=1
+SILO_HLS_MAX_HEIGHT=720
+SILO_MAX_TRANSCODES=1
+```
+
+The demo videos are H.264/AAC MP4s, so a Roku plays them directly without transcoding.
 
 ## How playback works
 
