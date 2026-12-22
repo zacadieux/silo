@@ -1,0 +1,249 @@
+#!/bin/bash
+# End-to-end check on an Android TV emulator: install the APK, connect to a local Silo server, sign in with a
+# TV code, then browse and play a movie, an episode (Skip intro, Up next) and an album, using only remote keys.
+# Saves a screenshot and the on-screen text after each step into $OUT ("*" marks what has focus).
+#   e2e.sh <apk> <out dir> <server url as seen from the emulator> <server url from this machine> <user> <password>
+APK=$1; OUT=$2; EMU_SERVER=$3; SERVER=$4; USER=$5; PASS=$6
+PKG=com.cadicarp.silo.tv
+mkdir -p "$OUT"
+exec > >(tee -a "$OUT/run.log") 2>&1   # keep the whole run, checks included, with the screenshots
+n=0
+FAILS=0
+
+dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml 2>/dev/null; }
+
+# Visible text, with the focused element's text marked.
+texts() {
+  python3 -c '
+import sys, xml.etree.ElementTree as ET
+try: root = ET.fromstring(sys.stdin.read())
+except Exception: sys.exit()
+def walk(e, f):
+    f = f or e.get("focused") == "true"
+    r = e.get("resource-id") or ""
+    if r.startswith("screen-"): print("[" + r + "]")
+    t = e.get("text") or e.get("content-desc")
+    if t: print(("* " if f else "  ") + t)
+    for c in e: walk(c, f)
+walk(root, False)'
+}
+
+shot() {
+  n=$((n + 1))
+  local name; name=$(printf '%02d-%s' "$n" "$1")
+  adb exec-out screencap -p > "$OUT/$name.png"
+  dump > "$OUT/$name.xml"
+  texts < "$OUT/$name.xml" > "$OUT/$name.txt"
+  echo "== $name"; head -40 "$OUT/$name.txt"
+}
+key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 0.9; done; }
+focused() { dump | texts | grep '^\* ' | head -3; }
+check() { # check <label> <text expected on screen>
+  if dump | texts | grep -q "$2" || dump | grep -q "$2"; then echo "ok: $1"; else echo "FAIL: $1 (no \"$2\")"; FAILS=$((FAILS + 1)); fi
+}
+wait_for() { # wait_for <text> <seconds>
+  for _ in $(seq 1 "$2"); do dump | grep -q "$1" && return 0; sleep 1; done
+  echo "!! timed out waiting for: $1"; return 1
+}
+# Press <key> until the focused element shows <text> (at most 10 presses).
+move_to() {
+  for _ in $(seq 1 10); do
+    focused | grep -q "$2" && return 0
+    adb shell input keyevent "$1"; sleep 0.7
+  done
+  echo "!! couldn't reach $2"; FAILS=$((FAILS + 1)); return 1
+}
+home() { # Back until Home shows (never one Back too many: Back on Home leaves the app)
+  for _ in 1 2 3 4 5 6; do sleep 1.5; dump | grep -q 'resource-id="screen-home"' && return 0; adb shell input keyevent KEYCODE_BACK; sleep 1.5; done
+  echo "!! never got back to Home"; FAILS=$((FAILS + 1))
+}
+leave_player() { # Back hides the controls first if they are showing
+  for _ in 1 2 3; do dump | grep -q "screen-player" || return 0; key KEYCODE_BACK; sleep 2; done
+}
+menu() { # go to the top menu and open an entry
+  key KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP KEYCODE_DPAD_UP
+  move_to KEYCODE_DPAD_LEFT "Home"
+  move_to KEYCODE_DPAD_RIGHT "$1"
+  key KEYCODE_DPAD_CENTER
+  sleep 4
+}
+
+adb logcat -c
+adb install -r "$APK" || exit 1
+adb shell settings put system screen_off_timeout 1800000
+adb shell am start -n $PKG/.MainActivity
+sleep 6
+shot server
+
+# Type the server address (the box already holds "http://") and connect.
+adb shell input text "${EMU_SERVER#http://}"
+sleep 1
+key KEYCODE_ENTER
+sleep 4
+dump | grep -q "type this code" || { key KEYCODE_BACK KEYCODE_DPAD_DOWN KEYCODE_DPAD_CENTER; sleep 4; }
+wait_for "type this code" 20
+shot signin
+
+# Enter the TV's code on the "web": sign in as the user and link the code.
+CODE=$(grep -oE '"[A-Z0-9]{3} [A-Z0-9]{3}"' "$OUT/$(printf '%02d' $n)-signin.xml" | head -1 | tr -d '" ')
+echo "code: $CODE"
+TOKEN=$(curl -s -H 'content-type: application/json' -d "{\"username\":\"$USER\",\"password\":\"$PASS\"}" "$SERVER/api/login" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+curl -s -H 'content-type: application/json' -H "authorization: Bearer $TOKEN" -d "{\"code\":\"$CODE\"}" "$SERVER/api/devices/link"; echo
+wait_for "Latest in" 30
+sleep 4
+shot home
+check "home has the movies row" "Latest in Movies"
+
+# ---- A movie from the Movies library (A–Z: Mandelbrot Drift first)
+menu "Movies"
+shot movies
+check "library opens with a title focused" "^\* Mandelbrot Drift"
+key KEYCODE_DPAD_CENTER
+sleep 4
+shot movie-details
+check "details: Play focused" "^\* .*Play"
+key KEYCODE_DPAD_CENTER
+sleep 10
+shot movie-playing
+check "skip intro offered during the opening" "Skip intro"
+key KEYCODE_DPAD_CENTER
+sleep 3
+shot movie-after-skip
+key KEYCODE_DPAD_UP
+sleep 0.5
+shot movie-controls
+# Right while watching: scrub on the seek bar, with a thumbnail from the server's BIF file above it.
+sleep 5
+adb shell input keyevent KEYCODE_DPAD_RIGHT; sleep 0.3; adb shell input keyevent KEYCODE_DPAD_RIGHT; sleep 0.3
+adb exec-out screencap -p > "$OUT/$(printf '%02d' $((n + 1)))-movie-scrub.png"; n=$((n + 1))
+sleep 3
+leave_player
+sleep 2
+shot back-on-details
+check "Back from the player returns to the details page" "Mark watched"
+check "details now offer Resume" "Resume from"
+home
+sleep 3
+shot home-after-movie
+check "Continue watching on Home" "Continue watching"
+
+# ---- Google TV home screen: Continue watching row, and opening a title from it
+sleep 3
+key KEYCODE_HOME
+sleep 6
+shot tv-home-screen
+grep -q "Mandelbrot" "$OUT/$(printf '%02d' $n)-tv-home-screen.txt" && echo "ok: in the home screen's Continue watching row" || { echo "FAIL: not in the home screen's Continue watching row"; FAILS=$((FAILS + 1)); }
+MID=$(curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/search?q=Mandelbrot" | python3 -c 'import sys,json;print(json.load(sys.stdin)["results"][0]["id"])')
+adb shell am start -a android.intent.action.VIEW -d "silo://play/$MID"
+sleep 9
+shot opened-from-home-screen
+check "a Continue watching link opens the player" "screen-player"
+key KEYCODE_BACK
+sleep 2
+dump | grep -q "screen-player" && key KEYCODE_BACK
+adb shell am start -n $PKG/.MainActivity
+sleep 5
+home
+
+# ---- Genre filter
+menu "Movies"
+key KEYCODE_DPAD_UP
+move_to KEYCODE_DPAD_RIGHT "Genre"
+key KEYCODE_DPAD_CENTER
+sleep 2
+shot genre-picker
+check "genres listed" "Documentary"
+move_to KEYCODE_DPAD_DOWN "Documentary"
+key KEYCODE_DPAD_CENTER
+sleep 3
+shot movies-documentary
+check "filter applied" "Genre: Documentary"
+dump | texts | grep -q "Mandelbrot" && { echo "FAIL: Mandelbrot shown under Documentary"; FAILS=$((FAILS + 1)); }
+home
+sleep 2
+
+# ---- A show: Pattern Lab, first episode, Skip intro, Up next
+menu "TV Shows"
+shot shows
+key KEYCODE_DPAD_CENTER
+sleep 4
+shot series
+check "series: Play S1:E1" "Play S1:E1"
+key KEYCODE_DPAD_DOWN
+sleep 1
+shot series-episodes
+check "Down lands on the first episode" "^\* Color Bars"
+key KEYCODE_DPAD_CENTER
+sleep 4
+shot episode
+key KEYCODE_DPAD_CENTER
+sleep 8
+shot episode-intro
+check "skip intro on the episode" "Skip intro"
+key KEYCODE_DPAD_CENTER
+sleep 2
+for i in 1 2 3 4 5 6; do adb shell input keyevent KEYCODE_MEDIA_FAST_FORWARD; sleep 0.4; done
+sleep 18
+shot up-next
+check "Up next card near the end" "Up next in"
+key KEYCODE_DPAD_CENTER
+sleep 8
+shot next-episode
+check "next episode plays" "player controls"
+leave_player
+sleep 3
+shot after-episodes
+home
+sleep 3
+shot home-after-show
+check "Next up on Home" "Next up"
+
+# ---- Music: artist, album, play
+menu "Music"
+shot music
+key KEYCODE_DPAD_CENTER
+sleep 4
+shot artist
+key KEYCODE_DPAD_DOWN KEYCODE_DPAD_CENTER
+sleep 4
+shot album
+check "album: Play album focused" "^\* .*Play album"
+key KEYCODE_DPAD_CENTER
+sleep 8
+shot music-playing
+check "music player shows the song" "Low Hum"
+key KEYCODE_BACK
+sleep 3
+
+# ---- Settings: subtitle preference, saved to the profile on the server
+home
+menu "Settings"
+shot settings
+key KEYCODE_DPAD_DOWN
+move_to KEYCODE_DPAD_RIGHT "Subtitles:"
+key KEYCODE_DPAD_CENTER
+sleep 2
+shot subtitle-picker
+move_to KEYCODE_DPAD_UP "^\* Always"
+key KEYCODE_DPAD_CENTER
+sleep 3
+shot settings-saved
+check "setting shows the new choice" "Subtitles: Always"
+MODE=$(curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/me" | python3 -c 'import sys,json;print(json.load(sys.stdin)["prefs"].get("subtitleMode"))')
+[ "$MODE" = "always" ] && echo "ok: saved on the server" || { echo "FAIL: server has subtitleMode=$MODE"; FAILS=$((FAILS + 1)); }
+
+# ---- Search
+home
+menu "Search"
+adb shell input text "pattern"
+sleep 4
+key KEYCODE_BACK
+sleep 2
+shot search
+check "search finds the show" "Pattern Lab"
+
+adb logcat -d > "$OUT/logcat.txt"
+grep -E "FATAL|AndroidRuntime|com.cadicarp|ExoPlayer|MediaCodec.*rror" "$OUT/logcat.txt" | tail -120 > "$OUT/logcat-app.txt"
+curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/home" | python3 -c 'import sys,json;d=json.load(sys.stdin);print("resume:",[(i["title"],round(i.get("position") or 0)) for i in d["resume"]]);print("nextUp:",[i["title"] for i in d["nextUp"]])' | tee "$OUT/server-state.txt"
+echo "checks failed: $FAILS" | tee -a "$OUT/server-state.txt"
+exit 0
