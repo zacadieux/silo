@@ -45,7 +45,7 @@ before(async () => {
     const dir = path.join(media, 'movies', `${name} (${year})`);
     fs.mkdirSync(dir, { recursive: true });
     ff('-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=24', '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', path.join(dir, `${name} (${year}).mp4`));
-    fs.writeFileSync(path.join(dir, 'movie.nfo'), `<movie><title>${name}</title><plot>Part of the saga.</plot><set><name>The Saga</name></set></movie>`);
+    fs.writeFileSync(path.join(dir, 'movie.nfo'), `<movie><title>${name}</title><plot>Part of the saga.</plot><genre>Western</genre><set><name>The Saga</name></set><actor><name>Ada Quill</name></actor></movie>`);
   }
   // A Blu-ray style rip with a picture subtitle track (a white box from 0.5 s to 5 s), with Spanish and English audio.
   const extras = path.join(media, 'extras', 'Subbed (2021)');
@@ -119,6 +119,25 @@ test('collections, playlists and signed links', { skip: !hasFfmpeg && 'ffmpeg no
   assert.deepEqual(cols.map((c) => [c.name, c.count]), [['The Saga', 2]]);
   const inSaga = (await call('/api/libraries/1/items?collection=The%20Saga&sort=oldest')).data.items.map((i) => i.title);
   assert.deepEqual(inSaga, ['Saga One', 'Saga Two']);
+
+  // Search also finds cast, genre and description, after title matches, and says why.
+  const byCast = (await call('/api/search?q=ada%20quill')).data.results;
+  assert.deepEqual(byCast.map((r) => [r.title, r.matched]), [['Saga One', 'cast'], ['Saga Two', 'cast']]);
+  assert.deepEqual((await call('/api/search?q=western')).data.results.map((r) => r.matched), ['genre', 'genre']);
+  assert.deepEqual((await call('/api/search?q=saga')).data.results.map((r) => r.matched), ['title', 'title']);
+  assert.equal((await call('/api/search?q=the%20saga.')).data.results[0].matched, 'plot');
+  const one = (await call('/api/libraries/1/items?collection=The%20Saga&sort=oldest')).data.items[0];
+  assert.deepEqual((await call(`/api/items/${one.id}`)).data.people, ['Ada Quill']);
+
+  // Editing an .nfo is picked up by the next scan even though the video file didn't change.
+  const nfo = path.join(media, 'movies', 'Saga Two (2003)', 'movie.nfo');
+  fs.writeFileSync(nfo, fs.readFileSync(nfo, 'utf8').replace('Part of the saga.', 'The saga ends.'));
+  const later = new Date(Date.now() + 5000);
+  fs.utimesSync(nfo, later, later);
+  await call('/api/libraries/1/scan', { method: 'POST' });
+  await waitScan();
+  const two = (await call('/api/libraries/1/items?collection=The%20Saga&sort=oldest')).data.items[1];
+  assert.equal((await call(`/api/items/${two.id}`)).data.overview, 'The saga ends.');
 
   const series = (await call('/api/libraries/2/items')).data.items[0];
   const pl = (await call('/api/playlists', { method: 'POST', body: { name: 'Mix', itemIds: [series.id] } })).data;
@@ -246,7 +265,7 @@ test('picture subtitles, language preferences, favorites and lyrics', { skip: !h
 
   // Language preferences are stored per user and validated.
   const prefs = (await call('/api/me/prefs', { method: 'PUT', body: { audioLanguage: 'ENG', subtitleMode: 'bogus' } })).data;
-  assert.deepEqual(prefs, { audioLanguage: 'eng', subtitleLanguage: '', subtitleMode: 'forced' });
+  assert.deepEqual(prefs, { audioLanguage: 'eng', subtitleLanguage: '', subtitleMode: 'auto', homeLanguage: 'eng' });
   assert.equal((await call('/api/me')).data.prefs.audioLanguage, 'eng');
 
   // Favorites: toggle, flag on items, home shelf, library filter.

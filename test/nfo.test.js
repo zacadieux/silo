@@ -11,14 +11,16 @@ test('movie nfo', () => {
   <genre>Comedy</genre><genre>Romance</genre>
   <uniqueid type="imdb">tt0211915</uniqueid><uniqueid type="tmdb" default="true">194</uniqueid>
   <premiered>2001-04-25</premiered>
+  <actor><name>Audrey Tautou</name><role>Amélie</role></actor><actor><name>Mathieu Kassovitz</name></actor>
 </movie>`);
+  assert.equal(n.people, 'Audrey Tautou, Mathieu Kassovitz');
   assert.equal(n.title, 'Amélie & Friends');
   assert.equal(n.year, 2001);
   assert.equal(n.rating, 7.9);
   assert.equal(n.tmdbId, 194);
   assert.equal(n.genres, 'Comedy, Romance');
   assert.match(n.overview, /shy waitress/);
-  assert.deepEqual(Object.keys(nfoFields(n)).sort(), ['genres', 'overview', 'rating', 'title', 'tmdb_id', 'year']);
+  assert.deepEqual(Object.keys(nfoFields(n)).sort(), ['genres', 'overview', 'people', 'rating', 'title', 'tmdb_id', 'year']);
 });
 
 test('episode nfo and non-xml nfo', () => {

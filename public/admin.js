@@ -1,5 +1,5 @@
 // Admin dashboard: libraries, users, settings.
-import { $, esc, api, toast } from './util.js';
+import { $, esc, api, toast, LANGUAGES } from './util.js';
 
 const TYPES = { movies: 'Movies', tv: 'TV shows', music: 'Music' };
 let pollTimer = null;
@@ -116,7 +116,9 @@ async function librariesTab(el, ctx) {
   const scanLine = scan.running
     ? `<div class="panel" style="margin-bottom:16px">Scanning <b>${esc(scan.libraryName)}</b>… ${scan.done} / ${scan.total} files${scan.queue.length ? ` · ${scan.queue.length} more queued` : ''}</div>`
     : scan.lastError ? `<div class="panel" style="margin-bottom:16px;color:var(--danger)">Last scan error: ${esc(scan.lastError)}</div>` : '';
-  el.innerHTML = `${scanLine}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add library</button><button class="btn" data-a="scanall" ${libs.length ? '' : 'disabled'}>↻ Scan all</button></div>
+  const low = libs.flatMap((l) => l.lowSpace || []).filter((d, i, a) => a.findIndex((x) => x.total === d.total && x.free === d.free) === i);
+  const lowLine = low.map((d) => `<div class="panel" style="margin-bottom:16px;border-color:var(--danger);color:var(--danger)">Low disk space: ${(d.free / 1e9).toFixed(1)} GB free of ${(d.total / 1e9).toFixed(0)} GB on the drive with ${esc(d.path)}</div>`).join('');
+  el.innerHTML = `${scanLine}${lowLine}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add library</button><button class="btn" data-a="scanall" ${libs.length ? '' : 'disabled'}>↻ Scan all</button></div>
     ${libs.length ? `<table class="list"><thead><tr><th>Name</th><th>Type</th><th>Folders</th><th>Items</th><th>Last scan</th><th></th></tr></thead><tbody>
       ${libs.map((l) => `<tr><td><a href="#/library/${l.id}"><b>${esc(l.name)}</b></a></td><td>${TYPES[l.type]}</td>
         <td class="small">${l.paths.map((p) => esc(p) + (l.offline.includes(p) ? ' <span class="badge" style="color:var(--danger)" title="Folder missing or empty at last scan. Items kept.">offline</span>' : '')).join('<br>')}</td>
@@ -222,15 +224,99 @@ async function usersTab(el) {
   };
 }
 
+
+// ---------- updates ----------
+
+const UPDATE_STEPS_DOCKER = `<ul class="small" style="margin:8px 0 0;padding-left:18px;line-height:1.7">
+  <li><b>Portainer:</b> Stacks › your Silo stack › <i>Update the stack</i> with <i>Re-pull image</i> on (or <i>Pull and redeploy</i> for a Git stack).</li>
+  <li><b>Docker Compose:</b> <code>docker compose pull &amp;&amp; docker compose up -d</code> (built from the repo: <code>git pull &amp;&amp; docker compose up -d --build</code>).</li>
+  <li><b>One click from here:</b> run <a href="https://containrrr.dev/watchtower/" target="_blank" rel="noopener" style="color:var(--accent)">Watchtower</a> with its HTTP API on, and set <code>SILO_WATCHTOWER_URL</code> and <code>SILO_WATCHTOWER_TOKEN</code> for Silo (see the README).</li></ul>`;
+
+/** Release notes are Markdown; show headings, bullets and links readably without a Markdown library. */
+function notesHtml(md) {
+  return md.split(/\r?\n/).map((line) => {
+    let h = esc(line).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(https:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:var(--accent)">$1</a>');
+    if (/^#{1,6}\s/.test(line)) return `<div style="font-weight:600;color:var(--text);margin-top:6px">${h.replace(/^#+\s*/, '')}</div>`;
+    if (/^\s*[-*]\s/.test(line)) return `<div style="padding-left:14px;text-indent:-10px">• ${h.replace(/^\s*[-*]\s/, '')}</div>`;
+    return h ? `<div>${h}</div>` : '';
+  }).join('');
+}
+
+function updatesPanel(u) {
+  const when = u.checkedAt ? `Checked ${ago(u.checkedAt)}` : 'Not checked yet';
+  let body;
+  if (!u.enabled) body = '<p class="muted small">Automatic checks are off (<code>SILO_UPDATE_CHECK=0</code>). You can still check now.</p>';
+  if (u.installing || u.step) {
+    body = `<p data-r="upd-step"><span class="spinner sm"></span> ${esc(u.step || 'Working')}…</p>`;
+  } else if (u.available) {
+    body = `<p style="margin:0 0 8px"><b>Silo ${esc(u.latest.version)}</b> is available. You have ${esc(u.current)}.</p>
+      ${u.latest.notes ? `<details><summary class="small" style="cursor:pointer">What's new</summary><div class="small muted" style="max-height:240px;overflow:auto;margin-top:8px;line-height:1.6">${notesHtml(u.latest.notes)}</div></details>` : ''}
+      <div class="row" style="margin-top:12px">${u.canInstall ? '<button class="btn primary" data-upd="install">Update now</button>' : ''}<a class="btn" href="${esc(u.latest.url)}" target="_blank" rel="noopener">Release page</a></div>
+      ${u.method === 'docker' && !u.watchtower ? `<p class="small" style="margin:12px 0 0">Silo runs in Docker, so it updates by pulling the new image:</p>${UPDATE_STEPS_DOCKER}` : ''}
+      ${u.canInstall ? `<p class="muted small" style="margin:10px 0 0">${u.method === 'docker' ? 'Watchtower pulls the new image and restarts Silo.' : u.method === 'git' ? 'Silo checks out the new version with git and restarts.' : 'Silo downloads the release, checks it, replaces its program files (the old ones are kept in .update-backup) and restarts.'} Your libraries, users and watch history aren't touched. Anyone watching will be interrupted for a few seconds.</p>` : ''}`;
+  } else {
+    body = `<p style="margin:0">Silo ${esc(u.current)} is up to date.</p>`;
+  }
+  return `<div class="panel" style="max-width:640px;margin-bottom:18px" id="updates"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Updates</h3>
+      <button class="btn sm" data-upd="check" ${u.checking || u.installing ? 'disabled' : ''}>Check now</button></div>
+    <div style="margin-top:10px">${body}</div>
+    <div class="muted small" style="margin-top:10px">${when}${u.checkError ? ` · <span style="color:var(--danger)">Couldn't check: ${esc(u.checkError)}</span>` : ''}${u.error ? ` · <span style="color:var(--danger)">${esc(u.error)}</span>` : ''}</div></div>`;
+}
+
+/** Wires the Updates panel: check, install, then follow the restart and reload into the new version. */
+function wireUpdates(el, refresh) {
+  if (el.dataset.updWired) return; // the Settings tab re-renders into the same element
+  el.dataset.updWired = '1';
+  el.addEventListener('click', async (e) => {
+    const a = e.target.closest('[data-upd]')?.dataset.upd;
+    if (!a) return;
+    e.preventDefault();
+    try {
+      if (a === 'check') {
+        e.target.disabled = true;
+        await api('/api/update/check', { method: 'POST' });
+        return refresh();
+      }
+      if (a === 'install') {
+        const u = await api('/api/update');
+        await api('/api/update/install', { method: 'POST' });
+        followInstall(u.latest.version, refresh);
+      }
+    } catch (err) { toast(err.message, true); refresh(); }
+  });
+}
+
+async function followInstall(target, refresh) {
+  const box = $('#updates');
+  const say = (t) => { if (box) $('div', box).nextElementSibling.innerHTML = `<p><span class="spinner sm"></span> ${esc(t)}</p>`; };
+  say('Installing…');
+  const until = Date.now() + 10 * 60_000;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 1500));
+    try {
+      const st = await fetch('/api/status', { cache: 'no-store' }).then((r) => r.json());
+      if (st.version === target) { toast(`Updated to Silo ${target}`); setTimeout(() => location.reload(), 800); return; }
+      const u = await api('/api/update').catch(() => null);
+      if (u && !u.installing && u.error) { toast(u.error, true); return refresh(); }
+      if (u?.step) say(`${u.step}…`);
+    } catch { say('Restarting…'); }
+  }
+  toast('Silo is taking a while to come back. Reload the page in a minute.', true);
+}
+
 async function settingsTab(el) {
-  const [s, sys, cache] = await Promise.all([api('/api/settings'), api('/api/system'), api('/api/cache')]);
+  const [s, sys, cache, upd] = await Promise.all([api('/api/settings'), api('/api/system'), api('/api/cache'), api('/api/update')]);
   const mb = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b >= 1048576 ? `${Math.round(b / 1048576)} MB` : `${Math.max(0, Math.round(b / 1024))} KB`);
-  el.innerHTML = `<div class="panel" style="max-width:640px;margin-bottom:18px"><form id="tmdb">
+  el.innerHTML = `${updatesPanel(upd)}<div class="panel" style="max-width:640px;margin-bottom:18px"><form id="tmdb">
       <h3 style="margin-top:0">Online metadata (optional)</h3>
       <p class="muted small">Silo works fully offline using file names, folder artwork and embedded tags. Add a free <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener" style="color:var(--accent)">TMDB API key</a> to also fetch posters, backdrops, plots, genres and episode titles for movies and TV.</p>
       <label class="field">TMDB API key or read access token<input type="password" name="key" placeholder="${s.tmdbKeySet ? '•••••••• (saved)' : 'Paste key'}" autocomplete="off"></label>
       ${s.tmdbFromEnv ? '<p class="muted small">A key is set through the TMDB_API_KEY environment variable.</p>' : ''}
       <div class="row"><button class="btn primary">Save</button>${s.tmdbKeySet ? '<button type="button" class="btn danger" data-clear>Remove key</button>' : ''}</div></form></div>
+    <div class="panel" style="max-width:640px;margin-bottom:18px"><form id="lang">
+      <h3 style="margin-top:0">Household language</h3>
+      <p class="muted small">The language everyone here speaks. When a video's audio is in another language, Silo turns on subtitles in this one (unless a profile chose otherwise under Account › Playback).</p>
+      <div class="row"><select name="language">${LANGUAGES.map(([c, n]) => `<option value="${c}" ${c === s.language ? 'selected' : ''}>${n}</option>`).join('')}</select><button class="btn primary">Save</button></div></form></div>
     <div class="panel" style="max-width:640px;margin-bottom:18px"><h3 style="margin-top:0">Backup</h3>
       <p class="muted small">Downloads Silo's database: users, libraries, watch history and playlists. Your media files aren't included (they stay on your drives). To restore, stop Silo, delete <code>silo.db</code>, <code>silo.db-wal</code> and <code>silo.db-shm</code> from the config folder, put the backup there renamed to <code>silo.db</code>, and start Silo again.</p>
       <a class="btn" href="/api/backup" download>⤓ Download backup</a></div>
@@ -250,6 +336,11 @@ async function settingsTab(el) {
         <tr><td class="muted">Data folder</td><td>${esc(s.dataDir)}</td></tr>
         <tr><td class="muted">Items</td><td>${esc(Object.entries(sys.items).map(([k, v]) => `${v} ${k}`).join(', ') || 'none')}</td></tr>
       </tbody></table></div>`;
+  wireUpdates(el, () => settingsTab(el));
+  $('#lang').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api('/api/settings', { method: 'PUT', body: { language: e.target.language.value } }); toast('Saved'); } catch (err) { toast(err.message, true); }
+  };
   $('#tmdb').onsubmit = async (e) => {
     e.preventDefault();
     const key = e.target.key.value.trim();
@@ -290,15 +381,111 @@ async function activityTab(el) {
   activityTimer = setTimeout(() => { if (location.hash.includes('tab=activity')) activityTab(el).catch(() => {}); }, 5000);
 }
 
+async function youtubeTab(el, ctx) {
+  const [data, libs] = await Promise.all([api('/api/youtube'), api('/api/libraries')]);
+  const tvLibs = libs.filter((l) => l.type === 'tv');
+  const st = data.state;
+  const status = st.running
+    ? `<div class="panel" style="margin-bottom:16px">Checking <b>${esc(st.channel || '…')}</b>${st.video ? ` · downloading “${esc(st.video)}”${st.progress != null ? ` ${Math.round(st.progress)}%` : ''}` : ''}${st.queued ? ` · ${st.queued} more queued` : ''}</div>` : '';
+  const gb = (b) => (b < 1e9 ? `${Math.round(b / 1e6)} MB` : `${(b / 1e9).toFixed(b < 10e9 ? 1 : 0)} GB`);
+  const disks = data.channels.length ? (data.disks || []).map((d) => {
+    const low = d.free < Math.max(d.minFree, Math.min(10e9, d.total * 0.05));
+    const usedPct = Math.min(100, ((d.total - d.free) / d.total) * 100);
+    return `<div class="panel" style="margin-bottom:16px${low ? ';border-color:var(--danger)' : ''}">
+      <div class="row" style="justify-content:space-between"><b>Drive space</b><span class="muted small">${esc(d.path)}</span></div>
+      <div class="meter" style="margin:8px 0 6px"><i style="width:${usedPct.toFixed(1)}%${low ? ';background:var(--danger)' : ''}"></i></div>
+      <div class="small ${low ? '' : 'muted'}" ${low ? 'style="color:var(--danger)"' : ''}>${gb(d.free)} free of ${gb(d.total)} · YouTube videos use ${gb(d.used)}${low ? ` · Running low: downloads pause below ${gb(d.minFree)} free. Lower “keep”, or watch some videos so they can be removed.` : ''}</div></div>`;
+  }).join('') : '';
+  const recent = data.recent?.length ? `<h3 style="margin:22px 0 8px">New downloads</h3><table class="list"><tbody>${data.recent.map((r) => `<tr>
+      <td>${r.itemId ? `<a href="#/item/${r.itemId}"><b>${esc(r.title)}</b></a>` : `<b>${esc(r.title)}</b>`}</td><td class="small muted">${esc(r.channel)}</td><td class="small muted">${ago(r.at)}</td></tr>`).join('')}</tbody></table>` : '';
+  el.innerHTML = `${status}${disks}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add channel</button><button class="btn" data-a="checkall" ${data.channels.length ? '' : 'disabled'}>↻ Check all now</button></div>
+    ${data.channels.length ? `<table class="list"><thead><tr><th>Channel</th><th>Library</th><th>Keep</th><th>Videos</th><th>Last check</th><th></th></tr></thead><tbody>
+      ${data.channels.map((c) => `<tr><td><a href="${esc(c.url)}" target="_blank" rel="noopener"><b>${esc(c.name)}</b></a>${c.lastError ? `<div class="small" style="color:var(--danger)">${esc(c.lastError)}</div>` : ''}</td>
+        <td class="small">${esc(c.libraryName || '')}</td>
+        <td><input type="number" min="1" max="200" value="${c.keep}" data-keep="${c.id}" style="width:64px" title="Newest videos to keep. Older ones are deleted once watched."></td>
+        <td class="small">${c.videos}${c.removed ? ` <span class="muted">(${c.removed} watched &amp; removed)</span>` : ''}</td>
+        <td class="small">${c.checking ? 'checking…' : c.queued ? 'queued' : ago(c.lastChecked)}</td>
+        <td style="white-space:nowrap"><button class="btn sm" data-check="${c.id}">Check now</button> <button class="btn sm danger" data-del="${c.id}">Remove</button></td></tr>`).join('')}
+      </tbody></table>` : '<div class="empty">Add a YouTube channel and Silo downloads its newest videos as a show, then keeps it up to date.</div>'}
+    ${recent}
+    <p class="muted small" style="margin-top:14px">Silo checks every channel every few hours and downloads new uploads (up to 1080p) with yt-dlp. Each channel keeps its newest videos; when newer ones arrive, the oldest ones that have been watched are deleted. Unwatched videos are never deleted.</p>`;
+  const refresh = () => youtubeTab(el, ctx);
+  el.onchange = async (e) => {
+    const id = e.target.dataset.keep;
+    if (!id) return;
+    try { await api(`/api/youtube/${id}`, { method: 'PUT', body: { keep: Number(e.target.value) } }); toast('Saved'); } catch (err) { toast(err.message, true); }
+  };
+  el.onclick = async (e) => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    try {
+      if (t.dataset.a === 'checkall') { await api('/api/youtube/check', { method: 'POST' }); toast('Checking channels…'); refresh(); }
+      if (t.dataset.check) { await api(`/api/youtube/${t.dataset.check}/check`, { method: 'POST' }); toast('Checking…'); refresh(); }
+      if (t.dataset.del) {
+        const c = data.channels.find((x) => x.id === Number(t.dataset.del));
+        const m = modal(`<h3>Remove “${esc(c.name)}”?</h3><p class="muted">Silo stops checking this channel.</p>
+          <label class="row small" style="gap:8px;margin:10px 0"><input type="checkbox" data-r="files"> Also delete the ${c.videos} video${c.videos === 1 ? '' : 's'} Silo downloaded</label>
+          <div class="row"><span class="spacer"></span><button class="btn" data-x="no">Cancel</button><button class="btn primary" data-x="yes">Remove</button></div>`);
+        m.el.onclick = async (ev) => {
+          const x = ev.target.dataset.x;
+          if (x === 'no') m.close();
+          if (x === 'yes') {
+            await api(`/api/youtube/${c.id}${$('[data-r="files"]', m.el).checked ? '?files=1' : ''}`, { method: 'DELETE' });
+            m.close(); ctx.onLibrariesChanged(); refresh();
+          }
+        };
+      }
+      if (t.dataset.a === 'add') {
+        const m = modal(`<h3>Add a YouTube channel</h3><form>
+          <label class="field">Channel<input type="text" name="url" placeholder="@channel or https://www.youtube.com/@channel" required></label>
+          <label class="field">Keep the newest<input type="number" name="keep" value="5" min="1" max="200" style="width:90px"> <span class="small muted">videos (watched ones are replaced by new uploads)</span></label>
+          <label class="field">Library<select name="lib">
+            ${tvLibs.map((l) => `<option value="${l.id}" ${/youtube/i.test(l.name) ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}
+            <option value="" ${tvLibs.some((l) => /youtube/i.test(l.name)) ? '' : 'selected'}>New “YouTube” library (${esc(data.folder)})</option></select></label>
+          <p class="muted small" data-r="msg"></p>
+          <div class="row" style="margin-top:16px"><span class="spacer"></span><button type="button" class="btn" data-x="cancel">Cancel</button><button class="btn primary">Add</button></div></form>`);
+        const form = $('form', m.el);
+        $('[data-x="cancel"]', m.el).onclick = () => m.close();
+        form.onsubmit = async (ev) => {
+          ev.preventDefault();
+          const btn = $('button.primary', form);
+          btn.disabled = true;
+          $('[data-r="msg"]', m.el).textContent = 'Looking up the channel…';
+          try {
+            const r = await api('/api/youtube', { method: 'POST', body: { url: form.url.value.trim(), keep: Number(form.keep.value) || 5, libraryId: Number(form.lib.value) || null } });
+            m.close();
+            toast(`${r.name} added. Downloading its newest videos…`);
+            ctx.onLibrariesChanged();
+            refresh();
+          } catch (err) {
+            btn.disabled = false;
+            $('[data-r="msg"]', m.el).textContent = err.message;
+          }
+        };
+        form.url.focus();
+      }
+    } catch (err) { toast(err.message, true); }
+  };
+  clearTimeout(pollTimer);
+  if (st.running || st.queued) {
+    pollTimer = setTimeout(() => { if (location.hash.includes('tab=youtube') && !$('.modal') && document.activeElement?.type !== 'number') refresh(); }, 3000);
+  }
+}
+
 export async function adminView(params, ctx) {
   const tab = params.get('tab') || 'libraries';
   const view = $('#view');
   view.innerHTML = `<h1>Dashboard</h1><div class="tabs">
-    ${[['libraries', 'Libraries'], ['activity', 'Now playing'], ['users', 'Users'], ['settings', 'Settings']].map(([t, l]) => `<a href="#/admin?tab=${t}" class="${t === tab ? 'active' : ''}">${l}</a>`).join('')}
+    ${[['libraries', 'Libraries'], ['youtube', 'YouTube'], ['activity', 'Now playing'], ['users', 'Users'], ['settings', 'Settings']].map(([t, l]) => `<a href="#/admin?tab=${t}" class="${t === tab ? 'active' : ''}">${l}</a>`).join('')}
     </div><div id="admin-body"><div class="spinner"></div></div>`;
   const el = $('#admin-body');
+  api('/api/update').then((u) => {
+    if (!u.available || tab === 'settings') return;
+    el.insertAdjacentHTML('beforebegin', `<div class="panel" style="margin-bottom:16px;border-color:var(--accent)">Silo ${esc(u.latest.version)} is available (you have ${esc(u.current)}). <a href="#/admin?tab=settings" style="color:var(--accent)">See what's new and update</a></div>`);
+  }).catch(() => {});
   if (tab === 'users') await usersTab(el);
   else if (tab === 'activity') await activityTab(el);
   else if (tab === 'settings') await settingsTab(el);
+  else if (tab === 'youtube') await youtubeTab(el, ctx);
   else await librariesTab(el, ctx);
 }

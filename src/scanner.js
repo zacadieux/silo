@@ -210,6 +210,30 @@ const HANDLERS = { movies: [VIDEO_EXT, addMovie], tv: [VIDEO_EXT, addEpisode], m
 const FILE_TYPES = { movies: ['movie'], tv: ['episode'], music: ['track'] };
 const CONTAINER_TYPES = { movies: [], tv: ['season', 'series'], music: ['album', 'artist'] };
 
+const SIDECAR = /\.(nfo|jpe?g|png|webp|tbn|srt|ass|ssa|vtt|sup|lrc)$/i;
+
+/**
+ * Newest change time of the .nfo, artwork and subtitle files that describe a media file: those in its folder
+ * and the folder above (show folder, artist folder), within the library. One directory read per folder per scan.
+ */
+function sidecarMtime(cache, root, file) {
+  let newest = 0;
+  for (const dir of [path.dirname(file), path.dirname(path.dirname(file))]) {
+    if (dir !== root && !dir.startsWith(root.endsWith(path.sep) ? root : root + path.sep)) continue;
+    if (!cache.has(dir)) {
+      let m = 0;
+      try {
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (e.isFile() && SIDECAR.test(e.name)) m = Math.max(m, fs.statSync(path.join(dir, e.name)).mtimeMs);
+        }
+      } catch { /* unreadable: treat as unchanged */ }
+      cache.set(dir, Math.floor(m));
+    }
+    newest = Math.max(newest, cache.get(dir));
+  }
+  return newest;
+}
+
 export async function scanLibrary(libraryId) {
   const lib = q('SELECT * FROM libraries WHERE id = ?').get(libraryId);
   if (!lib) throw new Error('Library not found');
@@ -232,7 +256,8 @@ export async function scanLibrary(libraryId) {
   scanState.total = files.length;
   scanState.done = 0;
   const seen = new Set();
-  const existing = new Map(q('SELECT id, path, size, mtime, poster FROM items WHERE library_id = ? AND path IS NOT NULL AND size IS NOT NULL').all(lib.id).map((r) => [r.path, r]));
+  const existing = new Map(q('SELECT id, path, size, mtime, side_mtime, poster FROM items WHERE library_id = ? AND path IS NOT NULL AND size IS NOT NULL').all(lib.id).map((r) => [r.path, r]));
+  const sideCache = new Map();
   let added = 0;
   let updated = 0;
   let failed = 0;
@@ -241,15 +266,22 @@ export async function scanLibrary(libraryId) {
     try {
       const st = await fs.promises.stat(file);
       const prev = existing.get(file);
+      const side = sidecarMtime(sideCache, root, file);
       if (prev && prev.size === st.size && prev.mtime === Math.floor(st.mtimeMs)) {
-        seen.add(prev.id);
-        return;
+        // Unchanged file; reread it only if an .nfo, picture or subtitle next to it changed.
+        // (Items from before this was tracked just record the current value.)
+        if (prev.side_mtime === null || prev.side_mtime === undefined || prev.side_mtime === side) {
+          if (prev.side_mtime !== side) q('UPDATE items SET side_mtime = ? WHERE id = ?').run(side, prev.id);
+          seen.add(prev.id);
+          return;
+        }
       }
       const info = summarize(await ffprobe(file));
       if (lib.type !== 'music' && !info.videoCodec) return; // not actually a video
       if (lib.type === 'music' && !info.audioCodec) return;
       if (lib.type !== 'music') info.external = externalSubs(file);
       const id = tx(() => handler(lib, root, file, st, info));
+      q('UPDATE items SET side_mtime = ? WHERE id = ?').run(side, id);
       seen.add(id);
       prev ? updated++ : added++;
     } catch (e) {

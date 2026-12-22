@@ -18,6 +18,9 @@ import {
 } from './stream.js';
 import { config } from './config.js';
 import { trickplayFor } from './trickplay.js';
+import { youtubeState, youtubeDir, channelsOut, addChannel, removeChannel, queueYouTube, trimChannel, clampKeep, recentDownloads, youtubeDisks } from './youtube.js';
+import { diskSpace, isLow } from './disk.js';
+import { currentVersion, updateStatus, checkForUpdate, startInstall } from './updater.js';
 import { cleanRating, ratingLevel, LEVELS } from './ratings.js';
 
 const PLAYABLE = new Set(['movie', 'episode', 'track']);
@@ -103,6 +106,7 @@ function serialize(item, user, { detail = false, ctx = null } = {}) {
   }
   if (detail) {
     out.overview = item.overview;
+    out.people = item.people ? item.people.split(/\s*,\s*/).filter(Boolean) : [];
     out.width = item.width;
     out.height = item.height;
     out.videoCodec = item.video_codec;
@@ -221,7 +225,7 @@ export function matchRoute(method, pathname) {
 
 // --- auth / setup
 
-route('GET', '/api/status', () => ({ name: 'Silo', version: '0.9.0', setupRequired: userCount() === 0, pairing: true }), { auth: false });
+route('GET', '/api/status', () => ({ name: 'Silo', version: currentVersion(), setupRequired: userCount() === 0, pairing: true }), { auth: false });
 
 route('POST', '/api/setup', ({ body, req, res }) => {
   if (userCount() > 0) throw httpError(403, 'Setup is already complete');
@@ -284,13 +288,17 @@ route('POST', '/api/logout', ({ user, req, res }) => {
 });
 
 const SUB_MODES = ['auto', 'always', 'forced', 'off'];
+/** The household's language (Dashboard › Settings): what "another language" means when a profile hasn't picked one. */
+const homeLanguage = () => getSetting('language') || 'eng';
 function prefsOf(userId) {
   let p = {};
   try { p = JSON.parse(q('SELECT prefs FROM users WHERE id = ?').get(userId)?.prefs || '{}') || {}; } catch { /* default */ }
   return {
     audioLanguage: typeof p.audioLanguage === 'string' ? p.audioLanguage : '',
     subtitleLanguage: typeof p.subtitleLanguage === 'string' ? p.subtitleLanguage : '',
-    subtitleMode: SUB_MODES.includes(p.subtitleMode) ? p.subtitleMode : 'forced',
+    // Default: subtitles when the audio isn't in your language, forced ones (signs, foreign lines) otherwise.
+    subtitleMode: SUB_MODES.includes(p.subtitleMode) ? p.subtitleMode : 'auto',
+    homeLanguage: homeLanguage(),
   };
 }
 
@@ -309,10 +317,10 @@ route('PUT', '/api/me/prefs', ({ user, body }) => {
   const prefs = {
     audioLanguage: lang(body.audioLanguage),
     subtitleLanguage: lang(body.subtitleLanguage),
-    subtitleMode: SUB_MODES.includes(body.subtitleMode) ? body.subtitleMode : 'forced',
+    subtitleMode: SUB_MODES.includes(body.subtitleMode) ? body.subtitleMode : 'auto',
   };
   q('UPDATE users SET prefs = ? WHERE id = ?').run(JSON.stringify(prefs), user.id);
-  return prefs;
+  return prefsOf(user.id);
 });
 
 // --- profiles: several people sharing one account, each with their own history, favorites, playlists and prefs
@@ -545,6 +553,8 @@ function libOut(l) {
 route('GET', '/api/libraries', ({ user }) => q('SELECT * FROM libraries ORDER BY name').all().filter((l) => canSee(user, l.id)).map((l) => {
   const o = libOut(l);
   if (!user.isAdmin) delete o.paths;
+  // Admins see drives that are running out of space.
+  else o.lowSpace = o.paths.map((p) => ({ path: p, ...diskSpace(p) })).filter((d) => d.total && isLow(d));
   return o;
 }));
 
@@ -590,6 +600,38 @@ route('DELETE', '/api/libraries/:id', ({ params }) => {
     q('DELETE FROM libraries WHERE id = ?').run(Number(params.id));
   });
   refreshWatchers();
+  return { ok: true };
+}, { admin: true });
+
+// YouTube channels: new uploads are downloaded into a TV library (see youtube.js).
+route('GET', '/api/youtube', () => ({
+  channels: channelsOut(),
+  recent: recentDownloads(12),
+  disks: youtubeDisks(),
+  state: { running: youtubeState.running, channel: youtubeState.channel, video: youtubeState.video, progress: youtubeState.progress, queued: youtubeState.queue.length },
+  folder: youtubeDir,
+}), { admin: true });
+route('POST', '/api/youtube', async ({ body }) => {
+  try {
+    const ch = await addChannel({ url: body.url, libraryId: body.libraryId || null, keep: body.keep });
+    refreshWatchers();
+    return { ok: true, id: ch.id, name: ch.name };
+  } catch (e) {
+    throw httpError(400, e.message);
+  }
+}, { admin: true });
+route('PUT', '/api/youtube/:id', ({ params, body }) => {
+  const ch = q('SELECT * FROM youtube_channels WHERE id = ?').get(Number(params.id));
+  if (!ch) throw httpError(404, 'Channel not found');
+  const height = [480, 720, 1080, 1440, 2160].includes(Number(body.maxHeight)) ? Number(body.maxHeight) : ch.max_height;
+  q('UPDATE youtube_channels SET keep = ?, max_height = ? WHERE id = ?').run(body.keep != null ? clampKeep(body.keep) : ch.keep, height, ch.id);
+  if (trimChannel({ ...ch, keep: body.keep != null ? clampKeep(body.keep) : ch.keep })) queueScan([ch.library_id]);
+  return { ok: true };
+}, { admin: true });
+route('POST', '/api/youtube/check', () => { queueYouTube(q('SELECT id FROM youtube_channels').all().map((r) => r.id)); return { ok: true }; }, { admin: true });
+route('POST', '/api/youtube/:id/check', ({ params }) => { queueYouTube([Number(params.id)]); return { ok: true }; }, { admin: true });
+route('DELETE', '/api/youtube/:id', ({ params, url }) => {
+  if (!removeChannel(Number(params.id), url.searchParams.get('files') === '1')) throw httpError(404, 'Channel not found');
   return { ok: true };
 }, { admin: true });
 
@@ -1046,7 +1088,13 @@ route('GET', '/api/items/:id/subtitles/:kind/:index', async ({ user, params, req
 
 function decorateMany(rows, user) {
   const out = serializeMany(rows, user);
-  rows.forEach((r, i) => { if (r.type === 'episode') out[i].seriesTitle = seriesTitleOf(r); });
+  // Series titles for every episode in one query (season id -> show title), not one query per episode.
+  const seasons = [...new Set(rows.filter((r) => r.type === 'episode' && r.parent_id).map((r) => r.parent_id))];
+  if (seasons.length) {
+    const titles = new Map(q(`SELECT se.id AS sid, s.title FROM items se JOIN items s ON s.id = se.parent_id
+                              WHERE se.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(seasons)).map((r) => [r.sid, r.title]));
+    rows.forEach((r, i) => { if (r.type === 'episode') out[i].seriesTitle = titles.get(r.parent_id); });
+  }
   return out;
 }
 function seriesTitleOf(ep) {
@@ -1096,7 +1144,10 @@ route('GET', '/api/home', ({ user }) => {
   // Spotlight: a few recent movies and shows with artwork and a plot, for the banner at the top of Home.
   const spot = q(`SELECT * FROM items WHERE type IN ('movie','series') AND overview IS NOT NULL AND overview != ''${libSql(user)}
                   ORDER BY (backdrop IS NOT NULL) DESC, added_at DESC LIMIT 30`).all();
-  const picks = spot.map((r) => [Math.random(), r]).sort((a, b) => a[0] - b[0]).slice(0, 6).map((x) => x[1]);
+  // Titles with a backdrop make a better banner: use only those when there are a few.
+  const withArt = spot.filter((r) => r.backdrop);
+  const pool = withArt.length >= 3 ? withArt : spot;
+  const picks = pool.map((r) => [Math.random(), r]).sort((a, b) => a[0] - b[0]).slice(0, 6).map((x) => x[1]);
   const spotlight = serializeMany(picks, user).map((o, i) => ({ ...o, overview: picks[i].overview }));
   return { spotlight, resume: decorateMany(resume, user), nextUp: decorateMany(nextUp, user), favorites: decorateMany(favorites, user), latest: libs };
 });
@@ -1104,13 +1155,24 @@ route('GET', '/api/home', ({ user }) => {
 route('GET', '/api/search', ({ url, user }) => {
   const term = String(url.searchParams.get('q') || '').trim();
   if (term.length < 1) return { results: [] };
-  const like = `%${term}%`;
-  const rows = q(`SELECT * FROM items WHERE type IN ('movie','series','episode','artist','album','track')
-                  AND (title LIKE ? OR artist LIKE ?)${libSql(user)}
-                  ORDER BY CASE WHEN title LIKE ? THEN 0 ELSE 1 END,
+  // % and _ are literal characters in a search, not wildcards.
+  const lit = term.replace(/[\\%_]/g, (c) => `\\${c}`);
+  const like = `%${lit}%`;
+  const L = (col) => `${col} LIKE ? ESCAPE '\\'`;
+  // Titles first; then movies and shows by cast, genre or description (2+ letters), and albums by genre.
+  const deep = term.length >= 2;
+  const rows = q(`SELECT *, CASE WHEN ${L('title')} OR ${L('artist')} THEN 'title'
+                    WHEN ${L('people')} THEN 'cast' WHEN ${L('genres')} THEN 'genre' ELSE 'plot' END AS matched
+                  FROM items WHERE type IN ('movie','series','episode','artist','album','track')
+                  AND (${L('title')} OR ${L('artist')}${deep ? ` OR (type IN ('movie','series') AND (${L('people')} OR ${L('genres')} OR ${L('overview')}))
+                       OR (type = 'album' AND ${L('genres')})` : ''})${libSql(user)}
+                  ORDER BY CASE matched WHEN 'title' THEN 0 WHEN 'cast' THEN 1 WHEN 'genre' THEN 2 ELSE 3 END,
+                           CASE WHEN ${L('title')} THEN 0 ELSE 1 END,
                            CASE type WHEN 'movie' THEN 0 WHEN 'series' THEN 0 WHEN 'artist' THEN 1 WHEN 'album' THEN 2 ELSE 3 END, sort_title
-                  LIMIT 80`).all(like, like, `${term}%`);
-  return { results: decorateMany(rows, user) };
+                  LIMIT 120`).all(like, like, like, like, like, like, ...(deep ? [like, like, like, like] : []), `${lit}%`);
+  const out = decorateMany(rows, user);
+  rows.forEach((r, i) => { out[i].matched = r.matched; });
+  return { results: out };
 });
 
 // --- playlists (each user's own)
@@ -1250,11 +1312,24 @@ route('GET', '/api/settings', () => ({
   maxTranscodes: config.maxTranscodes,
   dataDir: config.dataDir,
   mediaRoot: config.mediaRoot,
+  language: homeLanguage(),
 }), { admin: true });
 
 route('PUT', '/api/settings', ({ body }) => {
   if (body.tmdbKey !== undefined) setSetting('tmdb_key', String(body.tmdbKey).trim());
+  if (body.language !== undefined) {
+    const l = String(body.language).toLowerCase();
+    if (!/^[a-z]{2,3}$/.test(l)) throw httpError(400, 'Pick a language');
+    setSetting('language', l);
+  }
   return { ok: true };
+}, { admin: true });
+
+// Updates: see updater.js.
+route('GET', '/api/update', () => updateStatus(), { admin: true });
+route('POST', '/api/update/check', async () => { await checkForUpdate(); return updateStatus(); }, { admin: true });
+route('POST', '/api/update/install', () => {
+  try { return startInstall(); } catch (e) { throw httpError(409, e.message); }
 }, { admin: true });
 
 route('GET', '/api/system', () => ({

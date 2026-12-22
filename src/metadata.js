@@ -62,6 +62,16 @@ async function enrichMovie(item) {
     hit.id, hit.overview || '', hit.release_date ? Number(hit.release_date.slice(0, 4)) : null,
     (hit.genre_ids || []).map((id) => g.get(id)).filter(Boolean).join(', ') || null,
     hit.vote_average || null, poster, backdrop, item.id);
+  await saveCast(item.id, `/movie/${hit.id}/credits`);
+}
+
+/** Top-billed cast from TMDB, unless the item already has a cast (from an .nfo). */
+async function saveCast(itemId, pathname) {
+  try {
+    const credits = await tmdb(pathname);
+    const names = (credits.cast || []).slice(0, 15).map((c) => c.name).filter(Boolean).join(', ');
+    if (names) q("UPDATE items SET people = ? WHERE id = ? AND (people IS NULL OR people = '')").run(names, itemId);
+  } catch { /* cast is optional */ }
 }
 
 async function enrichSeries(item) {
@@ -76,6 +86,7 @@ async function enrichSeries(item) {
     hit.id, hit.overview || '', hit.first_air_date ? Number(hit.first_air_date.slice(0, 4)) : null,
     (hit.genre_ids || []).map((id) => g.get(id)).filter(Boolean).join(', ') || null,
     hit.vote_average || null, poster, backdrop, item.id);
+  await saveCast(item.id, `/tv/${hit.id}/aggregate_credits`);
   await enrichSeasons(item.id, hit.id);
 }
 

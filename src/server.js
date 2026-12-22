@@ -9,6 +9,8 @@ import { scanAll } from './scanner.js';
 import { refreshWatchers } from './watcher.js';
 import { pruneCache } from './cache.js';
 import { seedFromEnv } from './seed.js';
+import { startYouTube } from './youtube.js';
+import { startUpdateChecks, hooks as updateHooks } from './updater.js';
 import zlib from 'node:zlib';
 import { sendFile, mimeFor } from './stream.js';
 
@@ -134,6 +136,14 @@ export function startServer() {
   refreshWatchers();
   // Re-attach watchers to drives that were unplugged and plugged back in.
   setInterval(refreshWatchers, 5 * 60_000).unref();
+  startYouTube();
+  startUpdateChecks();
+  // Before an update restarts Silo: stop listening and drop open connections, so the new version can take the port.
+  updateHooks.beforeRestart = () => new Promise((resolve) => {
+    server.close(() => resolve());
+    server.closeAllConnections?.();
+    setTimeout(resolve, 2000).unref();
+  });
   setTimeout(() => pruneCache(), 30_000).unref();
   setInterval(() => pruneCache(), 60 * 60_000).unref();
   if (config.scanIntervalMinutes > 0) setInterval(scanAll, config.scanIntervalMinutes * 60_000).unref();

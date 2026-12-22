@@ -63,7 +63,7 @@ export function card(item, { removable = false } = {}) {
   return `<a class="card ${shape(item)}" href="#/item/${item.id}">
     <div class="art">${art(item, item.type === 'episode' ? 480 : 320)}${badge}${qp}${rm}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>
     <div class="t" title="${esc(item.title)}">${esc(item.title)}</div>
-    <div class="s">${subtitleFor(item) || '&nbsp;'}</div>
+    <div class="s">${item.note ? esc(item.note) : subtitleFor(item) || '&nbsp;'}</div>
   </a>`;
 }
 
@@ -81,7 +81,7 @@ const LIB_ICON = { movies: '🎬', tv: '📺', music: '🎵' };
 
 function renderNav() {
   const r = location.hash || '#/';
-  const link = (href, ico, label) => `<a href="${href}" class="${r === href || (href !== '#/' && r.startsWith(href + '/')) || r.startsWith(href + '?') ? 'active' : ''}"><span class="ico">${ico}</span>${esc(label)}</a>`;
+  const link = (href, ico, label, extra = '') => `<a href="${href}" class="${r === href || (href !== '#/' && r.startsWith(href + '/')) || r.startsWith(href + '?') ? 'active' : ''}"><span class="ico">${ico}</span>${esc(label)}${extra}</a>`;
   $('#nav').innerHTML = [
     link('#/', '⌂', 'Home'),
     link('#/playlists', '♫', 'Playlists'),
@@ -89,7 +89,7 @@ function renderNav() {
     link('#/history', '⟲', 'History'),
     state.libraries.length ? '<div class="section">Libraries</div>' : '',
     ...state.libraries.map((l) => link(`#/library/${l.id}`, LIB_ICON[l.type], l.name)),
-    state.me?.isAdmin ? '<div class="section">Server</div>' + link('#/admin', '⚙', 'Dashboard') : '',
+    state.me?.isAdmin ? '<div class="section">Server</div>' + link('#/admin', '⚙', 'Dashboard', state.update?.available ? ' <span class="nav-badge" title="An update is available">Update</span>' : '') : '',
   ].join('');
   const me = state.me;
   document.body.classList.toggle('kid', !!me?.kid);
@@ -109,6 +109,8 @@ function renderNav() {
 
 async function loadLibraries() {
   state.libraries = await api('/api/libraries');
+  // Admins see a notice in the menu when a new version of Silo is out.
+  if (state.me?.isAdmin && !state.update) api('/api/update').then((u) => { state.update = u; if (u.available) renderNav(); }).catch(() => {});
 }
 
 // ---------- views ----------
@@ -197,7 +199,7 @@ function shelf(title, items, href, wide, opts) {
 function spotlight(items) {
   if (!items?.length) return '';
   const slide = (it, i) => `<div class="slide ${i === 0 ? 'on' : ''}" data-i="${i}">
-      <div class="bg" style="background-image:url('${img(it, 1600, 'backdrop')}')"></div>
+      <div class="bg ${it.hasBackdrop ? '' : 'soft'}" style="background-image:url('${it.hasBackdrop ? img(it, 1600, 'backdrop') : img(it, 400)}')"></div>
       <div class="txt"><div class="kicker">${it.type === 'series' ? 'Series' : 'Movie'}${it.year ? ` · ${it.year}` : ''}${it.genres ? ` · ${esc(it.genres.split(',').slice(0, 2).join(', '))}` : ''}</div>
         <h1>${esc(it.title)}</h1><p>${esc(it.overview || '')}</p>
         <div class="row"><button class="btn primary" data-qplay="${it.id}" data-qtype="${it.type}">▶ ${it.position > 30 && !it.played ? 'Resume' : 'Play'}</button><a class="btn" href="#/item/${it.id}">More info</a></div></div></div>`;
@@ -338,11 +340,25 @@ function crumbs(item) {
   return `<div class="crumbs">${links.join('<span>›</span>')}</div>`;
 }
 
+const CONTAINERS = [[/mp4|mov/, 'MP4'], [/matroska/, 'MKV'], [/webm/, 'WebM'], [/avi/, 'AVI'], [/mpegts/, 'MPEG-TS'], [/^mp3$/, 'MP3'], [/flac/, 'FLAC'], [/ogg/, 'Ogg'], [/wav/, 'WAV']];
+const CODECS = { h264: 'H.264', hevc: 'HEVC', av1: 'AV1', vp9: 'VP9', mpeg2video: 'MPEG-2', aac: 'AAC', ac3: 'Dolby Digital', eac3: 'Dolby Digital Plus', truehd: 'Dolby TrueHD', dts: 'DTS', mp3: 'MP3', flac: 'FLAC', opus: 'Opus', vorbis: 'Vorbis' };
+const containerName = (c) => (c ? (CONTAINERS.find(([re]) => re.test(c))?.[1] || c.split(',')[0].toUpperCase()) : null);
+const codecName = (c) => (c ? CODECS[c] || c.toUpperCase() : null);
+
 function techInfo(item) {
   if (!state.me.isAdmin || !item.path) return '';
-  const bits = [item.container, item.videoCodec, item.audioCodec, item.width && `${item.width}×${item.height}`, fmtSize(item.size),
+  const bits = [containerName(item.container), codecName(item.videoCodec), codecName(item.audioCodec), item.width && `${item.width}×${item.height}`, fmtSize(item.size),
     item.bitrate && `${Math.round(item.bitrate / 1000)} kbps`, item.playback && `plays as: ${item.playback.mode}`].filter(Boolean);
   return `<div class="tech">${esc(bits.join(' · '))}<br>${esc(item.path)}</div>`;
+}
+
+function episodesHtml(eps) {
+  return `<div class="episodes">${eps.map((e) => `
+      <div class="ep"><a class="art" href="#/item/${e.id}">${art(e, 400)}${e.played ? '<span class="seen" style="position:absolute;top:6px;right:6px">✓</span>' : ''}
+        ${e.position && e.duration && !e.played ? `<div class="bar" style="position:absolute;left:0;right:0;bottom:0;height:4px;background:#0008"><i style="display:block;height:100%;background:var(--accent);width:${Math.min(100, (e.position / e.duration) * 100)}%"></i></div>` : ''}</a>
+        <div><a href="#/item/${e.id}" class="t">${e.index != null ? `${e.index}. ` : ''}${esc(e.title)}</a>
+          <div class="muted small">${[fmtRuntime(e.duration), e.overview ? esc(e.overview.length > 160 ? `${e.overview.slice(0, 157)}…` : e.overview) : ''].filter(Boolean).join(' · ')}</div></div>
+        <div class="act"><button class="btn sm" data-play="${e.id}">▶ Play</button></div></div>`).join('')}</div>`;
 }
 
 async function itemView(id) {
@@ -376,15 +392,17 @@ async function itemView(id) {
   if (state.me.isAdmin && (item.type === 'movie' || item.type === 'series')) actions.push('<button class="btn ghost" data-act="refresh" title="Look up metadata online">↻ Refresh metadata</button>');
 
   let body = '';
-  if (item.type === 'series' || item.type === 'artist') {
+  // A show with one season lists its episodes right on the show page.
+  if (item.type === 'series' && item.children?.length === 1) {
+    const season = await api(`/api/items/${item.children[0].id}`).catch(() => null);
+    if (season?.children?.length) body = `<h2>${esc(season.title)}</h2>${episodesHtml(season.children)}`;
+  }
+  if (body) {
+    // already filled
+  } else if (item.type === 'series' || item.type === 'artist') {
     body = `<h2>${item.type === 'series' ? 'Seasons' : 'Albums'}</h2><div class="grid">${item.children.map(card).join('')}</div>`;
   } else if (item.type === 'season') {
-    body = `<h2>Episodes</h2><div class="episodes">${item.children.map((e) => `
-      <div class="ep"><a class="art" href="#/item/${e.id}">${art(e, 400)}${e.played ? '<span class="seen" style="position:absolute;top:6px;right:6px">✓</span>' : ''}
-        ${e.position && e.duration ? `<div class="bar" style="position:absolute;left:0;right:0;bottom:0;height:4px;background:#0008"><i style="display:block;height:100%;background:var(--accent);width:${Math.min(100, (e.position / e.duration) * 100)}%"></i></div>` : ''}</a>
-        <div><a href="#/item/${e.id}" class="t">${e.index != null ? `${e.index}. ` : ''}${esc(e.title)}</a>
-          <div class="muted small">${fmtRuntime(e.duration)}</div></div>
-        <div class="act"><button class="btn sm" data-play="${e.id}">▶ Play</button></div></div>`).join('')}</div>`;
+    body = `<h2>Episodes</h2>${episodesHtml(item.children)}`;
   } else if (item.type === 'album') {
     const discs = new Set(item.children.map((t) => t.parentIndex || 1));
     let lastDisc = null;
@@ -400,11 +418,13 @@ async function itemView(id) {
 
   const sub = item.type === 'episode' ? `<div class="muted">S${item.parentIndex}E${item.index}${item.seriesTitle ? ` · <a href="#/item/${item.ancestors[0].id}">${esc(item.seriesTitle)}</a>` : ''}</div>`
     : item.type === 'album' ? `<div class="muted">${item.ancestors[0] ? `<a href="#/item/${item.ancestors[0].id}">${esc(item.artist || item.ancestors[0].title)}</a>` : esc(item.artist || '')}${item.childCount ? ` · ${item.childCount} tracks` : ''}</div>` : '';
-  const backdropSrc = item.type === 'artist' || item.type === 'album' ? img(item, 800) : img(item, 1280, 'backdrop');
-  view().innerHTML = `<section class="hero"><div class="bg" style="background-image:url('${backdropSrc}')"></div>
+  const useBackdrop = item.hasBackdrop && !sq;
+  const backdropSrc = useBackdrop ? img(item, 1280, 'backdrop') : img(item, 400);
+  view().innerHTML = `<section class="hero"><div class="bg ${useBackdrop ? '' : 'soft'}" style="background-image:url('${backdropSrc}')"></div>
       <div class="poster ${item.type === 'episode' ? 'landscape' : ''} ${sq ? 'square' : ''}"><div class="card ${shape(item)}"><div class="art">${art(item, 480)}</div></div></div>
       <div class="info">${crumbs(item)}<h1>${esc(item.title)}</h1>${sub}${heroMeta(item)}
         ${item.overview ? `<p class="overview">${esc(item.overview)}</p>` : ''}
+        ${item.people?.length ? `<p class="cast muted small">Starring ${item.people.slice(0, 8).map((n) => `<a href="#/search?q=${encodeURIComponent(n)}">${esc(n)}</a>`).join(', ')}</p>` : ''}
         <div class="row">${actions.join('')}</div>${techInfo(item)}</div></section>${body}`;
 
   view().onclick = async (e) => {
@@ -605,14 +625,17 @@ async function searchView(params) {
   if (!term) { view().innerHTML = '<div class="empty">Type to search.</div>'; return; }
   const { results } = await api(`/api/search?q=${encodeURIComponent(term)}`);
   const groups = [['Movies', 'movie'], ['Shows', 'series'], ['Episodes', 'episode'], ['Artists', 'artist'], ['Albums', 'album'], ['Songs', 'track']];
+  const byTitle = results.filter((r) => !r.matched || r.matched === 'title');
+  const other = results.filter((r) => r.matched && r.matched !== 'title');
+  const why = { cast: 'cast', genre: 'genre', plot: 'description' };
   const html = groups.map(([label, t]) => {
-    const items = results.filter((r) => r.type === t);
+    const items = byTitle.filter((r) => r.type === t);
     if (!items.length) return '';
     if (t === 'track') {
       return `<h2>${label}</h2><table class="tracks"><tbody>${items.map((r) => `<tr data-track="${r.id}"><td>${esc(r.title)}<div class="muted small">${esc(r.artist || '')}</div></td><td class="d">${fmtTime(r.duration)}</td></tr>`).join('')}</tbody></table>`;
     }
     return `<h2>${label}</h2><div class="grid ${t === 'episode' ? 'wide' : ''}">${items.map(card).join('')}</div>`;
-  }).join('');
+  }).join('') + (other.length ? `<h2>In the cast, genre or description</h2><div class="grid">${other.map((r) => card({ ...r, note: `Matched ${why[r.matched]}` })).join('')}</div>` : '');
   view().innerHTML = `<h1>Results for “${esc(term)}”</h1>${html || '<div class="empty">No results.</div>'}`;
   view().onclick = (e) => {
     const tr = e.target.closest('[data-track]');
@@ -633,8 +656,8 @@ async function accountView() {
   <div class="panel" style="max-width:420px;margin-bottom:18px"><form id="prefs-form">
     <h3 style="margin-top:0">Playback</h3>
     <label class="field">Preferred audio language<select name="audioLanguage">${langOpts(prefs.audioLanguage, 'The file’s default track')}</select></label>
-    <label class="field">Subtitle language<select name="subtitleLanguage">${langOpts(prefs.subtitleLanguage, 'Same as audio language')}</select></label>
-    <label class="field">Show subtitles<select name="subtitleMode">${modes.map(([v, l]) => `<option value="${v}" ${v === (prefs.subtitleMode || 'forced') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label class="field">Subtitle language<select name="subtitleLanguage">${langOpts(prefs.subtitleLanguage, `Same as audio language${prefs.homeLanguage ? ` (or ${esc(LANGUAGES.find(([c]) => c === prefs.homeLanguage)?.[1] || prefs.homeLanguage)})` : ''}`)}</select></label>
+    <label class="field">Show subtitles<select name="subtitleMode">${modes.map(([v, l]) => `<option value="${v}" ${v === (prefs.subtitleMode || 'auto') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <p class="muted small" style="margin-top:0">The player picks these tracks when a video starts. You can still change them while watching.</p>
     <button class="btn primary">Save</button></form></div>
   <div class="panel" style="max-width:420px;margin-bottom:18px">
@@ -744,6 +767,7 @@ async function router() {
   view().onclick = null;
   view().innerHTML = skeleton(!seg.length ? 'home' : seg[0] === 'item' ? 'item' : 'grid');
   window.scrollTo(0, 0);
+  if (seg[0] !== 'search') $('#search-input').value = '';
   try {
     if (!seg.length) await homeView();
     else if (seg[0] === 'library') await libraryView(seg[1], params);

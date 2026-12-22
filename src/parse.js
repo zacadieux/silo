@@ -57,7 +57,7 @@ export function parseTitleYear(name) {
 export function parseEpisode(filePath) {
   const base = path.basename(filePath, path.extname(filePath));
   const patterns = [
-    /^(.*?)[\s._-]*s(\d{1,3})[\s._-]*e(\d{1,4})(?:[\s._-]*-?e?(\d{1,4}))?(.*)$/i,
+    /^(.*?)[\s._-]*s(\d{1,4})[\s._-]*e(\d{1,4})(?:[\s._-]*-?e?(\d{1,4}))?(.*)$/i, // 4-digit seasons: years (YouTube)
     /^(.*?)[\s._-]*(\d{1,2})x(\d{2,3})(?:-(\d{2,3}))?(.*)$/i,
     /^(.*?)[\s._-]*season[\s._-]*(\d{1,3})[\s._-]*episode[\s._-]*(\d{1,4})()(.*)$/i,
   ];
@@ -76,7 +76,7 @@ export function parseEpisode(filePath) {
   }
   // Season from folder ("Season 2" / "S02"), episode from leading number ("05 - Name.mkv" / "Episode 5")
   const dir = path.basename(path.dirname(filePath));
-  const sm = dir.match(/^(?:season|series|s)[\s._-]*(\d{1,3})$/i) || (/^specials?$/i.test(dir) ? [null, '0'] : null);
+  const sm = dir.match(/^(?:season|series|s)[\s._-]*(\d{1,4})$/i) || (/^specials?$/i.test(dir) ? [null, '0'] : null);
   const em = base.match(/^(?:e|ep|episode)?[\s._-]*(\d{1,3})(?:[\s._-]+(.*))?$/i) || base.match(/^(.*?)[\s._-]+(?:e|ep|episode)?[\s._-]*(\d{1,3})$/i);
   if (sm && em) {
     const leading = /^\d|^(e|ep|episode)/i.test(base);
