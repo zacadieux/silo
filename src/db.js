@@ -113,6 +113,8 @@ if (!itemCols.includes('collection')) db.exec('ALTER TABLE items ADD COLUMN coll
 if (!itemCols.includes('overrides')) db.exec('ALTER TABLE items ADD COLUMN overrides TEXT'); // JSON: fields an admin edited by hand
 if (!itemCols.includes('content_rating')) db.exec('ALTER TABLE items ADD COLUMN content_rating TEXT'); // "PG-13", "TV-MA", "FSK 12"
 if (!itemCols.includes('rating_level')) db.exec('ALTER TABLE items ADD COLUMN rating_level INTEGER'); // 0-4, see ratings.js
+if (!itemCols.includes('side_mtime')) db.exec('ALTER TABLE items ADD COLUMN side_mtime INTEGER'); // newest .nfo/artwork/subtitle next to the file
+if (!itemCols.includes('people')) db.exec('ALTER TABLE items ADD COLUMN people TEXT'); // cast, "Name, Name, …" (top billed first)
 // Profiles are users that belong to an account (parent_id). They have no password of their own.
 for (const [col, def] of [['parent_id', 'INTEGER REFERENCES users(id) ON DELETE CASCADE'], ['display_name', 'TEXT'], ['avatar', 'TEXT'], ['color', 'TEXT'],
   ['pin_hash', 'TEXT'], ['kid', 'INTEGER NOT NULL DEFAULT 0'], ['max_level', 'INTEGER'], ['allow_unrated', 'INTEGER NOT NULL DEFAULT 1']]) {

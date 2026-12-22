@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process';
 import { config } from './config.js';
 import { db, q, getSetting, setSetting } from './db.js';
 import { queueScan } from './scanner.js';
+import { diskSpace } from './disk.js';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS youtube_channels (
@@ -47,6 +48,9 @@ CREATE TABLE IF NOT EXISTS youtube_videos (
 const env = process.env;
 const CHECK_HOURS = Number(env.SILO_YOUTUBE_HOURS) || 6;
 const MAX_ATTEMPTS = 3;
+/** Downloads pause when the drive has less than this free. */
+export const minFree = () => (Number(env.SILO_YOUTUBE_MIN_FREE_GB ?? 5) || 0) * 1e9;
+const gb = (b) => `${(b / 1e9).toFixed(1)} GB`;
 export const youtubeDir = path.resolve(env.SILO_YOUTUBE_DIR || path.join(config.dataDir, 'youtube'));
 
 /** Rescans a library after files change (replaceable in tests). */
@@ -328,6 +332,12 @@ export async function checkChannel(id) {
     });
     // Oldest first, so episode numbers follow upload order.
     for (const v of wanted.reverse()) {
+      const space = diskSpace(ch.folder);
+      if (space && space.free < minFree()) {
+        // Leave the rest for the next check (they stay queued, without using up their retries).
+        error = `Paused: only ${gb(space.free)} free on the drive (Silo keeps ${gb(minFree())} free). Make room or lower "keep".`;
+        break;
+      }
       try {
         await downloadVideo(ch, v);
         changed++;
@@ -431,6 +441,38 @@ export function removeChannel(id, deleteFiles) {
   youtubeState.queue = youtubeState.queue.filter((x) => x !== id);
   if (deleteFiles) hooks.rescan([ch.library_id]);
   return true;
+}
+
+/** The newest downloads, for the Dashboard. */
+export function recentDownloads(limit = 12) {
+  return q(`SELECT v.title, v.updated_at, v.file, c.name AS channel, c.library_id FROM youtube_videos v JOIN youtube_channels c ON c.id = v.channel_id
+            WHERE v.status = 'downloaded' ORDER BY v.updated_at DESC LIMIT ?`).all(limit).map((r) => ({
+    title: r.title, channel: r.channel, at: r.updated_at,
+    itemId: q('SELECT id FROM items WHERE library_id = ? AND key = ?').get(r.library_id, `file:${r.file}`)?.id || null,
+  }));
+}
+
+/** Each drive that holds YouTube videos: free space and how much the videos take. */
+export function youtubeDisks() {
+  const drives = new Map();
+  const add = (folder, bytes) => {
+    const d = diskSpace(folder);
+    if (!d) return;
+    const key = `${d.total}:${d.free}`; // same numbers = same drive
+    const e = drives.get(key) || { path: folder, free: d.free, total: d.total, used: 0 };
+    e.used += bytes;
+    drives.set(key, e);
+  };
+  const chans = q('SELECT * FROM youtube_channels').all();
+  if (!chans.length) add(youtubeDir, 0);
+  for (const c of chans) {
+    let bytes = 0;
+    for (const r of q("SELECT file FROM youtube_videos WHERE channel_id = ? AND status = 'downloaded'").all(c.id)) {
+      try { bytes += fs.statSync(r.file).size; } catch {}
+    }
+    add(c.folder, bytes);
+  }
+  return [...drives.values()].map((d) => ({ ...d, minFree: minFree() }));
 }
 
 export function channelsOut() {

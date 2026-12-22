@@ -63,7 +63,7 @@ export function card(item, { removable = false } = {}) {
   return `<a class="card ${shape(item)}" href="#/item/${item.id}">
     <div class="art">${art(item, item.type === 'episode' ? 480 : 320)}${badge}${qp}${rm}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>
     <div class="t" title="${esc(item.title)}">${esc(item.title)}</div>
-    <div class="s">${subtitleFor(item) || '&nbsp;'}</div>
+    <div class="s">${item.note ? esc(item.note) : subtitleFor(item) || '&nbsp;'}</div>
   </a>`;
 }
 
@@ -422,6 +422,7 @@ async function itemView(id) {
       <div class="poster ${item.type === 'episode' ? 'landscape' : ''} ${sq ? 'square' : ''}"><div class="card ${shape(item)}"><div class="art">${art(item, 480)}</div></div></div>
       <div class="info">${crumbs(item)}<h1>${esc(item.title)}</h1>${sub}${heroMeta(item)}
         ${item.overview ? `<p class="overview">${esc(item.overview)}</p>` : ''}
+        ${item.people?.length ? `<p class="cast muted small">Starring ${item.people.slice(0, 8).map((n) => `<a href="#/search?q=${encodeURIComponent(n)}">${esc(n)}</a>`).join(', ')}</p>` : ''}
         <div class="row">${actions.join('')}</div>${techInfo(item)}</div></section>${body}`;
 
   view().onclick = async (e) => {
@@ -622,14 +623,17 @@ async function searchView(params) {
   if (!term) { view().innerHTML = '<div class="empty">Type to search.</div>'; return; }
   const { results } = await api(`/api/search?q=${encodeURIComponent(term)}`);
   const groups = [['Movies', 'movie'], ['Shows', 'series'], ['Episodes', 'episode'], ['Artists', 'artist'], ['Albums', 'album'], ['Songs', 'track']];
+  const byTitle = results.filter((r) => !r.matched || r.matched === 'title');
+  const other = results.filter((r) => r.matched && r.matched !== 'title');
+  const why = { cast: 'cast', genre: 'genre', plot: 'description' };
   const html = groups.map(([label, t]) => {
-    const items = results.filter((r) => r.type === t);
+    const items = byTitle.filter((r) => r.type === t);
     if (!items.length) return '';
     if (t === 'track') {
       return `<h2>${label}</h2><table class="tracks"><tbody>${items.map((r) => `<tr data-track="${r.id}"><td>${esc(r.title)}<div class="muted small">${esc(r.artist || '')}</div></td><td class="d">${fmtTime(r.duration)}</td></tr>`).join('')}</tbody></table>`;
     }
     return `<h2>${label}</h2><div class="grid ${t === 'episode' ? 'wide' : ''}">${items.map(card).join('')}</div>`;
-  }).join('');
+  }).join('') + (other.length ? `<h2>In the cast, genre or description</h2><div class="grid">${other.map((r) => card({ ...r, note: `Matched ${why[r.matched]}` })).join('')}</div>` : '');
   view().innerHTML = `<h1>Results for “${esc(term)}”</h1>${html || '<div class="empty">No results.</div>'}`;
   view().onclick = (e) => {
     const tr = e.target.closest('[data-track]');
@@ -650,8 +654,8 @@ async function accountView() {
   <div class="panel" style="max-width:420px;margin-bottom:18px"><form id="prefs-form">
     <h3 style="margin-top:0">Playback</h3>
     <label class="field">Preferred audio language<select name="audioLanguage">${langOpts(prefs.audioLanguage, 'The file’s default track')}</select></label>
-    <label class="field">Subtitle language<select name="subtitleLanguage">${langOpts(prefs.subtitleLanguage, 'Same as audio language')}</select></label>
-    <label class="field">Show subtitles<select name="subtitleMode">${modes.map(([v, l]) => `<option value="${v}" ${v === (prefs.subtitleMode || 'forced') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label class="field">Subtitle language<select name="subtitleLanguage">${langOpts(prefs.subtitleLanguage, `Same as audio language${prefs.homeLanguage ? ` (or ${esc(LANGUAGES.find(([c]) => c === prefs.homeLanguage)?.[1] || prefs.homeLanguage)})` : ''}`)}</select></label>
+    <label class="field">Show subtitles<select name="subtitleMode">${modes.map(([v, l]) => `<option value="${v}" ${v === (prefs.subtitleMode || 'auto') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <p class="muted small" style="margin-top:0">The player picks these tracks when a video starts. You can still change them while watching.</p>
     <button class="btn primary">Save</button></form></div>
   <div class="panel" style="max-width:420px;margin-bottom:18px">

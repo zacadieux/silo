@@ -18,7 +18,8 @@ import {
 } from './stream.js';
 import { config } from './config.js';
 import { trickplayFor } from './trickplay.js';
-import { youtubeState, youtubeDir, channelsOut, addChannel, removeChannel, queueYouTube, trimChannel, clampKeep } from './youtube.js';
+import { youtubeState, youtubeDir, channelsOut, addChannel, removeChannel, queueYouTube, trimChannel, clampKeep, recentDownloads, youtubeDisks } from './youtube.js';
+import { diskSpace, isLow } from './disk.js';
 import { cleanRating, ratingLevel, LEVELS } from './ratings.js';
 
 const PLAYABLE = new Set(['movie', 'episode', 'track']);
@@ -104,6 +105,7 @@ function serialize(item, user, { detail = false, ctx = null } = {}) {
   }
   if (detail) {
     out.overview = item.overview;
+    out.people = item.people ? item.people.split(/\s*,\s*/).filter(Boolean) : [];
     out.width = item.width;
     out.height = item.height;
     out.videoCodec = item.video_codec;
@@ -285,13 +287,17 @@ route('POST', '/api/logout', ({ user, req, res }) => {
 });
 
 const SUB_MODES = ['auto', 'always', 'forced', 'off'];
+/** The household's language (Dashboard › Settings): what "another language" means when a profile hasn't picked one. */
+const homeLanguage = () => getSetting('language') || 'eng';
 function prefsOf(userId) {
   let p = {};
   try { p = JSON.parse(q('SELECT prefs FROM users WHERE id = ?').get(userId)?.prefs || '{}') || {}; } catch { /* default */ }
   return {
     audioLanguage: typeof p.audioLanguage === 'string' ? p.audioLanguage : '',
     subtitleLanguage: typeof p.subtitleLanguage === 'string' ? p.subtitleLanguage : '',
-    subtitleMode: SUB_MODES.includes(p.subtitleMode) ? p.subtitleMode : 'forced',
+    // Default: subtitles when the audio isn't in your language, forced ones (signs, foreign lines) otherwise.
+    subtitleMode: SUB_MODES.includes(p.subtitleMode) ? p.subtitleMode : 'auto',
+    homeLanguage: homeLanguage(),
   };
 }
 
@@ -310,10 +316,10 @@ route('PUT', '/api/me/prefs', ({ user, body }) => {
   const prefs = {
     audioLanguage: lang(body.audioLanguage),
     subtitleLanguage: lang(body.subtitleLanguage),
-    subtitleMode: SUB_MODES.includes(body.subtitleMode) ? body.subtitleMode : 'forced',
+    subtitleMode: SUB_MODES.includes(body.subtitleMode) ? body.subtitleMode : 'auto',
   };
   q('UPDATE users SET prefs = ? WHERE id = ?').run(JSON.stringify(prefs), user.id);
-  return prefs;
+  return prefsOf(user.id);
 });
 
 // --- profiles: several people sharing one account, each with their own history, favorites, playlists and prefs
@@ -546,6 +552,8 @@ function libOut(l) {
 route('GET', '/api/libraries', ({ user }) => q('SELECT * FROM libraries ORDER BY name').all().filter((l) => canSee(user, l.id)).map((l) => {
   const o = libOut(l);
   if (!user.isAdmin) delete o.paths;
+  // Admins see drives that are running out of space.
+  else o.lowSpace = o.paths.map((p) => ({ path: p, ...diskSpace(p) })).filter((d) => d.total && isLow(d));
   return o;
 }));
 
@@ -597,6 +605,8 @@ route('DELETE', '/api/libraries/:id', ({ params }) => {
 // YouTube channels: new uploads are downloaded into a TV library (see youtube.js).
 route('GET', '/api/youtube', () => ({
   channels: channelsOut(),
+  recent: recentDownloads(12),
+  disks: youtubeDisks(),
   state: { running: youtubeState.running, channel: youtubeState.channel, video: youtubeState.video, progress: youtubeState.progress, queued: youtubeState.queue.length },
   folder: youtubeDir,
 }), { admin: true });
@@ -1147,12 +1157,21 @@ route('GET', '/api/search', ({ url, user }) => {
   // % and _ are literal characters in a search, not wildcards.
   const lit = term.replace(/[\\%_]/g, (c) => `\\${c}`);
   const like = `%${lit}%`;
-  const rows = q(`SELECT * FROM items WHERE type IN ('movie','series','episode','artist','album','track')
-                  AND (title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\')${libSql(user)}
-                  ORDER BY CASE WHEN title LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END,
+  const L = (col) => `${col} LIKE ? ESCAPE '\\'`;
+  // Titles first; then movies and shows by cast, genre or description (2+ letters), and albums by genre.
+  const deep = term.length >= 2;
+  const rows = q(`SELECT *, CASE WHEN ${L('title')} OR ${L('artist')} THEN 'title'
+                    WHEN ${L('people')} THEN 'cast' WHEN ${L('genres')} THEN 'genre' ELSE 'plot' END AS matched
+                  FROM items WHERE type IN ('movie','series','episode','artist','album','track')
+                  AND (${L('title')} OR ${L('artist')}${deep ? ` OR (type IN ('movie','series') AND (${L('people')} OR ${L('genres')} OR ${L('overview')}))
+                       OR (type = 'album' AND ${L('genres')})` : ''})${libSql(user)}
+                  ORDER BY CASE matched WHEN 'title' THEN 0 WHEN 'cast' THEN 1 WHEN 'genre' THEN 2 ELSE 3 END,
+                           CASE WHEN ${L('title')} THEN 0 ELSE 1 END,
                            CASE type WHEN 'movie' THEN 0 WHEN 'series' THEN 0 WHEN 'artist' THEN 1 WHEN 'album' THEN 2 ELSE 3 END, sort_title
-                  LIMIT 80`).all(like, like, `${lit}%`);
-  return { results: decorateMany(rows, user) };
+                  LIMIT 120`).all(like, like, like, like, like, like, ...(deep ? [like, like, like, like] : []), `${lit}%`);
+  const out = decorateMany(rows, user);
+  rows.forEach((r, i) => { out[i].matched = r.matched; });
+  return { results: out };
 });
 
 // --- playlists (each user's own)
@@ -1292,10 +1311,16 @@ route('GET', '/api/settings', () => ({
   maxTranscodes: config.maxTranscodes,
   dataDir: config.dataDir,
   mediaRoot: config.mediaRoot,
+  language: homeLanguage(),
 }), { admin: true });
 
 route('PUT', '/api/settings', ({ body }) => {
   if (body.tmdbKey !== undefined) setSetting('tmdb_key', String(body.tmdbKey).trim());
+  if (body.language !== undefined) {
+    const l = String(body.language).toLowerCase();
+    if (!/^[a-z]{2,3}$/.test(l)) throw httpError(400, 'Pick a language');
+    setSetting('language', l);
+  }
   return { ok: true };
 }, { admin: true });
 

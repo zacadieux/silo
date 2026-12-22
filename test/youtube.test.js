@@ -129,6 +129,25 @@ test('a failed download is retried, then reported', async () => {
   assert.match(fs.readFileSync(process.env.FAKE_YT_STATE + '.log', 'utf8'), /--js-runtimes node:/);
 });
 
+test('downloads pause when the drive is nearly full, and resume later', async () => {
+  const ch = q('SELECT * FROM youtube_channels').get();
+  state.uploads = [...uploads(20, 20), ...state.uploads];
+  save();
+  process.env.SILO_YOUTUBE_MIN_FREE_GB = '1e9'; // more than any disk has
+  const r = await yt.checkChannel(ch.id);
+  assert.match(r.error, /Paused: only .* free/);
+  assert.deepEqual({ ...q("SELECT status, attempts FROM youtube_videos WHERE video_id = 'vid00000020'").get() }, { status: 'failed', attempts: 0 });
+  delete process.env.SILO_YOUTUBE_MIN_FREE_GB;
+  await yt.checkChannel(ch.id);
+  assert.equal(q("SELECT status FROM youtube_videos WHERE video_id = 'vid00000020'").get().status, 'downloaded');
+  const recent = yt.recentDownloads(3);
+  assert.equal(recent[0].title, 'Video 20');
+  assert.equal(recent[0].channel, 'Test: Channel');
+  const disks = yt.youtubeDisks();
+  assert.equal(disks.length, 1);
+  assert.ok(disks[0].free > 0 && disks[0].used > 0);
+});
+
 test('adding the same channel twice is refused; removing can delete its files', async () => {
   await assert.rejects(yt.addChannel({ url: 'https://www.youtube.com/@test', check: false }), /already added/);
   const ch = q('SELECT * FROM youtube_channels').get();

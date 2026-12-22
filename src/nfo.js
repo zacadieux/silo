@@ -50,6 +50,7 @@ export function parseNfo(text) {
     tmdbId: tmdb,
     collection,
     contentRating: first(body, 'mpaa') || first(body, 'certification') || null,
+    people: [...body.matchAll(/<actor(?:\s[^>]*)?>([\s\S]*?)<\/actor>/gi)].map((m) => first(m[1], 'name')).filter(Boolean).slice(0, 15).join(', ') || null,
     season: num(first(body, 'season')),
     episode: num(first(body, 'episode')),
   };
@@ -82,6 +83,7 @@ export function nfoFields(nfo, { title = true } = {}) {
   if (nfo.genres) out.genres = nfo.genres;
   if (nfo.rating) out.rating = nfo.rating;
   if (nfo.collection && nfo.kind === 'movie') out.collection = nfo.collection;
+  if (nfo.people) out.people = nfo.people;
   // An NFO with a plot is treated as complete, so the online lookup is skipped.
   if (nfo.tmdbId || nfo.overview) out.tmdb_id = nfo.tmdbId || 0;
   return out;

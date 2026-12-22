@@ -81,8 +81,9 @@ export function pickTracks(item, prefs = {}) {
     const i = audios.findIndex((a) => a.default);
     if (i > 0) audio = i;
   }
-  const mode = prefs.subtitleMode || 'forced';
-  const subLang = prefs.subtitleLanguage || prefs.audioLanguage;
+  const mode = prefs.subtitleMode || 'auto';
+  // "Your language": the profile's choice, else the household language set on the Dashboard.
+  const subLang = prefs.subtitleLanguage || prefs.audioLanguage || prefs.homeLanguage;
   const audioLang = audios[audio]?.language;
   // Text subtitles first: they cost nothing. Picture subtitles need the video re-encoded.
   const rank = (s) => (s.kind === 'burn' ? 1 : 0);

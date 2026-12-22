@@ -1,5 +1,5 @@
 // Admin dashboard: libraries, users, settings.
-import { $, esc, api, toast } from './util.js';
+import { $, esc, api, toast, LANGUAGES } from './util.js';
 
 const TYPES = { movies: 'Movies', tv: 'TV shows', music: 'Music' };
 let pollTimer = null;
@@ -116,7 +116,9 @@ async function librariesTab(el, ctx) {
   const scanLine = scan.running
     ? `<div class="panel" style="margin-bottom:16px">Scanning <b>${esc(scan.libraryName)}</b>… ${scan.done} / ${scan.total} files${scan.queue.length ? ` · ${scan.queue.length} more queued` : ''}</div>`
     : scan.lastError ? `<div class="panel" style="margin-bottom:16px;color:var(--danger)">Last scan error: ${esc(scan.lastError)}</div>` : '';
-  el.innerHTML = `${scanLine}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add library</button><button class="btn" data-a="scanall" ${libs.length ? '' : 'disabled'}>↻ Scan all</button></div>
+  const low = libs.flatMap((l) => l.lowSpace || []).filter((d, i, a) => a.findIndex((x) => x.total === d.total && x.free === d.free) === i);
+  const lowLine = low.map((d) => `<div class="panel" style="margin-bottom:16px;border-color:var(--danger);color:var(--danger)">Low disk space: ${(d.free / 1e9).toFixed(1)} GB free of ${(d.total / 1e9).toFixed(0)} GB on the drive with ${esc(d.path)}</div>`).join('');
+  el.innerHTML = `${scanLine}${lowLine}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add library</button><button class="btn" data-a="scanall" ${libs.length ? '' : 'disabled'}>↻ Scan all</button></div>
     ${libs.length ? `<table class="list"><thead><tr><th>Name</th><th>Type</th><th>Folders</th><th>Items</th><th>Last scan</th><th></th></tr></thead><tbody>
       ${libs.map((l) => `<tr><td><a href="#/library/${l.id}"><b>${esc(l.name)}</b></a></td><td>${TYPES[l.type]}</td>
         <td class="small">${l.paths.map((p) => esc(p) + (l.offline.includes(p) ? ' <span class="badge" style="color:var(--danger)" title="Folder missing or empty at last scan. Items kept.">offline</span>' : '')).join('<br>')}</td>
@@ -231,6 +233,10 @@ async function settingsTab(el) {
       <label class="field">TMDB API key or read access token<input type="password" name="key" placeholder="${s.tmdbKeySet ? '•••••••• (saved)' : 'Paste key'}" autocomplete="off"></label>
       ${s.tmdbFromEnv ? '<p class="muted small">A key is set through the TMDB_API_KEY environment variable.</p>' : ''}
       <div class="row"><button class="btn primary">Save</button>${s.tmdbKeySet ? '<button type="button" class="btn danger" data-clear>Remove key</button>' : ''}</div></form></div>
+    <div class="panel" style="max-width:640px;margin-bottom:18px"><form id="lang">
+      <h3 style="margin-top:0">Household language</h3>
+      <p class="muted small">The language everyone here speaks. When a video's audio is in another language, Silo turns on subtitles in this one (unless a profile chose otherwise under Account › Playback).</p>
+      <div class="row"><select name="language">${LANGUAGES.map(([c, n]) => `<option value="${c}" ${c === s.language ? 'selected' : ''}>${n}</option>`).join('')}</select><button class="btn primary">Save</button></div></form></div>
     <div class="panel" style="max-width:640px;margin-bottom:18px"><h3 style="margin-top:0">Backup</h3>
       <p class="muted small">Downloads Silo's database: users, libraries, watch history and playlists. Your media files aren't included (they stay on your drives). To restore, stop Silo, delete <code>silo.db</code>, <code>silo.db-wal</code> and <code>silo.db-shm</code> from the config folder, put the backup there renamed to <code>silo.db</code>, and start Silo again.</p>
       <a class="btn" href="/api/backup" download>⤓ Download backup</a></div>
@@ -250,6 +256,10 @@ async function settingsTab(el) {
         <tr><td class="muted">Data folder</td><td>${esc(s.dataDir)}</td></tr>
         <tr><td class="muted">Items</td><td>${esc(Object.entries(sys.items).map(([k, v]) => `${v} ${k}`).join(', ') || 'none')}</td></tr>
       </tbody></table></div>`;
+  $('#lang').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api('/api/settings', { method: 'PUT', body: { language: e.target.language.value } }); toast('Saved'); } catch (err) { toast(err.message, true); }
+  };
   $('#tmdb').onsubmit = async (e) => {
     e.preventDefault();
     const key = e.target.key.value.trim();
@@ -296,7 +306,18 @@ async function youtubeTab(el, ctx) {
   const st = data.state;
   const status = st.running
     ? `<div class="panel" style="margin-bottom:16px">Checking <b>${esc(st.channel || '…')}</b>${st.video ? ` · downloading “${esc(st.video)}”${st.progress != null ? ` ${Math.round(st.progress)}%` : ''}` : ''}${st.queued ? ` · ${st.queued} more queued` : ''}</div>` : '';
-  el.innerHTML = `${status}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add channel</button><button class="btn" data-a="checkall" ${data.channels.length ? '' : 'disabled'}>↻ Check all now</button></div>
+  const gb = (b) => (b < 1e9 ? `${Math.round(b / 1e6)} MB` : `${(b / 1e9).toFixed(b < 10e9 ? 1 : 0)} GB`);
+  const disks = data.channels.length ? (data.disks || []).map((d) => {
+    const low = d.free < Math.max(d.minFree, Math.min(10e9, d.total * 0.05));
+    const usedPct = Math.min(100, ((d.total - d.free) / d.total) * 100);
+    return `<div class="panel" style="margin-bottom:16px${low ? ';border-color:var(--danger)' : ''}">
+      <div class="row" style="justify-content:space-between"><b>Drive space</b><span class="muted small">${esc(d.path)}</span></div>
+      <div class="meter" style="margin:8px 0 6px"><i style="width:${usedPct.toFixed(1)}%${low ? ';background:var(--danger)' : ''}"></i></div>
+      <div class="small ${low ? '' : 'muted'}" ${low ? 'style="color:var(--danger)"' : ''}>${gb(d.free)} free of ${gb(d.total)} · YouTube videos use ${gb(d.used)}${low ? ` · Running low: downloads pause below ${gb(d.minFree)} free. Lower “keep”, or watch some videos so they can be removed.` : ''}</div></div>`;
+  }).join('') : '';
+  const recent = data.recent?.length ? `<h3 style="margin:22px 0 8px">New downloads</h3><table class="list"><tbody>${data.recent.map((r) => `<tr>
+      <td>${r.itemId ? `<a href="#/item/${r.itemId}"><b>${esc(r.title)}</b></a>` : `<b>${esc(r.title)}</b>`}</td><td class="small muted">${esc(r.channel)}</td><td class="small muted">${ago(r.at)}</td></tr>`).join('')}</tbody></table>` : '';
+  el.innerHTML = `${status}${disks}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add channel</button><button class="btn" data-a="checkall" ${data.channels.length ? '' : 'disabled'}>↻ Check all now</button></div>
     ${data.channels.length ? `<table class="list"><thead><tr><th>Channel</th><th>Library</th><th>Keep</th><th>Videos</th><th>Last check</th><th></th></tr></thead><tbody>
       ${data.channels.map((c) => `<tr><td><a href="${esc(c.url)}" target="_blank" rel="noopener"><b>${esc(c.name)}</b></a>${c.lastError ? `<div class="small" style="color:var(--danger)">${esc(c.lastError)}</div>` : ''}</td>
         <td class="small">${esc(c.libraryName || '')}</td>
@@ -305,6 +326,7 @@ async function youtubeTab(el, ctx) {
         <td class="small">${c.checking ? 'checking…' : c.queued ? 'queued' : ago(c.lastChecked)}</td>
         <td style="white-space:nowrap"><button class="btn sm" data-check="${c.id}">Check now</button> <button class="btn sm danger" data-del="${c.id}">Remove</button></td></tr>`).join('')}
       </tbody></table>` : '<div class="empty">Add a YouTube channel and Silo downloads its newest videos as a show, then keeps it up to date.</div>'}
+    ${recent}
     <p class="muted small" style="margin-top:14px">Silo checks every channel every few hours and downloads new uploads (up to 1080p) with yt-dlp. Each channel keeps its newest videos; when newer ones arrive, the oldest ones that have been watched are deleted. Unwatched videos are never deleted.</p>`;
   const refresh = () => youtubeTab(el, ctx);
   el.onchange = async (e) => {
