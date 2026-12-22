@@ -8,6 +8,7 @@ import { matchRoute } from './api.js';
 import { scanAll } from './scanner.js';
 import { refreshWatchers } from './watcher.js';
 import { pruneCache } from './cache.js';
+import { startYouTube } from './youtube.js';
 import zlib from 'node:zlib';
 import { sendFile, mimeFor } from './stream.js';
 
@@ -131,6 +132,7 @@ if (isMain) {
   refreshWatchers();
   // Re-attach watchers to drives that were unplugged and plugged back in.
   setInterval(refreshWatchers, 5 * 60_000).unref();
+  startYouTube();
   setTimeout(() => pruneCache(), 30_000).unref();
   setInterval(() => pruneCache(), 60 * 60_000).unref();
   if (config.scanIntervalMinutes > 0) setInterval(scanAll, config.scanIntervalMinutes * 60_000).unref();

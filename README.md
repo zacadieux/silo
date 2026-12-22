@@ -146,6 +146,18 @@ All settings are environment variables:
 | `SILO_CACHE_MAX_MB` | `4096` | Size cap for generated thumbnails, previews and subtitles in `/config/cache` |
 | `SILO_HLS_MAX_HEIGHT` | `1080` | Highest quality the adaptive stream offers. Lower it (e.g. `720`) on a weak CPU |
 
+### YouTube channels
+
+Dashboard › **YouTube** › *Add channel*: paste a channel's address or @handle. Silo downloads its newest videos (5 by default) into a TV library, one show per channel with a season per year, and checks every channel every 6 hours for new uploads. When newer videos arrive, the oldest ones that someone has watched are deleted to make room; unwatched videos are never deleted. Videos are saved as H.264/AAC MP4 up to 1080p when YouTube offers it, so every Silo app plays them directly, with the thumbnail, description, chapters and English subtitles.
+
+Silo uses [yt-dlp](https://github.com/yt-dlp/yt-dlp): it downloads the official build into `<data>/bin` the first time it's needed and updates it daily (YouTube changes often), and gives it Silo's own Node.js as the JavaScript runtime yt-dlp needs for YouTube.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `SILO_YOUTUBE_DIR` | `<data>/youtube` | Folder for the "YouTube" library Silo creates. With Docker, point it at a media folder (e.g. `/media/youtube`) rather than `/config` |
+| `SILO_YOUTUBE_HOURS` | `6` | How often each channel is checked |
+| `SILO_YTDLP` | | Use this yt-dlp instead of Silo's own copy |
+
 ## Running without Docker
 
 Requires Node.js 22.13+ and ffmpeg/ffprobe on the `PATH`.

@@ -290,15 +290,95 @@ async function activityTab(el) {
   activityTimer = setTimeout(() => { if (location.hash.includes('tab=activity')) activityTab(el).catch(() => {}); }, 5000);
 }
 
+async function youtubeTab(el, ctx) {
+  const [data, libs] = await Promise.all([api('/api/youtube'), api('/api/libraries')]);
+  const tvLibs = libs.filter((l) => l.type === 'tv');
+  const st = data.state;
+  const status = st.running
+    ? `<div class="panel" style="margin-bottom:16px">Checking <b>${esc(st.channel || '…')}</b>${st.video ? ` · downloading “${esc(st.video)}”${st.progress != null ? ` ${Math.round(st.progress)}%` : ''}` : ''}${st.queued ? ` · ${st.queued} more queued` : ''}</div>` : '';
+  el.innerHTML = `${status}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add channel</button><button class="btn" data-a="checkall" ${data.channels.length ? '' : 'disabled'}>↻ Check all now</button></div>
+    ${data.channels.length ? `<table class="list"><thead><tr><th>Channel</th><th>Library</th><th>Keep</th><th>Videos</th><th>Last check</th><th></th></tr></thead><tbody>
+      ${data.channels.map((c) => `<tr><td><a href="${esc(c.url)}" target="_blank" rel="noopener"><b>${esc(c.name)}</b></a>${c.lastError ? `<div class="small" style="color:var(--danger)">${esc(c.lastError)}</div>` : ''}</td>
+        <td class="small">${esc(c.libraryName || '')}</td>
+        <td><input type="number" min="1" max="200" value="${c.keep}" data-keep="${c.id}" style="width:64px" title="Newest videos to keep. Older ones are deleted once watched."></td>
+        <td class="small">${c.videos}${c.removed ? ` <span class="muted">(${c.removed} watched &amp; removed)</span>` : ''}</td>
+        <td class="small">${c.checking ? 'checking…' : c.queued ? 'queued' : ago(c.lastChecked)}</td>
+        <td style="white-space:nowrap"><button class="btn sm" data-check="${c.id}">Check now</button> <button class="btn sm danger" data-del="${c.id}">Remove</button></td></tr>`).join('')}
+      </tbody></table>` : '<div class="empty">Add a YouTube channel and Silo downloads its newest videos as a show, then keeps it up to date.</div>'}
+    <p class="muted small" style="margin-top:14px">Silo checks every channel every few hours and downloads new uploads (up to 1080p) with yt-dlp. Each channel keeps its newest videos; when newer ones arrive, the oldest ones that have been watched are deleted. Unwatched videos are never deleted.</p>`;
+  const refresh = () => youtubeTab(el, ctx);
+  el.onchange = async (e) => {
+    const id = e.target.dataset.keep;
+    if (!id) return;
+    try { await api(`/api/youtube/${id}`, { method: 'PUT', body: { keep: Number(e.target.value) } }); toast('Saved'); } catch (err) { toast(err.message, true); }
+  };
+  el.onclick = async (e) => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    try {
+      if (t.dataset.a === 'checkall') { await api('/api/youtube/check', { method: 'POST' }); toast('Checking channels…'); refresh(); }
+      if (t.dataset.check) { await api(`/api/youtube/${t.dataset.check}/check`, { method: 'POST' }); toast('Checking…'); refresh(); }
+      if (t.dataset.del) {
+        const c = data.channels.find((x) => x.id === Number(t.dataset.del));
+        const m = modal(`<h3>Remove “${esc(c.name)}”?</h3><p class="muted">Silo stops checking this channel.</p>
+          <label class="row small" style="gap:8px;margin:10px 0"><input type="checkbox" data-r="files"> Also delete the ${c.videos} video${c.videos === 1 ? '' : 's'} Silo downloaded</label>
+          <div class="row"><span class="spacer"></span><button class="btn" data-x="no">Cancel</button><button class="btn primary" data-x="yes">Remove</button></div>`);
+        m.el.onclick = async (ev) => {
+          const x = ev.target.dataset.x;
+          if (x === 'no') m.close();
+          if (x === 'yes') {
+            await api(`/api/youtube/${c.id}${$('[data-r="files"]', m.el).checked ? '?files=1' : ''}`, { method: 'DELETE' });
+            m.close(); ctx.onLibrariesChanged(); refresh();
+          }
+        };
+      }
+      if (t.dataset.a === 'add') {
+        const m = modal(`<h3>Add a YouTube channel</h3><form>
+          <label class="field">Channel<input type="text" name="url" placeholder="@channel or https://www.youtube.com/@channel" required></label>
+          <label class="field">Keep the newest<input type="number" name="keep" value="5" min="1" max="200" style="width:90px"> <span class="small muted">videos (watched ones are replaced by new uploads)</span></label>
+          <label class="field">Library<select name="lib">
+            ${tvLibs.map((l) => `<option value="${l.id}" ${/youtube/i.test(l.name) ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}
+            <option value="" ${tvLibs.some((l) => /youtube/i.test(l.name)) ? '' : 'selected'}>New “YouTube” library (${esc(data.folder)})</option></select></label>
+          <p class="muted small" data-r="msg"></p>
+          <div class="row" style="margin-top:16px"><span class="spacer"></span><button type="button" class="btn" data-x="cancel">Cancel</button><button class="btn primary">Add</button></div></form>`);
+        const form = $('form', m.el);
+        $('[data-x="cancel"]', m.el).onclick = () => m.close();
+        form.onsubmit = async (ev) => {
+          ev.preventDefault();
+          const btn = $('button.primary', form);
+          btn.disabled = true;
+          $('[data-r="msg"]', m.el).textContent = 'Looking up the channel…';
+          try {
+            const r = await api('/api/youtube', { method: 'POST', body: { url: form.url.value.trim(), keep: Number(form.keep.value) || 5, libraryId: Number(form.lib.value) || null } });
+            m.close();
+            toast(`${r.name} added. Downloading its newest videos…`);
+            ctx.onLibrariesChanged();
+            refresh();
+          } catch (err) {
+            btn.disabled = false;
+            $('[data-r="msg"]', m.el).textContent = err.message;
+          }
+        };
+        form.url.focus();
+      }
+    } catch (err) { toast(err.message, true); }
+  };
+  clearTimeout(pollTimer);
+  if (st.running || st.queued) {
+    pollTimer = setTimeout(() => { if (location.hash.includes('tab=youtube') && !$('.modal') && document.activeElement?.type !== 'number') refresh(); }, 3000);
+  }
+}
+
 export async function adminView(params, ctx) {
   const tab = params.get('tab') || 'libraries';
   const view = $('#view');
   view.innerHTML = `<h1>Dashboard</h1><div class="tabs">
-    ${[['libraries', 'Libraries'], ['activity', 'Now playing'], ['users', 'Users'], ['settings', 'Settings']].map(([t, l]) => `<a href="#/admin?tab=${t}" class="${t === tab ? 'active' : ''}">${l}</a>`).join('')}
+    ${[['libraries', 'Libraries'], ['youtube', 'YouTube'], ['activity', 'Now playing'], ['users', 'Users'], ['settings', 'Settings']].map(([t, l]) => `<a href="#/admin?tab=${t}" class="${t === tab ? 'active' : ''}">${l}</a>`).join('')}
     </div><div id="admin-body"><div class="spinner"></div></div>`;
   const el = $('#admin-body');
   if (tab === 'users') await usersTab(el);
   else if (tab === 'activity') await activityTab(el);
   else if (tab === 'settings') await settingsTab(el);
+  else if (tab === 'youtube') await youtubeTab(el, ctx);
   else await librariesTab(el, ctx);
 }

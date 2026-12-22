@@ -18,6 +18,7 @@ import {
 } from './stream.js';
 import { config } from './config.js';
 import { trickplayFor } from './trickplay.js';
+import { youtubeState, youtubeDir, channelsOut, addChannel, removeChannel, queueYouTube, trimChannel, clampKeep } from './youtube.js';
 import { cleanRating, ratingLevel, LEVELS } from './ratings.js';
 
 const PLAYABLE = new Set(['movie', 'episode', 'track']);
@@ -590,6 +591,36 @@ route('DELETE', '/api/libraries/:id', ({ params }) => {
     q('DELETE FROM libraries WHERE id = ?').run(Number(params.id));
   });
   refreshWatchers();
+  return { ok: true };
+}, { admin: true });
+
+// YouTube channels: new uploads are downloaded into a TV library (see youtube.js).
+route('GET', '/api/youtube', () => ({
+  channels: channelsOut(),
+  state: { running: youtubeState.running, channel: youtubeState.channel, video: youtubeState.video, progress: youtubeState.progress, queued: youtubeState.queue.length },
+  folder: youtubeDir,
+}), { admin: true });
+route('POST', '/api/youtube', async ({ body }) => {
+  try {
+    const ch = await addChannel({ url: body.url, libraryId: body.libraryId || null, keep: body.keep });
+    refreshWatchers();
+    return { ok: true, id: ch.id, name: ch.name };
+  } catch (e) {
+    throw httpError(400, e.message);
+  }
+}, { admin: true });
+route('PUT', '/api/youtube/:id', ({ params, body }) => {
+  const ch = q('SELECT * FROM youtube_channels WHERE id = ?').get(Number(params.id));
+  if (!ch) throw httpError(404, 'Channel not found');
+  const height = [480, 720, 1080, 1440, 2160].includes(Number(body.maxHeight)) ? Number(body.maxHeight) : ch.max_height;
+  q('UPDATE youtube_channels SET keep = ?, max_height = ? WHERE id = ?').run(body.keep != null ? clampKeep(body.keep) : ch.keep, height, ch.id);
+  if (trimChannel({ ...ch, keep: body.keep != null ? clampKeep(body.keep) : ch.keep })) queueScan([ch.library_id]);
+  return { ok: true };
+}, { admin: true });
+route('POST', '/api/youtube/check', () => { queueYouTube(q('SELECT id FROM youtube_channels').all().map((r) => r.id)); return { ok: true }; }, { admin: true });
+route('POST', '/api/youtube/:id/check', ({ params }) => { queueYouTube([Number(params.id)]); return { ok: true }; }, { admin: true });
+route('DELETE', '/api/youtube/:id', ({ params, url }) => {
+  if (!removeChannel(Number(params.id), url.searchParams.get('files') === '1')) throw httpError(404, 'Channel not found');
   return { ok: true };
 }, { admin: true });
 
