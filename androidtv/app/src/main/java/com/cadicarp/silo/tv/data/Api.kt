@@ -32,6 +32,18 @@ class Settings(context: Context) {
     var directPlay: Boolean
         get() = sp.getBoolean("directPlay", true)
         set(v) = sp.edit().putBoolean("directPlay", v).apply()
+
+    /** How text subtitles look on this TV: "" follows the TV's own caption settings. */
+    var subtitleSize: String
+        get() = sp.getString("subtitleSize", "") ?: ""
+        set(v) = sp.edit().putString("subtitleSize", v).apply()
+    var subtitleBack: String
+        get() = sp.getString("subtitleBack", "") ?: ""
+        set(v) = sp.edit().putString("subtitleBack", v).apply()
+
+    /** The last order picked in each library. */
+    fun sortOf(library: Long): String = sp.getString("sort.$library", "title") ?: "title"
+    fun saveSort(library: Long, sort: String) = sp.edit().putString("sort.$library", sort).apply()
 }
 
 /** Talks to the Silo server with the same endpoints the web and Roku apps use. */

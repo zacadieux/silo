@@ -48,7 +48,7 @@ sealed interface Screen {
     data object Home : Screen
     data object Search : Screen
     data object Settings : Screen
-    data class LibraryView(val library: Library) : Screen
+    data class LibraryView(val library: Library, val genre: String = "") : Screen
     data class Details(val id: Long) : Screen
 }
 
@@ -117,7 +117,7 @@ private fun Root() {
                 Screen.Home -> HomeScreen(nav)
                 Screen.Search -> SearchScreen(nav)
                 Screen.Settings -> SettingsScreen(nav)
-                is Screen.LibraryView -> LibraryScreen(nav, screen.library)
+                is Screen.LibraryView -> LibraryScreen(nav, screen.library, screen.genre)
                 is Screen.Details -> DetailsScreen(nav, screen.id)
             }
         }

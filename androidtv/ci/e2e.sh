@@ -34,12 +34,16 @@ shot() {
   adb exec-out screencap -p > "$OUT/$name.png"
   dump > "$OUT/$name.xml"
   texts < "$OUT/$name.xml" > "$OUT/$name.txt"
+  LAST=$name
   echo "== $name"; head -40 "$OUT/$name.txt"
 }
 key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 0.9; done; }
 focused() { dump | texts | grep '^\* ' | head -3; }
 check() { # check <label> <text expected on screen>
   if dump | texts | grep -q "$2" || dump | grep -q "$2"; then echo "ok: $1"; else echo "FAIL: $1 (no \"$2\")"; FAILS=$((FAILS + 1)); fi
+}
+check_shot() { # the same, in the screen saved by the last shot (for things that hide after a few seconds)
+  if grep -q "$2" "$OUT/$LAST.txt"; then echo "ok: $1"; else echo "FAIL: $1 (no \"$2\")"; FAILS=$((FAILS + 1)); fi
 }
 wait_for() { # wait_for <text> <seconds>
   for _ in $(seq 1 "$2"); do dump | grep -q "$1" && return 0; sleep 1; done
@@ -56,6 +60,13 @@ move_to() {
 home() { # Back until Home shows (never one Back too many: Back on Home leaves the app)
   for _ in 1 2 3 4 5 6; do sleep 1.5; dump | grep -q 'resource-id="screen-home"' && return 0; adb shell input keyevent KEYCODE_BACK; sleep 1.5; done
   echo "!! never got back to Home"; FAILS=$((FAILS + 1))
+}
+player_button() { # player_button <n>: show the controls, go down to Silo's buttons, n to the right, OK. No screen
+  # reading in between: it is slow, and the controls hide after a few seconds.
+  adb shell "input keyevent KEYCODE_DPAD_UP; sleep 1; input keyevent KEYCODE_DPAD_DOWN; sleep 0.3; input keyevent KEYCODE_DPAD_DOWN; sleep 0.3"
+  for _ in $(seq 1 "$1"); do adb shell input keyevent KEYCODE_DPAD_RIGHT; sleep 0.3; done
+  n=$((n + 1)); adb exec-out screencap -p > "$OUT/$(printf '%02d' $n)-player-buttons.png"
+  key KEYCODE_DPAD_CENTER
 }
 leave_player() { # Back hides the controls first if they are showing
   for _ in 1 2 3; do dump | grep -q "screen-player" || return 0; key KEYCODE_BACK; sleep 2; done
@@ -102,6 +113,8 @@ key KEYCODE_DPAD_CENTER
 sleep 4
 shot movie-details
 check "details: Play focused" "^\* .*Play"
+check "details: More like this" "More like this"
+check "details: genre button" "More Animation"
 key KEYCODE_DPAD_CENTER
 sleep 10
 shot movie-playing
@@ -190,9 +203,21 @@ key KEYCODE_DPAD_CENTER
 sleep 8
 shot next-episode
 check "next episode plays" "player controls"
+# The episode list, opened from the player's button row
+player_button 0
+sleep 3
+shot player-episodes
+check "episode list marks what is playing" "Playing now"
+check "episode list: current episode focused" "^\* 2. Game of Life"
+key KEYCODE_DPAD_UP KEYCODE_DPAD_CENTER
+sleep 8
+for _ in 1 2 3 4; do key KEYCODE_DPAD_UP; shot picked-episode; grep -q "S1:E1" "$OUT/$LAST.txt" && break; sleep 5; done   # the title hides with the controls
+check_shot "picking an episode plays it" "S1:E1"
 leave_player
 sleep 3
 shot after-episodes
+E2=$(curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/search?q=Game%20of%20Life" | python3 -c 'import sys,json;print(json.load(sys.stdin)["results"][0]["id"])')
+curl -s -X DELETE -H 'content-type: application/json' -H "authorization: Bearer $TOKEN" "$SERVER/api/items/$E2/progress"; echo   # started above; off Continue watching
 home
 sleep 3
 shot home-after-show
@@ -224,13 +249,56 @@ move_to KEYCODE_DPAD_RIGHT "Subtitles:"
 key KEYCODE_DPAD_CENTER
 sleep 2
 shot subtitle-picker
-move_to KEYCODE_DPAD_UP "^\* Always"
+move_to KEYCODE_DPAD_DOWN "^\* Always"
 key KEYCODE_DPAD_CENTER
 sleep 3
 shot settings-saved
 check "setting shows the new choice" "Subtitles: Always"
 MODE=$(curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/me" | python3 -c 'import sys,json;print(json.load(sys.stdin)["prefs"].get("subtitleMode"))')
 [ "$MODE" = "always" ] && echo "ok: saved on the server" || { echo "FAIL: server has subtitleMode=$MODE"; FAILS=$((FAILS + 1)); }
+
+# ---- Autoplay off, subtitle style and timing, then the end of an episode waits for OK
+key KEYCODE_DPAD_DOWN
+move_to KEYCODE_DPAD_LEFT "automatically"
+key KEYCODE_DPAD_CENTER
+sleep 2
+shot autoplay-off
+check "autoplay turned off" "automatically: Off"
+EP=$(curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/search?q=Color%20Bars" | python3 -c 'import sys,json;print([r for r in json.load(sys.stdin)["results"] if r["type"]=="episode"][0]["id"])')
+curl -s -X POST -H 'content-type: application/json' -H "authorization: Bearer $TOKEN" -d '{"played":false}' "$SERVER/api/items/$EP/played"; echo
+adb shell am start -a android.intent.action.VIEW -d "silo://play/$EP"
+sleep 9
+key KEYCODE_DPAD_CENTER # skip intro, to where the subtitles are
+sleep 3
+player_button 1
+sleep 1
+check "subtitle panel" "Size: TV setting"
+key KEYCODE_DPAD_CENTER KEYCODE_DPAD_CENTER KEYCODE_DPAD_CENTER
+check "size changes" "Size: Large"
+key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN
+move_to KEYCODE_DPAD_RIGHT "+ 0.25"
+key KEYCODE_DPAD_CENTER KEYCODE_DPAD_CENTER
+sleep 6
+shot subtitle-panel
+check "timing shown" "+0.50 s"
+check "still playing after the change" "screen-player\|Subtitle style"
+key KEYCODE_BACK
+sleep 5
+# A subtitle shows for 5 of every 15 seconds: enough pictures to catch one, against the clock in the video.
+for i in $(seq 1 7); do adb exec-out screencap -p > "$OUT/subs-$i.png"; sleep 1.5; done
+grep -o 'subtitles[^ ]*shift=[0-9.-]*' /tmp/silo.log | tail -1
+shot subtitles-shifted
+for i in $(seq 1 9); do adb shell input keyevent KEYCODE_MEDIA_FAST_FORWARD; sleep 0.5; done
+sleep 12
+shot autoplay-waits
+check "waits for OK at the end" "OK to play"
+key KEYCODE_DPAD_CENTER
+sleep 8
+for _ in 1 2 3 4; do key KEYCODE_DPAD_UP; shot after-ok; grep -q "S1:E2" "$OUT/$LAST.txt" && break; sleep 5; done
+check_shot "OK plays the next episode" "S1:E2"
+leave_player
+adb shell am start -n $PKG/.MainActivity
+sleep 4
 
 # ---- Search
 home

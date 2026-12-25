@@ -7,21 +7,40 @@
 #   PUID / PGID     user and group that can read your media (run `id` on the host)
 #   TMDB_API_KEY    optional, for posters and plot summaries from themoviedb.org
 #
-# The image is built and published by this repo's GitHub Actions workflow. If you have not published
-# it yet, use Portainer's "Repository" option with docker-compose.yml instead, which builds it for you.
+#   More options are explained below and in the README.
+#
+# The image is built and published by this repo's GitHub Actions workflow. To update Silo later:
+# open the stack, "Update the stack", and turn on "Re-pull image".
 
 services:
   silo:
     image: ghcr.io/zacadieux/silo:latest
     container_name: silo
     restart: unless-stopped
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
+    stop_grace_period: 15s
     ports:
       - "${SILO_PORT:-8096}:8096"
     environment:
       - TZ=${TZ:-UTC}
       - TMDB_API_KEY=${TMDB_API_KEY:-}
       - SILO_SCAN_INTERVAL_MINUTES=${SILO_SCAN_INTERVAL_MINUTES:-60}
+      - SILO_MAX_TRANSCODES=${SILO_MAX_TRANSCODES:-4}
       - SILO_VIDEO_ENCODER=${SILO_VIDEO_ENCODER:-libx264}
+      # Daily backups of users, history and playlists, kept in /config/backups (0 = off).
+      - SILO_BACKUP=${SILO_BACKUP:-1}
+      - SILO_BACKUP_KEEP=${SILO_BACKUP_KEEP:-7}
+      # Look for new versions of Silo twice a day (0 = off).
+      - SILO_UPDATE_CHECK=${SILO_UPDATE_CHECK:-1}
+      # Set to 1 behind a reverse proxy (Nginx Proxy Manager, Caddy, ...).
+      - SILO_TRUST_PROXY=${SILO_TRUST_PROXY:-0}
+      # YouTube channels: where videos are saved. Empty = /config/youtube. To keep them on a bigger drive,
+      # set this to /media/youtube and uncomment the YOUTUBE_DIR line under volumes.
+      - SILO_YOUTUBE_DIR=${SILO_YOUTUBE_DIR:-}
+      # One-click updates from the Dashboard: used with the watchtower service at the bottom.
+      - SILO_WATCHTOWER_URL=${SILO_WATCHTOWER_URL:-http://watchtower:8080}
+      - SILO_WATCHTOWER_TOKEN=${WATCHTOWER_TOKEN:-}
     user: "${PUID:-1000}:${PGID:-1000}"
     volumes:
       - silo-config:/config
@@ -29,6 +48,9 @@ services:
       # More drives: uncomment and set MEDIA_DRIVE_2, MEDIA_DRIVE_3 ...
       # - ${MEDIA_DRIVE_2}:/media/drive2:ro
       # - ${MEDIA_DRIVE_3}:/media/drive3:ro
+      # YouTube downloads need a folder Silo can write to (the drives above are read-only). It must exist and
+      # belong to PUID:PGID. Also set SILO_YOUTUBE_DIR=/media/youtube.
+      # - ${YOUTUBE_DIR}:/media/youtube
       # Hot-plug: to see drives plugged in after Silo starts, mount their parent folder instead,
       # e.g. /media/<you> or /mnt, with mount propagation (Linux hosts with shared mounts only):
       # - type: bind
@@ -37,8 +59,27 @@ services:
       #   read_only: true
       #   bind:
       #     propagation: rslave
+    # Optional: AMD/Intel GPU transcoding. Uncomment, then set SILO_VIDEO_ENCODER=h264_vaapi and use the
+    # render group id from `getent group render` on the host.
     # devices:
     #   - /dev/dri:/dev/dri
+    # group_add:
+    #   - "105"
+
+  # One-click updates (optional): uncomment, and set WATCHTOWER_TOKEN to a long random password. "Update now" on
+  # Silo's Dashboard then pulls the new image and restarts Silo. It only touches containers with the watchtower label (above).
+  # Note: anything with access to docker.sock controls Docker on this machine; don't publish this service's port.
+  # watchtower:
+  #   image: nickfedor/watchtower:latest
+  #   container_name: silo-watchtower
+  #   restart: unless-stopped
+  #   environment:
+  #     - WATCHTOWER_HTTP_API_UPDATE=true
+  #     - WATCHTOWER_HTTP_API_TOKEN=${WATCHTOWER_TOKEN}
+  #     - WATCHTOWER_LABEL_ENABLE=true
+  #     - WATCHTOWER_CLEANUP=true
+  #   volumes:
+  #     - /var/run/docker.sock:/var/run/docker.sock
 
 volumes:
   silo-config:

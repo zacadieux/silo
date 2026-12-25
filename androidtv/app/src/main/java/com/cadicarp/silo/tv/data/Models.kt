@@ -17,7 +17,7 @@ data class Pairing(val code: String = "", val secret: String = "", val expiresIn
 data class PairPoll(val status: String = "", val token: String? = null, val profiles: Int? = null)
 
 @Serializable
-data class Prefs(val audioLanguage: String? = null, val subtitleLanguage: String? = null, val subtitleMode: String? = null)
+data class Prefs(val audioLanguage: String? = null, val subtitleLanguage: String? = null, val subtitleMode: String? = null, val autoplayNext: Boolean = true, val homeLanguage: String? = null)
 
 @Serializable
 data class Me(
@@ -137,7 +137,7 @@ data class Playback(
 )
 
 @Serializable
-data class Chapter(val start: Double = 0.0, val end: Double = 0.0, val title: String? = null, val skip: String? = null)
+data class Chapter(val start: Double = 0.0, val end: Double = 0.0, val title: String? = null, val skip: String? = null, val credits: Boolean = false)
 
 @Serializable
 data class Chapters(val chapters: List<Chapter> = emptyList())

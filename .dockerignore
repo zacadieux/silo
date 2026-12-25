@@ -1,6 +1,16 @@
 data
 node_modules
 .git
+.github
+.update-backup
 test
+androidtv
 *.md
-roku
+*.env
+.env*
+docker-compose*.yml
+# The image needs one font from here (demo videos).
+roku/*
+!roku/fonts
+roku/fonts/*
+!roku/fonts/Inter-Bold.ttf

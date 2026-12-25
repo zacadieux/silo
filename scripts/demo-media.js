@@ -100,7 +100,7 @@ console.log(`Making demo media in ${OUT} with ${config.ffmpeg}`);
   srt(path.join(dir, `${name}.en.srt`), cues);
   image(path.join(dir, 'poster.jpg'), { w: 600, h: 900, title: 'Signal Test', subtitle: 'Pattern', colors: ['0x1d3557', '0xe63946'] });
   image(path.join(dir, 'fanart.jpg'), { w: 1280, h: 720, title: 'Signal Test Pattern', colors: ['0x1d3557', '0x457b9d'] });
-  write(path.join(dir, 'movie.nfo'), `<?xml version="1.0" encoding="UTF-8"?>\n<movie>\n  <title>Signal Test Pattern</title>\n  <year>${YEAR}</year>\n  <plot>${xml('A 16-minute test film for checking playback: color bars, moving patterns, a running clock, English subtitles and chapters, including an Intro you can skip.')}</plot>\n  <genre>Documentary</genre>\n  <mpaa>G</mpaa>\n</movie>\n`);
+  write(path.join(dir, 'movie.nfo'), `<?xml version="1.0" encoding="UTF-8"?>\n<movie>\n  <title>Signal Test Pattern</title>\n  <year>${YEAR}</year>\n  <plot>${xml('A 16-minute test film for checking playback: color bars, moving patterns, a running clock, English subtitles and chapters, including an Intro you can skip.')}</plot>\n  <genre>Documentary</genre>\n  <genre>Experimental</genre>\n  <mpaa>G</mpaa>\n</movie>\n`);
 }
 {
   const name = `Mandelbrot Drift (${YEAR})`;
@@ -109,7 +109,7 @@ console.log(`Making demo media in ${OUT} with ${config.ffmpeg}`);
   video(path.join(dir, `${name}.mp4`), { source: 'mandelbrot=s=1280x720:r=24:maxiter=256', label: 'Mandelbrot Drift', duration, chapterList: [['Opening', 0], ['Deep zoom', 60]], tone: chord(174.6) });
   image(path.join(dir, 'poster.jpg'), { w: 600, h: 900, title: 'Mandelbrot', subtitle: 'Drift', colors: ['0x0b132b', '0x5bc0be'] });
   image(path.join(dir, 'fanart.jpg'), { w: 1280, h: 720, title: 'Mandelbrot Drift', colors: ['0x0b132b', '0x3a506b'] });
-  write(path.join(dir, 'movie.nfo'), `<?xml version="1.0" encoding="UTF-8"?>\n<movie>\n  <title>Mandelbrot Drift</title>\n  <year>${YEAR}</year>\n  <plot>${xml('Three minutes falling into the Mandelbrot set, with a slow ambient score.')}</plot>\n  <genre>Animation</genre>\n  <mpaa>G</mpaa>\n</movie>\n`);
+  write(path.join(dir, 'movie.nfo'), `<?xml version="1.0" encoding="UTF-8"?>\n<movie>\n  <title>Mandelbrot Drift</title>\n  <year>${YEAR}</year>\n  <plot>${xml('Three minutes falling into the Mandelbrot set, with a slow ambient score.')}</plot>\n  <genre>Animation</genre>\n  <genre>Experimental</genre>\n  <mpaa>G</mpaa>\n</movie>\n`);
 }
 
 // --- TV show with two episodes
