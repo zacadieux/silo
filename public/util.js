@@ -46,10 +46,28 @@ export const img = (it, w = 400, type = 'poster') => typeof it === 'object' && i
 
 export function modal(html) {
   const root = $('#modal-root');
-  root.innerHTML = `<div class="modal-back"><div class="modal panel">${html}</div></div>`;
+  const before = document.activeElement;
+  root.innerHTML = `<div class="modal-back"><div class="modal panel" role="dialog" aria-modal="true" tabindex="-1">${html}</div></div>`;
   const back = $('.modal-back', root);
-  const close = () => { root.innerHTML = ''; };
+  const close = () => {
+    document.removeEventListener('keydown', onKey, true);
+    if (!back.isConnected) return;
+    root.innerHTML = '';
+    before?.focus?.({ preventScroll: true });
+  };
+  // Esc closes, Tab stays inside.
+  function onKey(e) {
+    if (!back.isConnected) return document.removeEventListener('keydown', onKey, true);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return close(); }
+    if (e.key !== 'Tab') return;
+    const f = [...back.querySelectorAll('a[href], button, input, select, textarea')].filter((x) => !x.disabled && x.offsetParent !== null);
+    if (!f.length) return;
+    if (e.shiftKey && (document.activeElement === f[0] || !back.contains(document.activeElement) || document.activeElement === back.firstChild)) { e.preventDefault(); f.at(-1).focus(); }
+    else if (!e.shiftKey && document.activeElement === f.at(-1)) { e.preventDefault(); f[0].focus(); }
+  }
+  document.addEventListener('keydown', onKey, true);
   back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+  if (!back.contains(document.activeElement)) (back.querySelector('[autofocus]') || back.firstChild).focus({ preventScroll: true });
   return { el: $('.modal', root), close };
 }
 

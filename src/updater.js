@@ -15,6 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { makeBackup } from './backup.js';
 import { getSetting, setSetting } from './db.js';
 
 const env = process.env;
@@ -240,6 +241,9 @@ export async function installUpdate() {
   updateState.installing = true;
   updateState.error = null;
   try {
+    // A copy of the database from before the new version touches it. Not having one shouldn't block an update.
+    updateState.step = 'Backing up the database';
+    try { makeBackup('update'); } catch (e) { console.error('[backup]', e.message); }
     if (st.method === 'docker') {
       if (!st.watchtower) throw new Error('Docker installs update by pulling the new image (see the steps on the Dashboard)');
       updateState.step = 'Asking Watchtower to update the container';

@@ -7,6 +7,8 @@ const cache = new Map(); // `${id}:${mtime}` -> chapters
 
 export const SKIPPABLE = /^(intro|opening|op|opening credits|title sequence|recap|previously(?: on.*)?|cold open)$/i;
 
+const CREDITS = /^(?:(?:end|ending|closing) credits|credits|ending|ed|outro)$/i;
+
 export function chaptersFor(item) {
   if (!item.path || !item.video_codec) return Promise.resolve([]);
   const key = `${item.id}:${item.mtime}`;
@@ -17,7 +19,7 @@ export function chaptersFor(item) {
       try {
         list = (JSON.parse(stdout).chapters || []).map((c, i) => {
           const title = String(c.tags?.title || '').trim();
-          return { start: Number(c.start_time), end: Number(c.end_time), title: title || `Chapter ${i + 1}`, skip: SKIPPABLE.test(title) ? (/recap|previously/i.test(title) ? 'recap' : 'intro') : null };
+          return { start: Number(c.start_time), end: Number(c.end_time), title: title || `Chapter ${i + 1}`, skip: SKIPPABLE.test(title) ? (/recap|previously/i.test(title) ? 'recap' : 'intro') : null, credits: CREDITS.test(title) };
         }).filter((c) => Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start);
       } catch { /* no chapters */ }
       if (err) list = [];

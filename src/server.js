@@ -10,6 +10,7 @@ import { refreshWatchers } from './watcher.js';
 import { pruneCache } from './cache.js';
 import { seedFromEnv } from './seed.js';
 import { startYouTube } from './youtube.js';
+import { startBackups } from './backup.js';
 import { startUpdateChecks, hooks as updateHooks } from './updater.js';
 import zlib from 'node:zlib';
 import { sendFile, mimeFor } from './stream.js';
@@ -91,16 +92,21 @@ function serveStatic(req, res, pathname) {
 
 export function createServer() {
   return http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'same-origin');
-    if (!url.pathname.startsWith('/api/')) {
-      if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
-      return serveStatic(req, res, url.pathname);
-    }
-    const r = matchRoute(req.method, url.pathname);
-    if (!r) return json(res, 404, { error: 'Not found' });
+    // Everything that reads the request stays inside the try: an error here must answer 400, not stop the server.
     try {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Referrer-Policy', 'same-origin');
+      let url;
+      try {
+        url = new URL(req.url, 'http://localhost');
+        decodeURIComponent(url.pathname);
+      } catch { return json(res, 400, { error: 'Bad address' }); }
+      if (!url.pathname.startsWith('/api/')) {
+        if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
+        return serveStatic(req, res, url.pathname);
+      }
+      const r = matchRoute(req.method, url.pathname);
+      if (!r) return json(res, 404, { error: 'Not found' });
       let user = userFromRequest(req, url);
       // Media fetched by cast devices / external players: accept a signed link for this item only.
       if (!user && r.signable && url.searchParams.has('sig')) user = userFromSignature(url, r.params.id);
@@ -138,6 +144,7 @@ export function startServer() {
   setInterval(refreshWatchers, 5 * 60_000).unref();
   startYouTube();
   startUpdateChecks();
+  startBackups();
   // Before an update restarts Silo: stop listening and drop open connections, so the new version can take the port.
   updateHooks.beforeRestart = () => new Promise((resolve) => {
     server.close(() => resolve());

@@ -1,5 +1,5 @@
 // Full-screen video player with direct play, remux/transcode fallback, subtitles and resume.
-import { $, esc, api, toast, fmtTime, modal, state, pickTracks } from './util.js';
+import { $, esc, api, toast, fmtTime, modal, state, pickTracks, sameLang } from './util.js';
 import { music } from './music.js';
 
 // hls.js (Apache-2.0) is loaded on first use for adaptive streaming in browsers without native HLS.
@@ -46,6 +46,20 @@ function parseVtt(text) {
 
 let current = null;
 
+// Kept on this device: volume and how subtitles look (a phone and a TV want different sizes).
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(`silo.${k}`)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(`silo.${k}`, JSON.stringify(v)); } catch { /* private window */ } },
+};
+const SUB_SIZES = [['s', 'Small'], ['m', 'Normal'], ['l', 'Large'], ['xl', 'Extra large']];
+const SUB_BACKS = [['box', 'Dark box'], ['solid', 'Black box'], ['shadow', 'Outline only']];
+
+// Episodes that started on their own with nobody touching the controls. After three, ask before playing more.
+let unattended = 0;
+// Choices made while watching (speed, audio, subtitles) carry over to the next episode, until the player is closed.
+let carry = {};
+const STILL_WATCHING_AFTER = 3;
+
 /** Play a list of movies/episodes in order (playlists). */
 export async function playQueue(ids, index = 0) {
   if (index < 0 || index >= ids.length) return;
@@ -74,14 +88,16 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
           <button class="icon-btn big" data-a="toggle" data-r="playbtn" title="Play/pause (Space)">▶</button>
           <button class="icon-btn" data-a="back" title="Back 10s (←)">⟲ 10</button>
           <button class="icon-btn" data-a="fwd" title="Forward 30s (→)">30 ⟳</button>
-          <button class="icon-btn" data-a="mute" data-r="mutebtn" title="Mute (M)">🔊</button>
+          <button class="icon-btn" data-a="mute" data-r="mutebtn" title="Mute (M)" aria-label="Mute">🔊</button>
           <input type="range" class="vol" data-r="vol" min="0" max="1" step="0.05" value="1" style="width:90px">
           <span class="time" data-r="time">0:00 / ${fmtTime(item.duration)}</span>
           <span class="spacer"></span>
           <select data-r="audio" title="Audio track" hidden></select>
           <select data-r="subs" title="Subtitles" hidden></select>
+          <button class="icon-btn aa" data-a="substyle" data-r="aa" title="Subtitle size and timing" hidden>Aa</button>
           <select data-r="speed" title="Playback speed">${[0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => `<option value="${v}" ${v === 1 ? 'selected' : ''}>${v === 1 ? 'Speed 1×' : `${v}×`}</option>`).join('')}</select>
           <select data-r="quality" title="Quality">${qualityOptions(item).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+          ${item.type === 'episode' && !queue ? '<button class="icon-btn" data-a="episodes" title="Episodes (E)">☰</button>' : ''}
           ${item.next ? '<button class="icon-btn" data-a="next" title="Next episode">⏭</button>' : ''}
           <button class="icon-btn" data-a="link" title="Copy a stream link for VLC or another player">🔗</button>
           <button class="icon-btn" data-a="cast" data-r="cast" title="Cast to a TV or speaker" hidden>📺</button>
@@ -95,8 +111,18 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   const ctl = $('.vctl', layer);
   const r = (n) => $(`[data-r="${n}"]`, layer);
   const duration = item.duration || 0;
-  const st = { offset: 0, method: null, mode: 'auto', maxHeight: '', audio: 0, burn: null, cues: [], track: null, lastReport: 0, closed: false, loadSeq: 0 };
+  const st = { offset: 0, method: null, mode: 'auto', maxHeight: '', audio: 0, burn: null, cues: [], subDelay: 0, dragging: false, nextShown: false, track: null, lastReport: 0, closed: false, loadSeq: 0 };
   const picked = pickTracks(item, state.me?.prefs);
+  if (carry.audio) {
+    const i = (item.audioTracks || []).findIndex((a) => sameLang(a.language, carry.audio));
+    if (i >= 0) picked.audio = i;
+  }
+  if (carry.sub === 'off') picked.sub = '';
+  else if (carry.sub) {
+    const like = (item.subtitles || []).filter((x) => sameLang(x.language, carry.sub.language) && !!x.forced === carry.sub.forced);
+    const x = like.find((y) => y.kind === carry.sub.kind) || like[0];
+    if (x) picked.sub = `${x.kind}:${x.index}`;
+  }
 
   // Prefer direct play only when this browser says it can handle the file.
   if (item.playback?.mode === 'direct' && !video.canPlayType(item.playback.mime)) st.mode = 'nodirect';
@@ -231,8 +257,8 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     st.track = video.addTextTrack('subtitles', 'Subtitles');
     st.track.mode = showing ? 'showing' : 'hidden';
     for (const c of st.cues) {
-      const s = c.start - st.offset;
-      const e = c.end - st.offset;
+      const s = c.start - st.offset + st.subDelay;
+      const e = c.end - st.offset + st.subDelay;
       if (e > 0) st.track.addCue(new VTTCue(Math.max(0, s), e, c.text));
     }
   }
@@ -263,8 +289,13 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   if (subs.length) {
     const s = r('subs');
     s.hidden = false;
+    r('aa').hidden = false;
     s.innerHTML = '<option value="">Subtitles off</option>' + subs.map((x) => `<option value="${x.kind}:${x.index}">${esc([x.language?.toUpperCase(), x.title, x.forced && 'forced', x.kind === 'external' && 'external', x.kind === 'burn' && 'image'].filter(Boolean).join(' · ') || `Track ${x.index + 1}`)}</option>`).join('');
-    s.onchange = () => setSubs(s.value);
+    s.onchange = () => {
+      const x = subs.find((y) => `${y.kind}:${y.index}` === s.value);
+      carry.sub = x ? { language: x.language, forced: !!x.forced, kind: x.kind } : 'off';
+      setSubs(s.value);
+    };
     if (picked.sub) { s.value = picked.sub; setSubs(picked.sub, true); }
   }
   const audios = item.audioTracks || [];
@@ -273,7 +304,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     a.hidden = false;
     a.innerHTML = audios.map((x, i) => `<option value="${i}">${esc([x.language?.toUpperCase(), x.title, x.codec, x.channels && `${x.channels}ch`].filter(Boolean).join(' · '))}</option>`).join('');
     a.value = String(st.audio);
-    a.onchange = () => { st.audio = Number(a.value); if (st.method === 'direct') st.mode = 'nodirect'; load(pos()); };
+    a.onchange = () => { st.audio = Number(a.value); carry.audio = audios[st.audio]?.language; if (st.method === 'direct') st.mode = 'nodirect'; load(pos()); };
   }
   r('quality').onchange = (e) => {
     const prev = st.quality;
@@ -300,6 +331,84 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     load(pos());
   };
 
+  // --- subtitle look and timing
+  const look = store.get('subs', {});
+  const paintLook = () => {
+    for (const [v] of SUB_SIZES) layer.classList.toggle(`cue-${v}`, v === (look.size || 'm'));
+    for (const [v] of SUB_BACKS) layer.classList.toggle(`cue-${v}`, v === (look.back || 'box'));
+  };
+  paintLook();
+  const delayText = () => (st.subDelay ? `${st.subDelay > 0 ? '+' : '−'}${Math.abs(st.subDelay).toFixed(2).replace(/0$/, '')} s` : 'In sync');
+  function shiftSubs(by) {
+    if (!r('subs').value) return toast('Turn subtitles on first');
+    if (st.burn !== null) return toast('Picture subtitles are part of the video and can’t be shifted');
+    st.subDelay = by === 0 ? 0 : Math.round((st.subDelay + by) * 100) / 100;
+    applyCues();
+    const out = $('[data-r="delay"]', layer);
+    if (out) out.textContent = delayText();
+    else toast(`Subtitles: ${delayText()}`);
+  }
+  function subStyle() {
+    if (closePanel('substyle')) return;
+    const opts = (list, sel) => list.map(([v, l]) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${l}</option>`).join('');
+    const el = openPanel('substyle', 'Subtitles', `
+      <label class="vopt"><span>Size</span><select data-look="size">${opts(SUB_SIZES, look.size || 'm')}</select></label>
+      <label class="vopt"><span>Background</span><select data-look="back">${opts(SUB_BACKS, look.back || 'box')}</select></label>
+      <div class="vopt"><span>Timing</span><span class="vdelay"><button class="btn sm" data-shift="-0.25" title="Earlier (G)">− 0.25</button><b data-r="delay">${delayText()}</b><button class="btn sm" data-shift="0.25" title="Later (H)">+ 0.25</button></span></div>
+      <div class="vopt"><span class="muted small">Use + if lines show too early.</span><button class="btn sm ghost" data-shift="0">Reset</button></div>
+      ${st.burn !== null ? '<p class="muted small" style="margin:8px 0 0">This is a picture subtitle track, so its size and timing are fixed.</p>' : ''}`);
+    el.onchange = (e) => { const k = e.target.dataset.look; if (k) { look[k] = e.target.value; store.set('subs', look); paintLook(); } };
+    el.addEventListener('click', (e) => { const b = e.target.closest('[data-shift]'); if (b) shiftSubs(Number(b.dataset.shift)); });
+  }
+
+  // --- side panels (episodes, subtitle settings): one at a time
+  function closePanel(name) {
+    const old = $('.vpanel', layer);
+    const same = old?.dataset.panel === name;
+    old?.remove();
+    return same;
+  }
+  function openPanel(name, title, html) {
+    closePanel();
+    const el = document.createElement('div');
+    el.className = 'vpanel panel';
+    el.dataset.panel = name;
+    el.innerHTML = `<div class="row" style="margin-bottom:10px"><b>${esc(title)}</b><span class="spacer"></span><button class="icon-btn" data-a="closepanel" aria-label="Close">✕</button></div><div class="vbody">${html}</div>`;
+    ctl.appendChild(el);
+    return el;
+  }
+  async function episodeList() {
+    if (closePanel('episodes')) return;
+    const el = openPanel('episodes', item.seriesTitle || 'Episodes', '<div class="spinner"></div>');
+    const body = $('.vbody', el);
+    const show = async (seasonId) => {
+      const season = await api(`/api/items/${seasonId}`);
+      if (!el.isConnected) return;
+      $('.eplist', body).innerHTML = season.children.map((c) => `<button class="epi ${c.id === item.id ? 'cur' : ''}" data-ep="${c.id}">
+        <span class="th"><img loading="lazy" src="/api/items/${c.id}/image?w=240" alt="" onerror="this.remove()">${c.position && c.duration && !c.played ? `<i style="width:${Math.min(100, (c.position / c.duration) * 100)}%"></i>` : ''}</span>
+        <span class="tx"><span>${c.index != null ? `${c.index}. ` : ''}${esc(c.title)}</span><span class="muted small">${c.id === item.id ? 'Playing now' : c.played ? '✓ Watched' : fmtTime(c.duration)}</span></span></button>`).join('');
+      $('.epi.cur', body)?.scrollIntoView({ block: 'center' });
+    };
+    try {
+      const series = await api(`/api/items/${item.ancestors[0].id}`);
+      if (!el.isConnected) return;
+      const seasons = series.children;
+      body.innerHTML = `${seasons.length > 1 ? `<select data-season style="width:100%;margin-bottom:10px">${seasons.map((s) => `<option value="${s.id}" ${s.id === item.parentId ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select>` : ''}<div class="eplist"></div>`;
+      const sel = $('[data-season]', body);
+      if (sel) sel.onchange = () => show(sel.value).catch((e) => toast(e.message, true));
+      await show(item.parentId);
+    } catch (e) { body.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
+    el.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-ep]');
+      if (!b || Number(b.dataset.ep) === item.id) return;
+      try {
+        await report(true);
+        const ep = await api(`/api/items/${b.dataset.ep}`);
+        openVideo(ep, { start: ep.played ? 0 : ep.position || 0 });
+      } catch (err) { toast(err.message, true); }
+    });
+  }
+
   // --- progress reporting
   async function report(force = false, played) {
     const now = Date.now();
@@ -315,16 +424,28 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     if (st.closed) return;
     const p = pos();
     const pct = duration ? Math.min(100, (p / duration) * 100) : 0;
-    r('fill').style.width = `${pct}%`;
-    r('knob').style.left = `${pct}%`;
-    r('time').textContent = `${fmtTime(p)} / ${fmtTime(duration)}`;
+    if (!st.dragging) {
+      r('fill').style.width = `${pct}%`;
+      r('knob').style.left = `${pct}%`;
+      r('time').textContent = `${fmtTime(p)} / ${fmtTime(duration)}`;
+      r('seek').setAttribute('aria-valuenow', String(Math.round(p)));
+      r('seek').setAttribute('aria-valuetext', `${fmtTime(p)} of ${fmtTime(duration)}`);
+    }
     if (video.buffered.length && duration) {
       const end = st.offset + video.buffered.end(video.buffered.length - 1);
       r('buf').style.left = `${(st.offset / duration) * 100}%`;
       r('buf').style.width = `${Math.max(0, ((end - st.offset) / duration) * 100)}%`;
     }
     if (st.chapters.length) paintSkip(p);
-    if (item.next && duration && duration - p < 40 && duration > 120 && !$('.next-up', layer)) showNextUp(false);
+    // Offer the next episode when the end credits start (if the file marks them), else in the last 40 seconds.
+    const credits = st.chapters.find((c) => c.credits && c.start > duration * 0.5);
+    const nearEnd = duration > 120 && (duration - p < 40 || (credits && p >= credits.start));
+    if (!nearEnd) {
+      // Skipped back: take the offer away and make it again later.
+      if (st.nextShown && !video.ended) { clearInterval(st.countdown); $('.next-up', layer)?.remove(); }
+      st.nextShown = false;
+    }
+    else if (item.next && !st.nextShown) { st.nextShown = true; showNextUp(false); }
   }
 
   function showNextUp(auto) {
@@ -332,8 +453,9 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     if (!n) return;
     const el = document.createElement('div');
     el.className = 'next-up panel';
+    const ask = !auto && video.ended && unattended >= STILL_WATCHING_AFTER;
     el.innerHTML = `<img src="/api/items/${n.id}/image?w=240" alt="" style="width:120px;border-radius:6px" onerror="this.remove()">
-      <div><div class="muted small">Up next${auto ? ' in <b data-r="cd">8</b>s' : ''}</div><div style="font-weight:600">${n.type === 'episode' ? `S${n.parentIndex}E${n.index} · ` : ''}${esc(n.title)}</div>
+      <div><div class="muted small">${ask ? 'Are you still watching?' : `Up next${auto ? ' in <b data-r="cd">8</b>s' : ''}`}</div><div style="font-weight:600">${n.type === 'episode' ? `S${n.parentIndex}E${n.index} · ` : ''}${esc(n.title)}</div>
       <div class="row" style="margin-top:8px"><button class="btn sm primary" data-a="next">▶ Play now</button><button class="btn sm" data-a="dismiss">Dismiss</button></div></div>`;
     $('.vctl', layer).appendChild(el);
     if (auto) {
@@ -342,7 +464,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
         n2--;
         const cd = $('[data-r="cd"]', el);
         if (cd) cd.textContent = n2;
-        if (n2 <= 0) { clearInterval(st.countdown); playNext(); }
+        if (n2 <= 0) { clearInterval(st.countdown); unattended++; playNext(); }
       }, 1000);
     }
   }
@@ -368,21 +490,50 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     // A transcode ending well before the real end means ffmpeg stopped early; resume from there.
     if (st.method !== 'direct' && st.method !== 'hls' && duration && duration - pos() > 15) return load(pos());
     await report(true, true);
-    if (item.next) { $('.next-up', layer)?.remove(); showNextUp(true); } else close();
+    if (!item.next) return close();
+    $('.next-up', layer)?.remove();
+    wake();
+    showNextUp(state.me?.prefs?.autoplayNext !== false && unattended < STILL_WATCHING_AFTER);
   });
 
   // --- controls
   const seek = r('seek');
   const tAt = (e) => { const b = seek.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * duration; };
-  seek.onclick = (e) => seekTo(tAt(e));
+  seek.tabIndex = 0;
+  seek.setAttribute('role', 'slider');
+  seek.setAttribute('aria-label', 'Seek');
+  seek.setAttribute('aria-valuemin', '0');
+  seek.setAttribute('aria-valuemax', String(Math.round(duration)));
+  // Click or drag (mouse, pen, finger): the bar follows, and the video jumps once on release.
+  const dragTo = (e) => {
+    const t = tAt(e);
+    const pct = duration ? (t / duration) * 100 : 0;
+    r('fill').style.width = `${pct}%`;
+    r('knob').style.left = `${pct}%`;
+    r('time').textContent = `${fmtTime(t)} / ${fmtTime(duration)}`;
+  };
+  const endDrag = () => { st.dragging = false; seek.classList.remove('drag'); };
+  seek.onpointerdown = (e) => {
+    if (e.button !== 0 || !duration) return;
+    seek.setPointerCapture(e.pointerId);
+    st.dragging = true;
+    seek.classList.add('drag');
+    dragTo(e);
+    hoverAt(e);
+  };
+  seek.onpointerup = (e) => { if (st.dragging) { const t = tAt(e); endDrag(); seekTo(t); paint(); } };
+  seek.onpointercancel = () => { endDrag(); paint(); };
   // Hover previews: a frame every 10 s, generated on demand and cached by the server.
   let pvTimer;
   let pvBucket = -1;
-  seek.onmousemove = (e) => {
+  const hoverAt = (e) => {
     const t = tAt(e);
     r('hovert').textContent = fmtTime(t);
     r('hoverc').textContent = st.chapters.length ? chapterAt(t)?.title || '' : '';
-    r('hover').style.left = `${(t / duration) * 100}%`;
+    // Keep the preview inside the screen at both ends of the bar.
+    const w = seek.clientWidth;
+    const half = Math.min(w / 2, 105);
+    r('hover').style.left = `${Math.max(half, Math.min(w - half, (t / duration) * w))}px`;
     const bucket = Math.floor(t / 10) * 10;
     if (bucket === pvBucket) return;
     clearTimeout(pvTimer);
@@ -394,12 +545,26 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
       im.src = `/api/items/${item.id}/preview?t=${bucket}`;
     }, 120);
   };
-  r('vol').oninput = (e) => { video.volume = Number(e.target.value); video.muted = false; r('mutebtn').textContent = '🔊'; };
+  seek.onpointermove = (e) => { if (st.dragging) { dragTo(e); wake(); } hoverAt(e); };
+  r('vol').oninput = (e) => { video.volume = Number(e.target.value); video.muted = false; };
+  // One place keeps the slider, the button and the saved volume right, whichever way the volume changed.
+  video.addEventListener('volumechange', () => {
+    const quiet = video.muted || video.volume === 0;
+    r('mutebtn').textContent = quiet ? '🔇' : video.volume < 0.5 ? '🔉' : '🔊';
+    r('mutebtn').title = quiet ? 'Unmute (M)' : 'Mute (M)';
+    r('vol').value = video.muted ? 0 : video.volume;
+    store.set('volume', { v: video.volume, m: video.muted });
+  });
+  const vol = store.get('volume', null);
+  if (vol) { video.volume = Math.min(1, Math.max(0, Number(vol.v) || 0)); video.muted = !!vol.m; }
+  const setMuted = (m) => { video.muted = m; if (!m && video.volume === 0) video.volume = 0.5; };
+  const toggleMute = () => setMuted(!(video.muted || video.volume === 0));
 
   const setSpeed = (v) => {
     v = Math.min(2, Math.max(0.5, Math.round(v * 100) / 100));
     video.playbackRate = v;
     st.rate = v;
+    carry.rate = v;
     const sel = r('speed');
     if (![...sel.options].some((o) => Number(o.value) === v)) sel.insertAdjacentHTML('beforeend', `<option value="${v}">${v}×</option>`);
     sel.value = String(v);
@@ -408,6 +573,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   r('speed').onchange = (e) => setSpeed(Number(e.target.value));
   // Sources reload on quality/audio changes; keep the chosen speed.
   video.addEventListener('loadedmetadata', () => { if (st.rate && st.rate !== 1) video.playbackRate = st.rate; });
+  if (carry.rate && carry.rate !== 1) setSpeed(carry.rate);
   const pip = () => {
     if (document.pictureInPictureElement) return document.exitPictureInPicture().catch(() => {});
     video.requestPictureInPicture?.().catch((err) => toast(err.message, true));
@@ -416,7 +582,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     const old = $('.vhelp', layer);
     if (old) return old.remove();
     const keys = [['Space / K', 'Play or pause'], ['← / →', 'Back 10 s / forward 30 s'], ['J / L', 'Back / forward 10 s'], ['↑ / ↓', 'Volume'], ['M', 'Mute'], ['F', 'Fullscreen'],
-      ['P', 'Picture in picture'], ['C', 'Subtitles on / off'], ['< / >', 'Slower / faster'], ['0–9', 'Jump to 0%–90%'], ['S', 'Skip intro'], ['N', 'Next episode'], ['Esc', 'Close the player']];
+      ['P', 'Picture in picture'], ['C', 'Subtitles on / off'], ['G / H', 'Subtitles earlier / later'], ['E', 'Episode list'], ['< / >', 'Slower / faster'], ['0–9', 'Jump to 0%–90%'], ['S', 'Skip intro'], ['N', 'Next episode'], ['Esc', 'Close the player']];
     const el = document.createElement('div');
     el.className = 'vhelp panel';
     el.innerHTML = `<div class="row" style="margin-bottom:10px"><b>Keyboard shortcuts</b><span class="spacer"></span><button class="icon-btn" data-a="help">✕</button></div>
@@ -440,7 +606,10 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     if (a === 'toggle') toggle();
     if (a === 'back') seekTo(pos() - 10);
     if (a === 'fwd') seekTo(pos() + 30);
-    if (a === 'mute') { video.muted = !video.muted; r('mutebtn').textContent = video.muted ? '🔇' : '🔊'; }
+    if (a === 'mute') toggleMute();
+    if (a === 'substyle') subStyle();
+    if (a === 'episodes') episodeList();
+    if (a === 'closepanel') closePanel();
     if (a === 'fs') fs();
     if (a === 'pip') pip();
     if (a === 'help') help();
@@ -456,17 +625,28 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     if (a === 'next') { clearInterval(st.countdown); playNext(); }
     if (a === 'dismiss') { clearInterval(st.countdown); e.target.closest('.next-up').remove(); }
   });
+  // A menu used with the mouse gives the keyboard back to the player's shortcuts.
+  ctl.addEventListener('change', (e) => { if (e.target.tagName === 'SELECT' && !e.target.matches(':focus-visible')) e.target.blur(); });
   ctl.addEventListener('dblclick', (e) => { if (e.target === ctl) fs(); });
 
   let idle;
-  const wake = () => { ctl.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => { if (!video.paused) ctl.classList.add('idle'); }, 3000); };
-  layer.onmousemove = wake;
+  const wake = () => {
+    ctl.classList.remove('idle');
+    clearTimeout(idle);
+    // Stay visible while a panel is open or the seek bar is being dragged.
+    idle = setTimeout(() => { if (!video.paused && !st.dragging && !$('.vpanel, .vhelp', layer)) ctl.classList.add('idle'); }, 3000);
+  };
+  const present = () => { unattended = 0; };
+  layer.onmousemove = () => { present(); wake(); };
+  layer.onpointerdown = present;
   // Touch: tap shows or hides the controls; double-tap the left or right side to jump 10 s.
   let touchTap = false;
   let lastTap = { t: 0, side: null };
   let tapTimer;
   const blank = (el) => el === ctl || el.classList?.contains('center') || el.tagName === 'VIDEO';
-  layer.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch' && !blank(e.target)) wake(); });
+  // The layer outlives each video, so these listeners must go when this one closes.
+  const alive = new AbortController();
+  layer.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch' && !blank(e.target)) wake(); }, { signal: alive.signal });
   layer.addEventListener('pointerup', (e) => {
     touchTap = e.pointerType === 'touch';
     if (!touchTap || !blank(e.target)) return;
@@ -486,7 +666,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
       if (ctl.classList.contains('idle')) wake();
       else if (!video.paused) { clearTimeout(idle); ctl.classList.add('idle'); }
     }, 260);
-  });
+  }, { signal: alive.signal });
   function ripple(side) {
     const el = document.createElement('div');
     el.className = `tap-ripple ${side}`;
@@ -496,16 +676,21 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
   }
   const onKey = (e) => {
     if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // leave Ctrl+F, Cmd+P and friends to the browser
+    present();
     const k = e.key.toLowerCase();
     if (k === ' ' || k === 'k') { e.preventDefault(); toggle(); }
     else if (k === 'arrowleft') seekTo(pos() - 10);
     else if (k === 'arrowright') seekTo(pos() + 30);
     else if (k === 'j') seekTo(pos() - 10);
     else if (k === 'l') seekTo(pos() + 10);
-    else if (k === 'arrowup') { e.preventDefault(); video.volume = Math.min(1, video.volume + 0.1); r('vol').value = video.volume; }
-    else if (k === 'arrowdown') { e.preventDefault(); video.volume = Math.max(0, video.volume - 0.1); r('vol').value = video.volume; }
+    else if (k === 'arrowup') { e.preventDefault(); video.muted = false; video.volume = Math.min(1, video.volume + 0.1); }
+    else if (k === 'arrowdown') { e.preventDefault(); video.volume = Math.max(0, video.volume - 0.1); }
     else if (k === 'p') pip();
     else if (k === 'c') toggleSubs();
+    else if (k === 'g') shiftSubs(-0.25);
+    else if (k === 'h') shiftSubs(0.25);
+    else if (k === 'e' && item.type === 'episode' && !queue) episodeList();
     else if (e.key === '<' || e.key === ',') { setSpeed((st.rate || 1) - 0.25); toast(`Speed ${st.rate}×`); }
     else if (e.key === '>' || e.key === '.') { setSpeed((st.rate || 1) + 0.25); toast(`Speed ${st.rate}×`); }
     else if (/^[0-9]$/.test(k) && duration) seekTo((Number(k) / 10) * duration);
@@ -513,8 +698,9 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     else if (k === 'n' && item.next) { clearInterval(st.countdown); playNext(); }
     else if (e.key === '?') help();
     else if (k === 'f') fs();
-    else if (k === 'm') { video.muted = !video.muted; }
+    else if (k === 'm') toggleMute();
     else if (k === 'escape' && $('.vhelp', layer)) $('.vhelp', layer).remove();
+    else if (k === 'escape' && $('.vpanel', layer)) closePanel();
     else if (k === 'escape' && !document.fullscreenElement) close();
     else return;
     wake();
@@ -525,15 +711,24 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     if (st.closed) return;
     st.closed = true;
     clearInterval(st.countdown);
+    clearTimeout(tapTimer);
+    clearTimeout(idle);
+    alive.abort();
     const saved = report(true);
     document.removeEventListener('keydown', onKey);
     video.pause();
     destroyHls();
+    music.bindMediaKeys?.();
     if (document.pictureInPictureElement === video) document.exitPictureInPicture().catch(() => {});
     if (st.method === 'hls') api('/api/hls/stop', { method: 'POST', body: { s: st.session } }).catch(() => {});
     video.removeAttribute('src');
     video.load(); // aborts the request so the server stops ffmpeg
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    // Going straight to another video keeps fullscreen and the choices made while watching.
+    if (refresh) {
+      carry = {};
+      unattended = 0;
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    }
     layer.hidden = true;
     layer.innerHTML = '';
     document.body.style.overflow = '';
@@ -557,6 +752,20 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     video.addEventListener('webkitplaybacktargetavailabilitychanged', (e) => { castBtn.hidden = e.availability !== 'available'; });
   } else if (video.remote?.watchAvailability) {
     video.remote.watchAvailability((available) => { if (!st.closed) castBtn.hidden = !available; }).catch(() => {});
+  }
+
+  // Media keys, headset buttons and the phone's lock screen control the video while it's open.
+  if ('mediaSession' in navigator) {
+    const ms = navigator.mediaSession;
+    const art = (w) => ({ src: `/api/items/${item.id}/image?w=${w}`, sizes: `${w}x${w}` });
+    ms.metadata = new MediaMetadata({ title: item.title, artist: item.seriesTitle ? `${item.seriesTitle} · S${item.parentIndex}E${item.index}` : String(item.year || ''), artwork: [art(480)] });
+    const on = (name, fn) => { try { ms.setActionHandler(name, fn); } catch { /* not supported here */ } };
+    on('play', () => video.play().catch(() => {}));
+    on('pause', () => video.pause());
+    on('seekbackward', () => seekTo(pos() - 10));
+    on('seekforward', () => seekTo(pos() + 30));
+    on('previoustrack', null);
+    on('nexttrack', item.next ? () => { clearInterval(st.countdown); playNext(); } : null);
   }
 
   current = { close };
