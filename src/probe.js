@@ -5,8 +5,9 @@ export function ffprobe(file) {
   return new Promise((resolve, reject) => {
     execFile(config.ffprobe, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file],
       { maxBuffer: 16 * 1024 * 1024, timeout: 60_000 },
-      (err, stdout) => {
-        if (err) return reject(err);
+      (err, stdout, stderr) => {
+        // The reason ffprobe gives ("Invalid data found", "Input/output error"), not the whole command line.
+        if (err) return reject(Object.assign(new Error(err.killed ? 'Took too long to read' : String(stderr).trim().split('\n').at(-1)?.replace(`${file}: `, '') || err.message), { code: err.code }));
         try { resolve(JSON.parse(stdout)); } catch (e) { reject(e); }
       });
   });
@@ -44,7 +45,7 @@ export function summarize(probe) {
     hasCover,
     tags,
     tracks: {
-      video: video ? { codec: video.codec_name, pixFmt: video.pix_fmt || null, profile: video.profile || null, width: video.width, height: video.height } : null,
+      video: video ? { codec: video.codec_name, pixFmt: video.pix_fmt || null, profile: video.profile || null, transfer: video.color_transfer || null, width: video.width, height: video.height } : null,
       audio: audios.map((s, i) => ({
         index: i,
         codec: s.codec_name,

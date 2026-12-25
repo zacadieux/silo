@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { config } from './config.js';
+import { toneMap } from './hdr.js';
 import { active, encoderArgs, HEIGHT_RATE, streamsOf } from './stream.js';
 
 const SEG = 6;
@@ -83,15 +84,22 @@ function killJob(job) {
  */
 export function videoFilterArgs(item, height, burn) {
   const vaapi = config.videoEncoder.endsWith('_vaapi');
+  const tone = toneMap(item);
   const post = [];
   if (height && item.height && item.height > height) post.push(`scale=-2:${height}`);
-  if (config.videoEncoder === 'libx264') post.push('format=yuv420p');
+  // Scaled first: tone mapping a smaller picture is much less work.
+  post.push(...tone);
+  // Every H.264 encoder here needs 8-bit video; 10-bit files would fail otherwise.
+  if (!vaapi && !tone.length) post.push('format=yuv420p');
   if (vaapi) post.push('format=nv12', 'hwupload');
   if (burn === null || burn === undefined) {
     return ['-map', '0:v:0', ...(post.length ? ['-vf', post.join(',')] : [])];
   }
   // Blu-ray/DVD subtitles are pictures: scale them to the video and draw them on top.
-  const graph = `[0:s:${burn}][0:v:0]scale2ref[sub][vid];[vid][sub]overlay=eof_action=pass${post.length ? `,${post.join(',')}` : ''}[v]`;
+  // Tone mapping comes before them, or the subtitles would be dimmed with the picture.
+  const base = tone.length ? `[0:v:0]${post.filter((f) => f !== 'format=nv12' && f !== 'hwupload').join(',')}[base];` : '';
+  const after = tone.length ? (vaapi ? ['format=nv12', 'hwupload'] : ['format=yuv420p']) : post;
+  const graph = `${base}[0:s:${burn}]${base ? '[base]' : '[0:v:0]'}scale2ref[sub][vid];[vid][sub]overlay=eof_action=pass${after.length ? `,${after.join(',')}` : ''}[v]`;
   return ['-filter_complex', graph, '-map', '[v]'];
 }
 
@@ -128,6 +136,7 @@ function startJob(key, item, height, audio, burn, startSeg) {
   active.add(proc);
   const job = { key, itemId: item.id, height, audio, burn, start: startSeg, dir, proc, produced: startSeg - 1, wanted: startSeg, lastHit: Date.now(), paused: false, exited: false, error: '' };
   proc.stderr.on('data', (d) => { job.error = (job.error + d).slice(-2000); });
+  proc.on('error', (e) => { job.exited = true; active.delete(proc); console.error(`[hls] ${e.message}`); });
   proc.on('close', (code) => {
     job.exited = true;
     active.delete(proc);

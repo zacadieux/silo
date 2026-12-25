@@ -6,7 +6,7 @@ import { sortTitle } from './parse.js';
 import {
   createUser, createSession, createProfileSession, describeUser, destroySession, sessionCookie, verifyPassword, userCount, hashPassword, httpError, signParams,
 } from './auth.js';
-import { scanState, queueScan, offlineRoots } from './scanner.js';
+import { scanState, queueScan, offlineRoots, scanProblems } from './scanner.js';
 import { refreshWatchers, watchState } from './watcher.js';
 import { lyricsFor } from './lyrics.js';
 import { chaptersFor } from './chapters.js';
@@ -22,6 +22,8 @@ import { youtubeState, youtubeDir, channelsOut, addChannel, removeChannel, queue
 import { diskSpace, isLow } from './disk.js';
 import { listBackups, backupFile, makeBackup, backupState, backupsEnabled, backupKeep, writeCopy } from './backup.js';
 import { currentVersion, updateStatus, checkForUpdate, startInstall } from './updater.js';
+import { ensureColor } from './hdr.js';
+import { fold } from './fold.js';
 import { cleanRating, ratingLevel, LEVELS } from './ratings.js';
 
 const PLAYABLE = new Set(['movie', 'episode', 'track']);
@@ -543,7 +545,7 @@ route('PUT', '/api/me/password', ({ user, body }) => {
   if (!verifyPassword(String(body.current || ''), u.password_hash)) throw httpError(400, 'Current password is wrong');
   if (!body.password || String(body.password).length < 4) throw httpError(400, 'Password must be at least 4 characters');
   q('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(String(body.password)), user.id);
-  q('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(user.id, user.token);
+  q('DELETE FROM sessions WHERE (user_id = ? OR account_id = ?) AND token != ?').run(user.id, user.id, user.token); // its profiles too
   return { ok: true };
 });
 
@@ -643,6 +645,25 @@ route('DELETE', '/api/youtube/:id', ({ params, url }) => {
 
 route('POST', '/api/libraries/:id/scan', ({ params }) => { queueScan([Number(params.id)]); return { ok: true }; }, { admin: true });
 route('POST', '/api/scan', () => { queueScan(q('SELECT id FROM libraries').all().map((r) => r.id)); return { ok: true }; }, { admin: true });
+/** Things an admin may want to fix: files the last scans couldn't read, and titles that exist more than once. */
+route('GET', '/api/health', () => {
+  const libs = new Map(q('SELECT id, name FROM libraries').all().map((l) => [l.id, l.name]));
+  const problems = [...scanProblems].filter(([id]) => libs.has(id)).flatMap(([id, list]) => list.map((p) => ({ library: libs.get(id), ...p })));
+  const group = (rows, title) => {
+    const m = new Map();
+    for (const r of rows) { if (!m.has(r.k)) m.set(r.k, { title: title(r), files: [] }); m.get(r.k).files.push({ id: r.id, path: r.path, size: r.size, height: r.height }); }
+    return [...m.values()];
+  };
+  const movies = q(`SELECT i.id, i.path, i.size, i.height, i.title, i.year, d.k FROM items i JOIN (
+      SELECT fold(title) || '|' || year AS k FROM items WHERE type = 'movie' AND year IS NOT NULL GROUP BY k HAVING COUNT(*) > 1) d
+      ON d.k = fold(i.title) || '|' || i.year WHERE i.type = 'movie' ORDER BY i.sort_title, i.size DESC LIMIT 400`).all();
+  const episodes = q(`SELECT e.id, e.path, e.size, e.height, e.parent_index, e.index_number, sh.title, e.parent_id || '|' || e.index_number AS k
+      FROM items e JOIN (SELECT parent_id, index_number FROM items WHERE type = 'episode' AND index_number IS NOT NULL GROUP BY 1, 2 HAVING COUNT(*) > 1) d
+        ON d.parent_id = e.parent_id AND d.index_number = e.index_number
+      JOIN items se ON se.id = e.parent_id JOIN items sh ON sh.id = se.parent_id
+      WHERE e.type = 'episode' ORDER BY sh.sort_title, e.sort_title, e.size DESC LIMIT 400`).all();
+  return { problems, duplicates: [...group(movies, (r) => `${r.title} (${r.year})`), ...group(episodes, (r) => `${r.title} S${r.parent_index}E${r.index_number}`)] };
+}, { admin: true });
 route('GET', '/api/scan/status', () => ({ ...scanState, queue: [...scanState.queue] }), { admin: true });
 
 const SORTS = {
@@ -999,8 +1020,8 @@ route('GET', '/api/items/:id/stream', ({ user, params, url, req, res }) => {
   sendFile(req, res, item.path, { cache: 'private, no-transform' });
 }, { signable: true });
 
-route('GET', '/api/items/:id/transcode', ({ user, params, url, req, res }) => {
-  const item = getItem(params.id, user);
+route('GET', '/api/items/:id/transcode', async ({ user, params, url, req, res }) => {
+  const item = await ensureColor(getItem(params.id, user));
   if (item.type === 'track') return transcodeAudio(req, res, item, { start: url.searchParams.get('start'), bitrate: url.searchParams.get('bitrate') });
   if (!PLAYABLE.has(item.type)) throw httpError(400, 'Not playable');
   transcodeVideo(req, res, item, {
@@ -1035,7 +1056,7 @@ route('GET', '/api/items/:id/hls/:height/index.m3u8', ({ user, params, url, res 
 }, { signable: true });
 
 route('GET', '/api/items/:id/hls/:height/:seg', async ({ user, params, url, req, res }) => {
-  const item = getItem(params.id, user);
+  const item = await ensureColor(getItem(params.id, user));
   const m = params.seg.match(/^(\d+)\.ts$/);
   if (!m) throw httpError(404, 'Not found');
   const session = `${user.id}:${String(url.searchParams.get('s') || 'default').slice(0, 64)}`;
@@ -1221,17 +1242,25 @@ route('GET', '/api/search', ({ url, user }) => {
   const lit = likeText(term);
   const like = `%${lit}%`;
   const L = (col) => `${col} LIKE ? ESCAPE '\\'`;
-  // Titles first; then movies and shows by cast, genre or description (2+ letters), and albums by genre.
+  // Titles are compared without accents and punctuation, and every word has to appear, in any order:
+  // "amelie" finds Amélie, "lord rings" The Lord of the Rings, "beatles yesterday" the song.
+  const plain = likeText(fold(term) || term.toLowerCase());
+  const terms = plain.split(' ').filter(Boolean).slice(0, 8);
+  const inTitle = terms.map(() => L('t.names')).join(' AND ');
+  const wordArgs = terms.map((w) => `%${w}%`);
+  // Then movies and shows by cast, genre or description (2+ letters), and albums by genre.
   const deep = term.length >= 2;
-  const rows = q(`SELECT *, CASE WHEN ${L('title')} OR ${L('artist')} THEN 'title'
-                    WHEN ${L('people')} THEN 'cast' WHEN ${L('genres')} THEN 'genre' ELSE 'plot' END AS matched
-                  FROM items WHERE type IN ('movie','series','episode','artist','album','track')
-                  AND (${L('title')} OR ${L('artist')}${deep ? ` OR (type IN ('movie','series') AND (${L('people')} OR ${L('genres')} OR ${L('overview')}))
-                       OR (type = 'album' AND ${L('genres')})` : ''})${libSql(user)}
+  // The simplified names are worked out once per item, which keeps this quick with 100,000 songs.
+  const rows = q(`WITH t AS MATERIALIZED (SELECT id AS tid, fold(title || ' ' || COALESCE(artist, '')) AS names FROM items
+                    WHERE type IN ('movie','series','episode','artist','album','track')${libSql(user)})
+                  SELECT items.*, CASE WHEN ${inTitle} THEN 'title'
+                    WHEN ${L("fold(COALESCE(people, ''))")} THEN 'cast' WHEN ${L('genres')} THEN 'genre' ELSE 'plot' END AS matched
+                  FROM t JOIN items ON items.id = t.tid WHERE ((${inTitle})${deep ? ` OR (type IN ('movie','series') AND (${L("fold(COALESCE(people, ''))")} OR ${L('genres')} OR ${L('overview')}))
+                       OR (type = 'album' AND ${L('genres')})` : ''})
                   ORDER BY CASE matched WHEN 'title' THEN 0 WHEN 'cast' THEN 1 WHEN 'genre' THEN 2 ELSE 3 END,
-                           CASE WHEN ${L('title')} THEN 0 ELSE 1 END,
+                           CASE WHEN ${L('fold(title)')} THEN 0 WHEN ${L('fold(title)')} THEN 1 ELSE 2 END,
                            CASE type WHEN 'movie' THEN 0 WHEN 'series' THEN 0 WHEN 'artist' THEN 1 WHEN 'album' THEN 2 ELSE 3 END, sort_title
-                  LIMIT 120`).all(like, like, like, like, like, like, ...(deep ? [like, like, like, like] : []), `${lit}%`);
+                  LIMIT 120`).all(...wordArgs, `%${plain}%`, like, ...wordArgs, ...(deep ? [`%${plain}%`, like, like, like] : []), `${plain}%`, `%${plain}%`);
   const out = decorateMany(rows, user);
   rows.forEach((r, i) => { out[i].matched = r.matched; });
   return { results: out };
@@ -1332,8 +1361,9 @@ function normLibIds(v) {
 }
 
 route('GET', '/api/users', () => q(`SELECT id, username, is_admin, created_at, library_ids,
-    (SELECT COUNT(*) FROM users p WHERE p.parent_id = users.id) AS profiles FROM users WHERE parent_id IS NULL ORDER BY username`).all()
-  .map((u) => ({ id: u.id, username: u.username, isAdmin: !!u.is_admin, createdAt: u.created_at, libraryIds: parseLibIds(u.library_ids), profiles: u.profiles })), { admin: true });
+    (SELECT COUNT(*) FROM users p WHERE p.parent_id = users.id) AS profiles,
+    (SELECT MAX(s.last_seen) FROM sessions s WHERE s.user_id = users.id OR s.account_id = users.id) AS last_seen FROM users WHERE parent_id IS NULL ORDER BY username`).all()
+  .map((u) => ({ id: u.id, username: u.username, isAdmin: !!u.is_admin, createdAt: u.created_at, libraryIds: parseLibIds(u.library_ids), profiles: u.profiles, lastSeen: u.last_seen })), { admin: true });
 
 route('POST', '/api/users', ({ body }) => ({ id: createUser(body.username, body.password, !!body.isAdmin, normLibIds(body.libraryIds)) }), { admin: true });
 
@@ -1344,7 +1374,8 @@ route('PUT', '/api/users/:id', ({ params, body, user }) => {
   if (body.password) {
     if (String(body.password).length < 4) throw httpError(400, 'Password must be at least 4 characters');
     q('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(String(body.password)), id);
-    if (id !== user.id) q('DELETE FROM sessions WHERE user_id = ?').run(id);
+    // Signs the account out everywhere, including devices using one of its profiles.
+    if (id !== user.id) q('DELETE FROM sessions WHERE user_id = ? OR account_id = ?').run(id, id);
   }
   if (body.libraryIds !== undefined) {
     const ids = normLibIds(body.libraryIds);

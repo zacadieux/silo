@@ -1,17 +1,8 @@
 // Admin dashboard: libraries, users, settings.
-import { $, esc, api, toast, LANGUAGES } from './util.js';
+import { $, esc, api, toast, modal, LANGUAGES } from './util.js';
 
 const TYPES = { movies: 'Movies', tv: 'TV shows', music: 'Music' };
 let pollTimer = null;
-
-function modal(html) {
-  const root = $('#modal-root');
-  root.innerHTML = `<div class="modal-back"><div class="modal panel">${html}</div></div>`;
-  const back = $('.modal-back', root);
-  const close = () => { root.innerHTML = ''; };
-  back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
-  return { el: $('.modal', root), close };
-}
 
 function ago(ts) {
   if (!ts) return 'never';
@@ -111,8 +102,27 @@ function libraryForm(lib, settings, done) {
   };
 }
 
+/** Files the scan couldn't read and titles that exist more than once. Silo never deletes media, so it only points them out. */
+function healthPanel({ problems, duplicates }) {
+  const gb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round((b || 0) / 1e6))} MB`);
+  const path = (p) => `<code style="word-break:break-all">${esc(p)}</code>`;
+  let out = '';
+  if (problems.length) {
+    out += `<details class="panel" style="margin-top:18px" ${problems.length <= 5 ? 'open' : ''}><summary style="cursor:pointer"><b>${problems.length} file${problems.length === 1 ? '' : 's'} or folder${problems.length === 1 ? '' : 's'} couldn't be read</b></summary>
+      <p class="muted small">Anything already in Silo is kept, and every scan tries again. A file that stays here is probably damaged or only partly copied; a lot at once usually means a problem with the drive.</p>
+      <table class="list"><tbody>${problems.map((p) => `<tr><td class="small">${esc(p.library)}</td><td class="small">${path(p.file)}<div class="muted">${esc(p.error)}</div></td></tr>`).join('')}</tbody></table></details>`;
+  }
+  if (duplicates.length) {
+    const extra = duplicates.reduce((a, d) => a + d.files.slice(1).reduce((x, f) => x + (f.size || 0), 0), 0);
+    out += `<details class="panel" style="margin-top:18px"><summary style="cursor:pointer"><b>${duplicates.length} title${duplicates.length === 1 ? '' : 's'} with more than one file</b> <span class="muted small">· about ${gb(extra)} in the smaller copies</span></summary>
+      <p class="muted small">These may be real duplicates, or different cuts. Silo doesn't delete media files; remove the ones you don't want yourself and it notices.</p>
+      ${duplicates.map((d) => `<div style="margin-top:12px"><b class="small">${esc(d.title)}</b>${d.files.map((f) => `<div class="small" style="margin-top:3px"><a href="#/item/${f.id}">${path(f.path)}</a> <span class="muted">${f.height ? `${f.height}p · ` : ''}${gb(f.size)}</span></div>`).join('')}</div>`).join('')}</details>`;
+  }
+  return out;
+}
+
 async function librariesTab(el, ctx) {
-  const [libs, settings, scan] = await Promise.all([api('/api/libraries'), api('/api/settings'), api('/api/scan/status')]);
+  const [libs, settings, scan, health] = await Promise.all([api('/api/libraries'), api('/api/settings'), api('/api/scan/status'), api('/api/health').catch(() => ({ problems: [], duplicates: [] }))]);
   const scanLine = scan.running
     ? `<div class="panel" style="margin-bottom:16px">Scanning <b>${esc(scan.libraryName)}</b>… ${scan.done} / ${scan.total} files${scan.queue.length ? ` · ${scan.queue.length} more queued` : ''}</div>`
     : scan.lastError ? `<div class="panel" style="margin-bottom:16px;color:var(--danger)">Last scan error: ${esc(scan.lastError)}</div>` : '';
@@ -125,7 +135,7 @@ async function librariesTab(el, ctx) {
         <td class="small">${esc(Object.entries(l.counts).map(([k, v]) => `${v} ${k}${v === 1 ? '' : k === 'series' ? '' : 's'}`).join(', ') || '—')}</td>
         <td class="small">${ago(l.lastScan)}</td>
         <td style="white-space:nowrap"><button class="btn sm" data-scan="${l.id}">Scan</button> <button class="btn sm" data-edit="${l.id}">Edit</button> <button class="btn sm danger" data-del="${l.id}">Delete</button></td></tr>`).join('')}
-      </tbody></table>` : '<div class="empty">Add a library and point it at a folder of movies, TV shows or music.</div>'}`;
+      </tbody></table>` : '<div class="empty">Add a library and point it at a folder of movies, TV shows or music.</div>'}${scan.running ? '' : healthPanel(health)}`;
   el.onclick = async (e) => {
     const t = e.target.closest('button');
     if (!t) return;
@@ -169,8 +179,8 @@ async function usersTab(el) {
   const [users, me, libs] = await Promise.all([api('/api/users'), api('/api/me'), api('/api/libraries')]);
   const libNames = (ids) => (ids === null ? 'All' : ids.map((id) => libs.find((l) => l.id === id)?.name).filter(Boolean).join(', ') || 'None');
   el.innerHTML = `<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add user</button></div>
-    <table class="list"><thead><tr><th>User</th><th>Role</th><th>Libraries</th><th>Created</th><th></th></tr></thead><tbody>
-    ${users.map((u) => `<tr><td><b>${esc(u.username)}</b>${u.id === me.id ? ' <span class="badge">you</span>' : ''}</td><td>${u.isAdmin ? 'Admin' : 'User'}</td><td class="small">${u.isAdmin ? 'All' : esc(libNames(u.libraryIds))}</td><td class="small">${new Date(u.createdAt).toLocaleDateString()}</td>
+    <table class="list"><thead><tr><th>User</th><th>Role</th><th>Libraries</th><th>Last active</th><th></th></tr></thead><tbody>
+    ${users.map((u) => `<tr><td><b>${esc(u.username)}</b>${u.id === me.id ? ' <span class="badge">you</span>' : ''}</td><td>${u.isAdmin ? 'Admin' : 'User'}</td><td class="small">${u.isAdmin ? 'All' : esc(libNames(u.libraryIds))}</td><td class="small" title="Added ${new Date(u.createdAt).toLocaleDateString()}">${ago(u.lastSeen)}</td>
       <td style="white-space:nowrap;text-align:right">${u.isAdmin ? '' : `<button class="btn sm" data-access="${u.id}">Access</button> `}<button class="btn sm" data-pw="${u.id}">Reset password</button>
       ${u.id !== me.id ? `<button class="btn sm" data-role="${u.id}">${u.isAdmin ? 'Make user' : 'Make admin'}</button> <button class="btn sm danger" data-del="${u.id}">Delete</button>` : ''}</td></tr>`).join('')}
     </tbody></table>`;

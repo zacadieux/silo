@@ -156,7 +156,7 @@ test('collections, playlists and signed links', { skip: !hasFfmpeg && 'ffmpeg no
   const pb = (await call(`/api/items/${sagaIds[0]}/playback`)).data;
   assert.equal((await fetch(base + pb.shareUrl, { headers: { range: 'bytes=0-9' } })).status, 206);
   assert.equal((await fetch(base + pb.shareUrl.replace(`/items/${sagaIds[0]}/`, `/items/${sagaIds[1]}/`))).status, 401);
-  assert.equal((await fetch(base + pb.shareUrl.replace(/sig=./, 'sig=x'))).status, 401);
+  assert.equal((await fetch(base + pb.shareUrl.replace(/sig=(.)/, (_, c) => `sig=${c === 'x' ? 'y' : 'x'}`))).status, 401);
   assert.equal((await fetch(base + `/api/items/${sagaIds[0]}?` + pb.shareUrl.split('?')[1])).status, 401);
 
   // Now playing

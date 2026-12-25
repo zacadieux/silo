@@ -6,6 +6,8 @@ import { config } from './config.js';
 import { q } from './db.js';
 import { burnIndex, videoFilterArgs } from './hls.js';
 import { touch } from './cache.js';
+import { ensureColor, toneMap } from './hdr.js';
+import { legacyText } from './charset.js';
 
 const MIME = {
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
@@ -195,7 +197,7 @@ function runFfmpeg(req, res, args, type, label) {
   proc.stdout.pipe(res);
   const kill = () => { if (proc.exitCode === null) proc.kill('SIGKILL'); };
   res.on('close', kill);
-  proc.on('error', (e) => { console.error(`[ffmpeg] ${e.message}`); res.destroy(); });
+  proc.on('error', (e) => { active.delete(proc); console.error(`[ffmpeg] ${e.message}`); res.destroy(); });
   proc.on('close', (code, signal) => {
     active.delete(proc);
     if (code && !signal) console.warn(`[ffmpeg] ${label} exited ${code}: ${stderr.trim()}`);
@@ -237,13 +239,23 @@ function once(key, fn) {
 
 export async function subtitleFile(item, kind, index) {
   const s = streamsOf(item);
-  const out = path.join(cacheDir('subs'), `${item.id}-${item.mtime}-${kind}-${index}.vtt`);
+  // Files next to the video can be corrected on their own, so their change time counts too.
+  let own = '';
+  if (kind === 'external') { try { own = `-${Math.floor(fs.statSync(s.external[index].file).mtimeMs)}`; } catch { return null; } }
+  const out = path.join(cacheDir('subs'), `${item.id}-${item.mtime}-${kind}-${index}${own}.vtt`);
   if (fs.existsSync(out)) { touch(out); return out; }
   if (kind === 'external') {
     const sub = s.external?.[index];
     if (!sub) return null;
-    if (sub.file.toLowerCase().endsWith('.vtt')) return sub.file;
-    return once(out, () => ffmpegToFile(['-i', sub.file, '-f', 'webvtt'], out));
+    return once(out, async () => {
+      const text = legacyText(await fs.promises.readFile(sub.file), sub.language);
+      const vtt = sub.file.toLowerCase().endsWith('.vtt');
+      if (text === null) return vtt ? sub.file : ffmpegToFile(['-i', sub.file, '-f', 'webvtt'], out);
+      const utf8 = `${out}.utf8${path.extname(sub.file)}`;
+      await fs.promises.writeFile(utf8, text);
+      if (vtt) { await fs.promises.rename(utf8, out); return out; }
+      try { return await ffmpegToFile(['-i', utf8, '-f', 'webvtt'], out); } finally { fs.rmSync(utf8, { force: true }); }
+    });
   }
   const sub = s.subtitles?.[index];
   if (!sub || !sub.text) return null;
@@ -282,8 +294,9 @@ async function frameThumb(item) {
   const out = path.join(cacheDir('img'), `frame-${item.id}-${item.mtime}.jpg`);
   if (fs.existsSync(out)) { touch(out); return out; }
   const at = item.duration ? Math.min(item.duration * 0.15, 600) : 10;
+  await ensureColor(item);
   try {
-    return await once(out, () => imageJob(() => ffmpegToFile(['-ss', String(at), '-i', item.path, '-frames:v', '1', '-vf', "scale='min(640,iw)':-2", '-q:v', '3'], out)));
+    return await once(out, () => imageJob(() => ffmpegToFile(['-ss', String(at), '-i', item.path, '-frames:v', '1', '-vf', ["scale='min(640,iw)':-2", ...toneMap(item)].join(','), '-q:v', '3'], out)));
   } catch { return null; }
 }
 
@@ -327,8 +340,9 @@ export async function previewFrame(item, t) {
   const at = Math.max(0, Math.min(Math.floor((Number(t) || 0) / 10) * 10, Math.max(0, (item.duration || 0) - 1)));
   const out = path.join(cacheDir('preview'), `${item.id}-${item.mtime}-${at}.jpg`);
   if (fs.existsSync(out)) { touch(out); return out; }
+  await ensureColor(item);
   try {
-    return await once(out, () => imageJob(() => ffmpegToFile(['-ss', String(at), '-i', item.path, '-frames:v', '1', '-vf', 'scale=320:-2', '-q:v', '5'], out)));
+    return await once(out, () => imageJob(() => ffmpegToFile(['-ss', String(at), '-i', item.path, '-frames:v', '1', '-vf', ['scale=320:-2', ...toneMap(item)].join(','), '-q:v', '5'], out)));
   } catch { return null; }
 }
 

@@ -24,6 +24,8 @@ services:
       - SILO_SCAN_INTERVAL_MINUTES=${SILO_SCAN_INTERVAL_MINUTES:-60}
       - SILO_MAX_TRANSCODES=${SILO_MAX_TRANSCODES:-4}
       - SILO_VIDEO_ENCODER=${SILO_VIDEO_ENCODER:-libx264}
+      # Convert HDR to normal colours when transcoding (0 = off, for slow servers).
+      - SILO_TONEMAP=${SILO_TONEMAP:-1}
       # Daily backups of users, history and playlists, kept in /config/backups (0 = off).
       - SILO_BACKUP=${SILO_BACKUP:-1}
       - SILO_BACKUP_KEEP=${SILO_BACKUP_KEEP:-7}

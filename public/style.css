@@ -421,3 +421,8 @@ a.chip:hover { background: #ffffff26; color: #fff; }
 .lib-count { color: var(--muted); font-size: 15px; font-weight: 500; }
 @media (max-width: 700px) { .vpanel { right: 16px; bottom: 150px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
+
+/* ---------- queue ---------- */
+.queue .qi .rm { opacity: 0; padding: 2px 6px; font-size: 12px; }
+.queue .qi:hover .rm, .queue .qi .rm:focus-visible { opacity: 1; }
+@media (hover: none) { .queue .qi .rm { opacity: .7; } }
