@@ -181,7 +181,7 @@ class PlayerActivity : ComponentActivity() {
             player = this@PlayerActivity.player
             useController = true
             setShowSubtitleButton(true)
-            controllerShowTimeoutMs = 4_000
+            controllerShowTimeoutMs = 5_000
             keepScreenOn = true
             setShutterBackgroundColor(AndroidColor.TRANSPARENT)
             setBackgroundColor(AndroidColor.TRANSPARENT)
@@ -588,6 +588,15 @@ class PlayerActivity : ComponentActivity() {
             view.showController()
             bar.requestFocus()
             return bar.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+        }
+        // Down from the seek bar: the first of our buttons under it, rather than whichever is nearest.
+        if (code == KeyEvent.KEYCODE_DPAD_DOWN && controls.value && bar?.isFocused == true) {
+            val button = listOfNotNull(episodesButton, subtitlesButton).firstOrNull { b -> b.isShown }
+            if (button != null && button.requestFocus()) {
+                consumedKeys += code
+                view.showController() // restarts the timer that hides the controls
+                return true
+            }
         }
         if (code == KeyEvent.KEYCODE_BACK) {
             if (upNext.value != null) return consume { upNextDismissed = true; upNext.value = null }

@@ -117,14 +117,14 @@ fun LibraryScreen(nav: Nav, library: Library, startGenre: String = "") {
             if (library.type != "music") SiloButton("Surprise me", ::surprise)
             if (note.isNotEmpty()) Text(note, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(4.dp))
         if (items.isEmpty()) {
             Message(error ?: if (total == 0) "Nothing here yet." else "Loading…")
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns(shape)),
                 state = grid,
-                contentPadding = PaddingValues(start = 48.dp, end = 48.dp, bottom = 40.dp),
+                contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 12.dp, bottom = 40.dp), // room for the focused card to grow
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {

@@ -57,16 +57,12 @@ home() { # Back until Home shows (never one Back too many: Back on Home leaves t
   for _ in 1 2 3 4 5 6; do sleep 1.5; dump | grep -q 'resource-id="screen-home"' && return 0; adb shell input keyevent KEYCODE_BACK; sleep 1.5; done
   echo "!! never got back to Home"; FAILS=$((FAILS + 1))
 }
-player_button() { # show the controls and press one of Silo's buttons in the bottom row
-  adb shell input keyevent KEYCODE_DPAD_UP; sleep 0.8
-  adb shell input keyevent KEYCODE_DPAD_DOWN; sleep 0.4; adb shell input keyevent KEYCODE_DPAD_DOWN; sleep 0.4
-  local dir=KEYCODE_DPAD_LEFT
-  for i in $(seq 1 10); do
-    focused | grep -q "$1" && { key KEYCODE_DPAD_CENTER; return 0; }
-    [ "$i" = 6 ] && dir=KEYCODE_DPAD_RIGHT
-    adb shell input keyevent $dir; sleep 0.4
-  done
-  echo "!! couldn't reach the player's $1 button; focused: $(focused)"; FAILS=$((FAILS + 1)); return 1
+player_button() { # player_button <n>: show the controls, go down to Silo's buttons, n to the right, OK. No screen
+  # reading in between: it is slow, and the controls hide after a few seconds.
+  adb shell "input keyevent KEYCODE_DPAD_UP; sleep 1; input keyevent KEYCODE_DPAD_DOWN; sleep 0.3; input keyevent KEYCODE_DPAD_DOWN; sleep 0.3"
+  for _ in $(seq 1 "$1"); do adb shell input keyevent KEYCODE_DPAD_RIGHT; sleep 0.3; done
+  n=$((n + 1)); adb exec-out screencap -p > "$OUT/$(printf '%02d' $n)-player-buttons.png"
+  key KEYCODE_DPAD_CENTER
 }
 leave_player() { # Back hides the controls first if they are showing
   for _ in 1 2 3; do dump | grep -q "screen-player" || return 0; key KEYCODE_BACK; sleep 2; done
@@ -204,7 +200,7 @@ sleep 8
 shot next-episode
 check "next episode plays" "player controls"
 # The episode list, opened from the player's button row
-player_button "Episodes"
+player_button 0
 sleep 3
 shot player-episodes
 check "episode list marks what is playing" "Playing now"
@@ -248,7 +244,7 @@ move_to KEYCODE_DPAD_RIGHT "Subtitles:"
 key KEYCODE_DPAD_CENTER
 sleep 2
 shot subtitle-picker
-move_to KEYCODE_DPAD_UP "^\* Always"
+move_to KEYCODE_DPAD_DOWN "^\* Always"
 key KEYCODE_DPAD_CENTER
 sleep 3
 shot settings-saved
@@ -269,7 +265,7 @@ adb shell am start -a android.intent.action.VIEW -d "silo://play/$EP"
 sleep 9
 key KEYCODE_DPAD_CENTER # skip intro, to where the subtitles are
 sleep 3
-player_button "Subtitle style"
+player_button 1
 sleep 1
 check "subtitle panel" "Size: TV setting"
 key KEYCODE_DPAD_CENTER KEYCODE_DPAD_CENTER KEYCODE_DPAD_CENTER
