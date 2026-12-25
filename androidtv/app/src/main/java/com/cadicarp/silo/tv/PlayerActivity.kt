@@ -1,10 +1,16 @@
 package com.cadicarp.silo.tv
 
 import android.graphics.Color as AndroidColor
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
@@ -28,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
@@ -53,13 +60,17 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks as MediaTracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.TimeBar
 import com.cadicarp.silo.tv.data.Bif
@@ -78,6 +89,8 @@ import com.cadicarp.silo.tv.data.Playback
 import com.cadicarp.silo.tv.data.Subtitle
 import com.cadicarp.silo.tv.data.Tracks
 import com.cadicarp.silo.tv.ui.Accent
+import com.cadicarp.silo.tv.ui.EpisodesPanel
+import com.cadicarp.silo.tv.ui.SubtitlePanel
 import com.cadicarp.silo.tv.ui.Muted
 import com.cadicarp.silo.tv.ui.Panel
 import com.cadicarp.silo.tv.ui.SiloTheme
@@ -133,6 +146,22 @@ class PlayerActivity : ComponentActivity() {
     private var timeBar: View? = null
     private val title = mutableStateOf("")
 
+    /** Episodes that started on their own with nobody touching the remote. After three, ask before playing more. */
+    private var unattended = 0
+    private val waitNext = mutableStateOf<Item?>(null)
+    private val panel = mutableStateOf<String?>(null) // "episodes" | "subtitles"
+    private var episodesButton: View? = null
+    private var subtitlesButton: View? = null
+
+    /** Tracks picked with the player's own menus carry over to the next episode ("off" or a language). */
+    private var carryAudio: String? = null
+    private var carrySub: String? = null
+
+    /** Seconds the text subtitles are moved by (this video only), and the re-timed track to switch to. */
+    private val subShift = mutableDoubleStateOf(0.0)
+    private var wantTrack: String? = null
+    private var shiftJob: Job? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val http = DefaultHttpDataSource.Factory()
@@ -158,6 +187,12 @@ class PlayerActivity : ComponentActivity() {
             setBackgroundColor(AndroidColor.TRANSPARENT)
             setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> controls.value = v == View.VISIBLE })
         }
+        view.subtitleView?.let { applySubtitleLook(it) }
+        // Our own buttons, in the row with the player's subtitle and settings buttons.
+        view.findViewById<LinearLayout>(androidx.media3.ui.R.id.exo_basic_controls)?.let { bar ->
+            episodesButton = controlButton("Episodes") { panel.value = "episodes" }.also { b -> bar.addView(b, 0) }
+            subtitlesButton = controlButton("Subtitle style") { panel.value = "subtitles" }.also { b -> bar.addView(b, 1) }
+        }
         // Thumbnails above the seek bar while scrubbing (from the server's BIF file).
         timeBar = view.findViewById(androidx.media3.ui.R.id.exo_progress)
         (timeBar as? DefaultTimeBar)?.setKeyTimeIncrement(10_000) // 10 s per press; holding the button speeds through
@@ -182,6 +217,41 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun controlButton(label: String, onClick: () -> Unit) = TextView(this).apply {
+        val dp = resources.displayMetrics.density
+        text = label
+        textSize = 14f
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+        isFocusable = true
+        isClickable = true
+        val on = intArrayOf(android.R.attr.state_focused)
+        setTextColor(ColorStateList(arrayOf(on, intArrayOf()), intArrayOf(AndroidColor.rgb(0x1B, 0x1D, 0x22), AndroidColor.WHITE)))
+        background = StateListDrawable().apply {
+            addState(on, GradientDrawable().apply { cornerRadius = 20 * dp; setColor(AndroidColor.rgb(0xEC, 0xEA, 0xE6)) })
+        }
+        setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, (36 * dp).toInt()).apply { gravity = Gravity.CENTER_VERTICAL; marginEnd = (6 * dp).toInt() }
+        setOnClickListener { onClick() }
+    }
+
+    /** Size and background chosen on this TV; anything not chosen follows the TV's own caption settings. */
+    private fun applySubtitleLook(v: SubtitleView) {
+        v.setUserDefaultStyle()
+        v.setUserDefaultTextSize()
+        val scale = when (App.settings.subtitleSize) { "s" -> 0.75f; "m" -> 1f; "l" -> 1.35f; "xl" -> 1.75f; else -> null }
+        if (scale != null) v.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
+        val (back, edge) = when (App.settings.subtitleBack) {
+            "box" -> AndroidColor.argb(170, 0, 0, 0) to CaptionStyleCompat.EDGE_TYPE_NONE
+            "solid" -> AndroidColor.BLACK to CaptionStyleCompat.EDGE_TYPE_NONE
+            "outline" -> AndroidColor.TRANSPARENT to CaptionStyleCompat.EDGE_TYPE_OUTLINE
+            else -> null to 0
+        }
+        if (back != null) v.setStyle(CaptionStyleCompat(AndroidColor.WHITE, back, AndroidColor.TRANSPARENT, edge, AndroidColor.BLACK, null))
+        v.setApplyEmbeddedFontSizes(scale == null)
+        v.setApplyEmbeddedStyles(scale == null && back == null)
+    }
+
     // ---------- loading ----------
 
     private suspend fun load(id: Long, fromStart: Boolean) {
@@ -191,9 +261,16 @@ class PlayerActivity : ComponentActivity() {
         upNext.value = null
         upNextDismissed = false
         triedHls = false
+        waitNext.value = null
+        shiftJob?.cancel()
+        subShift.doubleValue = 0.0
+        view.useController = true
+        view.keepScreenOn = true
         try {
             val it: Item = App.api.get("/api/items/$id")
             item = it
+            episodesButton?.visibility = if (it.type == "episode") View.VISIBLE else View.GONE
+            subtitlesButton?.visibility = if (it.subtitles.any { s -> s.kind != "burn" }) View.VISIBLE else View.GONE
             if (it.type == "track") {
                 playMusic(intent.getLongArrayExtra(EXTRA_QUEUE)?.toList() ?: listOf(id))
             } else {
@@ -209,8 +286,35 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** Remembers tracks the viewer switched to in the player's menus, before they are reset for the next stream. */
+    private fun keepChoices() {
+        val p = player.trackSelectionParameters
+        // The subtitle menu's "None" clears the choice and ignores every flag but "forced".
+        if (C.TRACK_TYPE_TEXT in p.disabledTrackTypes || p.ignoredTextSelectionFlags == C.SELECTION_FLAG_FORCED.inv()) carrySub = "off"
+        for (g in player.currentTracks.groups) {
+            if (!p.overrides.containsKey(g.mediaTrackGroup)) continue
+            val i = (0 until g.length).firstOrNull { x -> g.isTrackSelected(x) } ?: continue
+            val lang = g.getTrackFormat(i).language ?: continue
+            if (g.type == C.TRACK_TYPE_TEXT) carrySub = lang
+            if (g.type == C.TRACK_TYPE_AUDIO) carryAudio = lang
+        }
+    }
+
+    private fun pickTracks(it: Item): Tracks.Pick {
+        val p = Tracks.pick(it, App.me?.prefs)
+        val audio = carryAudio?.let { l -> it.audioTracks.indexOfFirst { a -> Tracks.sameLang(a.language, l) } }?.takeIf { i -> i >= 0 } ?: p.audio
+        val sub = when (val c = carrySub) {
+            null -> p.sub
+            "off" -> null
+            else -> it.subtitles.filter { s -> s.kind != "burn" && Tracks.sameLang(s.language, c) }.minByOrNull { s -> if (s.forced) 1 else 0 } ?: p.sub
+        }
+        return Tracks.Pick(audio, sub)
+    }
+
     private suspend fun startVideo(it: Item, startSeconds: Double, mode: String) {
-        val pick = Tracks.pick(it, App.me?.prefs)
+        keepChoices()
+        val pick = pickTracks(it)
+        val shift = subShift.doubleValue
         var q = App.caps + "&s=$session&audio=${pick.audio}&mode=$mode"
         pick.sub?.takeIf { s -> s.kind == "burn" }?.let { s -> q += "&burn=${s.index}" }
         val p: Playback = App.api.get("/api/items/${it.id}/playback?$q")
@@ -221,9 +325,10 @@ class PlayerActivity : ComponentActivity() {
         // are read by the player, so only separate subtitle files are added; the HLS stream has none, so all are added.
         val subs = mutableListOf<MediaItem.SubtitleConfiguration>()
         if (p.sig != null) for (s in it.subtitles) {
-            if (s.kind == "burn" || (!hls && s.kind != "external")) continue
             val picked = pick.sub?.let { ps -> ps.kind == s.kind && ps.index == s.index } == true
-            subs += MediaItem.SubtitleConfiguration.Builder(Uri.parse(App.api.abs("/api/items/${it.id}/subtitles/${s.kind}/${s.index}.vtt?${p.sig}")))
+            // A re-timed track always comes from the server, also when the file has its own copy.
+            if (s.kind == "burn" || (!hls && s.kind != "external" && !(picked && shift != 0.0))) continue
+            subs += MediaItem.SubtitleConfiguration.Builder(Uri.parse(App.api.abs("/api/items/${it.id}/subtitles/${s.kind}/${s.index}.vtt?${p.sig}" + if (shift != 0.0) "&shift=$shift" else "")))
                 .setMimeType(MimeTypes.TEXT_VTT)
                 .setLanguage(s.language)
                 .setLabel(subLabel(s))
@@ -231,9 +336,10 @@ class PlayerActivity : ComponentActivity() {
                 .setSelectionFlags(if (picked) C.SELECTION_FLAG_DEFAULT else 0)
                 .build()
         }
-        val params = player.trackSelectionParameters.buildUpon()
+        val params = player.trackSelectionParameters.buildUpon().clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
         val ps = pick.sub
-        params.setPreferredTextLanguage(if (!hls && ps?.kind == "embedded") ps?.language else null)
+        wantTrack = if (shift != 0.0 && ps != null && ps.kind != "burn") "${ps.kind}${ps.index}" else null
+        params.setPreferredTextLanguage(if (!hls && shift == 0.0 && ps?.kind == "embedded") ps?.language else null)
         // No subtitle wanted: don't let a file's "default" flag turn one on.
         params.setIgnoredTextSelectionFlags(if (ps == null) C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED else 0)
         params.setPreferredAudioLanguage(if (!hls) it.audioTracks.getOrNull(pick.audio)?.language else null)
@@ -250,11 +356,25 @@ class PlayerActivity : ComponentActivity() {
         player.prepare()
         player.playWhenReady = true
         startReporting()
-        loadBif(it.id, p.sig)
+        if (bifFor != it.id) loadBif(it.id, p.sig)
     }
 
+    /** Moves the subtitles by `by` seconds (null: back in step). The stream restarts once, a moment after the last press. */
+    private fun shiftSubtitles(by: Double?) {
+        subShift.doubleValue = if (by == null) 0.0 else Math.round((subShift.doubleValue + by) * 100) / 100.0
+        shiftJob?.cancel()
+        shiftJob = lifecycleScope.launch {
+            delay(900)
+            val it = item ?: return@launch
+            val at = player.currentPosition / 1000.0
+            runCatching { startVideo(it, at, if (pb?.method == "hls") "hls" else "auto") }.onFailure { x -> error.value = x.message ?: "Playback failed" }
+        }
+    }
+
+    private var bifFor = 0L
     private fun loadBif(id: Long, sig: String?) {
         bif = null
+        bifFor = id
         if (sig == null) return
         lifecycleScope.launch(Dispatchers.IO) {
             // The server makes the thumbnails the first time a title plays on a TV, which can take a while.
@@ -320,6 +440,19 @@ class PlayerActivity : ComponentActivity() {
             if (state == Player.STATE_ENDED && music.value) finish()
         }
 
+        override fun onTracksChanged(tracks: MediaTracks) {
+            // Side-loaded tracks keep the id we gave them, behind a prefix added when the sources are merged.
+            val want = wantTrack ?: return
+            for (g in tracks.groups) {
+                if (g.type != C.TRACK_TYPE_TEXT) continue
+                val i = (0 until g.length).firstOrNull { x -> g.getTrackFormat(x).id?.substringAfterLast(':') == want } ?: continue
+                wantTrack = null
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build()
+                return
+            }
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (music.value) nowPlaying.value = tracks.firstOrNull { t -> t.id.toString() == mediaItem?.mediaId }
         }
@@ -335,7 +468,7 @@ class PlayerActivity : ComponentActivity() {
         skip.value = chapters.firstOrNull { c -> c.skip != null && pos >= c.start && pos < c.end - 2 }
         val n = it.next
         if (it.type == "episode" && n != null && !upNextDismissed && dur > 60 && player.playbackState != Player.STATE_ENDED) {
-            val credits = chapters.lastOrNull { c -> c.title?.contains("credit", ignoreCase = true) == true && c.start > dur * 0.7 }?.start
+            val credits = chapters.lastOrNull { c -> (c.credits || c.title?.contains("credit", ignoreCase = true) == true) && c.start > dur * 0.5 }?.start
             val showAt = minOf(credits ?: Double.MAX_VALUE, dur - 15)
             if (pos >= showAt) {
                 upNext.value = n
@@ -383,7 +516,17 @@ class PlayerActivity : ComponentActivity() {
         report("stopped", at = it.duration ?: (player.duration / 1000.0))
         stopHls()
         val n = it.next
-        if (it.type == "episode" && n != null && !upNextDismissed) playNext(n, alreadyReported = true) else finish()
+        if (it.type != "episode" || n == null || upNextDismissed) return finish()
+        if (App.me?.prefs?.autoplayNext != false && unattended < 3) {
+            unattended++
+            return playNext(n, alreadyReported = true)
+        }
+        // Wait for OK. The screen may go to sleep or show the screensaver meanwhile.
+        panel.value = null
+        waitNext.value = n
+        view.hideController()
+        view.useController = false
+        view.keepScreenOn = false
     }
 
     private fun playNext(next: Item, alreadyReported: Boolean = false) {
@@ -418,6 +561,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && waitNext.value == null) unattended = 0
         if (event.action == KeyEvent.ACTION_UP && consumedKeys.remove(code)) return true
         if (event.action != KeyEvent.ACTION_DOWN) return view.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
         if (error.value != null) return super.dispatchKeyEvent(event)
@@ -427,6 +571,11 @@ class PlayerActivity : ComponentActivity() {
             if (event.repeatCount == 0) action()
             consumedKeys += code
             return true
+        }
+        waitNext.value?.let { n ->
+            if (ok || code == KeyEvent.KEYCODE_MEDIA_PLAY || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) return consume { unattended = 0; playNext(n, alreadyReported = true) }
+            if (code == KeyEvent.KEYCODE_BACK) return consume { finish() }
+            return super.dispatchKeyEvent(event)
         }
         if (ok && !controls.value) {
             skip.value?.let { c -> return consume { player.seekTo((c.end * 1000).toLong()); skip.value = null } }
@@ -466,8 +615,9 @@ class PlayerActivity : ComponentActivity() {
             if (s != null && !controls.value) {
                 Pill(if (s.skip == "recap") "Skip recap" else "Skip intro", "OK", Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 48.dp))
             }
-            val n = upNext.value
-            if (n != null && !controls.value) {
+            val waiting = waitNext.value
+            val n = waiting ?: upNext.value
+            if (n != null && (waiting != null || !controls.value)) {
                 Row(
                     Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 48.dp).width(420.dp)
                         .clip(RoundedCornerShape(12.dp)).background(Panel.copy(alpha = 0.95f)).padding(14.dp),
@@ -479,9 +629,10 @@ class PlayerActivity : ComponentActivity() {
                     )
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text("Up next in ${upNextSeconds.intValue}", color = Accent, fontSize = 13.sp)
+                        val auto = App.me?.prefs?.autoplayNext != false
+                        Text(if (waiting != null && auto) "Are you still watching?" else if (waiting != null || !auto) "Up next" else "Up next in ${upNextSeconds.intValue}", color = Accent, fontSize = 13.sp)
                         Text("${n.episodeCode}  ${n.title}", color = TextColor, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text("OK to play now  ·  Back to stay", color = Muted, fontSize = 12.sp)
+                        Text(if (waiting != null) "OK to play  ·  Back to stop" else "OK to play now  ·  Back to stay", color = Muted, fontSize = 12.sp)
                     }
                 }
             }
@@ -509,6 +660,18 @@ class PlayerActivity : ComponentActivity() {
                 }
             } else if (loading.value) {
                 Text("Loading…", color = Muted, fontSize = 16.sp, modifier = Modifier.align(Alignment.Center))
+            }
+            val current = item
+            if (panel.value == "episodes" && current != null) {
+                EpisodesPanel(current, onPick = { ep -> panel.value = null; unattended = 0; playNext(ep) }, onDismiss = { panel.value = null })
+            }
+            if (panel.value == "subtitles") {
+                SubtitlePanel(
+                    shift = subShift.doubleValue,
+                    onLook = { view.subtitleView?.let { v -> applySubtitleLook(v) } },
+                    onShift = ::shiftSubtitles,
+                    onDismiss = { panel.value = null; unattended = 0 },
+                )
             }
         }
     }

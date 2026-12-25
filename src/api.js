@@ -1117,10 +1117,33 @@ route('GET', '/api/items/:id/trickplay.bif', async ({ user, params, req, res }) 
   sendFile(req, res, file, { type: 'application/octet-stream', cache: 'private, max-age=86400' });
 }, { signable: true });
 
-route('GET', '/api/items/:id/subtitles/:kind/:index', async ({ user, params, req, res }) => {
+/** Moves every cue by `by` seconds (for players that can't shift subtitles themselves). Cues pushed before 0:00 are dropped. */
+export function shiftVtt(text, by) {
+  const sec = (t) => t.split(':').reduce((a, x) => a * 60 + Number(x), 0);
+  const fmt = (s) => {
+    const ms = Math.round(Math.max(0, s) * 1000);
+    const pad = (n, w = 2) => String(n).padStart(w, '0');
+    return `${pad(Math.floor(ms / 3600_000))}:${pad(Math.floor(ms / 60_000) % 60)}:${pad(Math.floor(ms / 1000) % 60)}.${pad(ms % 1000, 3)}`;
+  };
+  const cue = /^((?:\d+:)?\d+:\d+\.\d+)[ \t]+-->[ \t]+((?:\d+:)?\d+:\d+\.\d+)/m;
+  return text.replace(/\r\n?/g, '\n').split(/\n{2,}/).flatMap((block) => {
+    const m = block.match(cue);
+    if (!m) return [block];
+    const end = sec(m[2]) + by;
+    return end <= 0 ? [] : [block.replace(cue, `${fmt(sec(m[1]) + by)} --> ${fmt(end)}`)];
+  }).join('\n\n');
+}
+
+route('GET', '/api/items/:id/subtitles/:kind/:index', async ({ user, params, url, req, res }) => {
   const item = getItem(params.id, user);
   const file = await subtitleFile(item, params.kind === 'external' ? 'external' : 'embedded', parseInt(params.index, 10));
   if (!file) throw httpError(404, 'Subtitle not found');
+  const by = Number(url.searchParams.get('shift')) || 0;
+  if (by) {
+    res.writeHead(200, { 'Content-Type': 'text/vtt; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(shiftVtt(fs.readFileSync(file, 'utf8'), Math.max(-600, Math.min(600, by))));
+    return undefined;
+  }
   sendFile(req, res, file, { type: 'text/vtt; charset=utf-8' });
 }, { signable: true });
 

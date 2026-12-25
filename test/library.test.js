@@ -90,6 +90,15 @@ test('shows start at season 1, specials come last', async () => {
   assert.equal((await call(`/api/items/${ids.s1e1}`)).data.next.id, ids.s1e2);
 });
 
+test('subtitles can be moved earlier or later', async () => {
+  const { shiftVtt } = await import('../src/api.js');
+  const vtt = 'WEBVTT\n\n00:01.000 --> 00:02.500 line:80%\nFirst\n\n2\n01:00:59.900 --> 01:01:03.000\nSecond at 00:01.000\n';
+  assert.equal(shiftVtt(vtt, 0.25), 'WEBVTT\n\n00:00:01.250 --> 00:00:02.750 line:80%\nFirst\n\n2\n01:01:00.150 --> 01:01:03.250\nSecond at 00:01.000\n');
+  const early = shiftVtt(vtt, -2);
+  assert.match(early, /00:00:00\.000 --> 00:00:00\.500/);
+  assert.ok(!shiftVtt(vtt, -3).includes('First'));
+});
+
 test('preferences: a TV app that sends only languages keeps the autoplay choice', async () => {
   assert.equal((await call('/api/me')).data.prefs.autoplayNext, true);
   await call('/api/me/prefs', { method: 'PUT', body: { autoplayNext: false } });

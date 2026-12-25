@@ -45,6 +45,7 @@ import com.cadicarp.silo.tv.Nav
 import com.cadicarp.silo.tv.Screen
 import com.cadicarp.silo.tv.data.ApiError
 import com.cadicarp.silo.tv.data.Item
+import com.cadicarp.silo.tv.data.ItemsPage
 import com.cadicarp.silo.tv.play
 import kotlinx.coroutines.launch
 
@@ -53,6 +54,7 @@ fun DetailsScreen(nav: Nav, id: Long) {
     var item by remember { mutableStateOf<Item?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
+    var similar by remember { mutableStateOf<List<Item>>(emptyList()) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -61,6 +63,12 @@ fun DetailsScreen(nav: Nav, id: Long) {
     }
     LaunchedEffect(reload) {
         if (reload > 0) runCatching { item = App.api.get<Item>("/api/items/$id") }
+    }
+
+    // Loaded after the page itself; servers older than 0.10 don't have it.
+    val kind = item?.type
+    LaunchedEffect(kind) {
+        if (kind == "movie" || kind == "series") runCatching { similar = App.api.get<ItemsPage>("/api/items/$id/similar").items }
     }
 
     val it = item
@@ -82,6 +90,7 @@ fun DetailsScreen(nav: Nav, id: Long) {
                 "album" -> itemsIndexed(it.children, key = { _, t -> t.id }) { i, t -> TrackRow(i, t) { play(context, t, fromStart = true, queue = it.children.drop(i)) } }
                 "episode" -> it.next?.let { n -> item { ItemRow("Next episode", listOf(n), { nav.go(Screen.Details(n.id)) }, wide = true) } }
             }
+            if (similar.isNotEmpty()) item { ItemRow("More like this", similar, { c -> nav.go(Screen.Details(c.id)) }) }
             item { Spacer(Modifier.height(40.dp)) }
         }
     }
@@ -173,6 +182,12 @@ private fun Header(it: Item, nav: Nav, onPlay: (Boolean) -> Unit, onChange: (Str
                 }
                 if (it.type == "episode") it.ancestors.firstOrNull { a -> a.type == "series" }?.let { s ->
                     item { SiloButton("Go to show", { nav.go(Screen.Details(s.id)) }) }
+                }
+                val library = LibraryCache.libraries.firstOrNull { l -> l.id == it.libraryId }
+                if (library != null && (it.type == "movie" || it.type == "series")) {
+                    items(it.genres.orEmpty().split(',', ';', '/').map { g -> g.trim() }.filter { g -> g.isNotEmpty() }.distinct().take(3)) { g ->
+                        SiloButton("More $g", { nav.go(Screen.LibraryView(library, g)) })
+                    }
                 }
             }
         }

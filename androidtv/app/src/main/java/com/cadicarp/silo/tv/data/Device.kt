@@ -93,8 +93,8 @@ object Tracks {
         } else {
             audios.indexOfFirst { it.default }.takeIf { it >= 0 }?.let { audio = it }
         }
-        val mode = prefs?.subtitleMode?.takeIf { it.isNotEmpty() } ?: "forced"
-        val subLang = prefs?.subtitleLanguage?.takeIf { it.isNotEmpty() } ?: audioPref
+        val mode = prefs?.subtitleMode?.takeIf { it.isNotEmpty() } ?: "auto"
+        val subLang = prefs?.subtitleLanguage?.takeIf { it.isNotEmpty() } ?: audioPref?.takeIf { it.isNotEmpty() } ?: prefs?.homeLanguage
         val audioLang = audios.getOrNull(audio)?.language
         // Text subtitles first; picture subtitles ("burn") need the video re-encoded.
         val inLang = listOf(false, true).flatMap { burn ->

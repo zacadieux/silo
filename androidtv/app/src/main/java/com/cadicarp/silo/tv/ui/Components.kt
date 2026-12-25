@@ -123,7 +123,7 @@ fun formatLength(seconds: Double?): String {
 }
 
 @Composable
-fun PosterCard(item: Item, shape: Shape, onClick: () -> Unit, modifier: Modifier = Modifier, fill: Boolean = false) {
+fun PosterCard(item: Item, shape: Shape, onClick: () -> Unit, modifier: Modifier = Modifier, fill: Boolean = false, timeLeft: Boolean = false) {
     val backdrop = shape == Shape.Wide && item.type != "episode" && item.hasBackdrop
     val px = if (shape == Shape.Wide) 480 else 300
     Column(if (fill) modifier.fillMaxWidth() else modifier.width(shape.width)) {
@@ -159,14 +159,15 @@ fun PosterCard(item: Item, shape: Shape, onClick: () -> Unit, modifier: Modifier
         }
         Spacer(Modifier.height(6.dp))
         Text(item.title, color = TextColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        val sub = subtitleOf(item)
+        val left = (item.duration ?: 0.0) - (item.position ?: 0.0)
+        val sub = listOfNotNull(subtitleOf(item).ifEmpty { null }, if (timeLeft && item.progress > 0f && left >= 60) "${formatLength(left)} left" else null).joinToString("  ·  ")
         if (sub.isNotEmpty()) Text(sub, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun ItemRow(title: String, items: List<Item>, onClick: (Item) -> Unit, wide: Boolean = false) {
+fun ItemRow(title: String, items: List<Item>, onClick: (Item) -> Unit, wide: Boolean = false, timeLeft: Boolean = false) {
     if (items.isEmpty()) return
     Column(Modifier.padding(bottom = 18.dp)) {
         Text(title, color = TextColor, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 48.dp, bottom = 10.dp))
@@ -178,7 +179,7 @@ fun ItemRow(title: String, items: List<Item>, onClick: (Item) -> Unit, wide: Boo
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             itemsIndexed(items, key = { _, it -> it.id }) { i, item ->
-                PosterCard(item, shapeFor(item, wide), onClick = { onClick(item) }, modifier = if (i == 0) Modifier.focusRequester(first) else Modifier)
+                PosterCard(item, shapeFor(item, wide), onClick = { onClick(item) }, modifier = if (i == 0) Modifier.focusRequester(first) else Modifier, timeLeft = timeLeft)
             }
         }
     }

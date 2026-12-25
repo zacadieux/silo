@@ -120,7 +120,7 @@ fun HomeScreen(nav: Nav) {
             LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
                 item { NavBar(nav, LibraryCache.libraries, "home", navFocus) }
                 if (hero != null) item { Hero(hero, heroFocus, onPlay = { play(context, hero) }, onMore = { open(nav, hero) }) }
-                item { ItemRow("Continue watching", h.resume, { open(nav, it) }, wide = true) }
+                item { ItemRow("Continue watching", h.resume, { open(nav, it) }, wide = true, timeLeft = true) }
                 item { ItemRow("Next up", h.nextUp, { open(nav, it) }, wide = true) }
                 item { ItemRow("Favorites", h.favorites, { open(nav, it) }) }
                 items(h.latest, key = { "latest${it.id}" }) { row -> ItemRow("Latest in ${row.name}", row.items, { open(nav, it) }) }

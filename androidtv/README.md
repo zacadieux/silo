@@ -6,6 +6,8 @@ An Android TV / Google TV app for Silo, written in Kotlin with Compose for TV an
 - *Who's watching?* for accounts with several profiles, with PINs
 - Home (Continue watching, Next up, Favorites, Latest), every library with sorting, details pages with seasons and episodes, albums, search
 - Playback: direct play when the TV can decode the file (checked against the TV's own decoders, including HEVC, 10-bit, AV1, AC3/E-AC3 passthrough), otherwise the server's adaptive HLS stream. Resume, subtitles and audio tracks that follow your language settings, Skip intro / Skip recap from chapters, Up next with a countdown, and watch progress saved to the server
+- In the player: an episode list, subtitle size, background and timing, and tracks and speed that carry over to the next episode. Up next can wait for you (Settings), and after three episodes in a row it asks if you're still watching
+- *More like this* and genre buttons on details pages, *Surprise me* in libraries, and the order you last picked in each one
 - Music: play an album or a song with cover art
 
 ## Installing a test build
