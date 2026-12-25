@@ -1,15 +1,33 @@
 // Persistent music player bar with a play queue.
-import { $, esc, api, fmtTime, img } from './util.js';
+import { $, esc, api, fmtTime, img, toast } from './util.js';
+
+const SAVED = 'silo.queue'; // the queue survives a reload or closing the tab
 
 function createMusic() {
   const audio = new Audio();
   audio.preload = 'auto';
   audio.volume = Number(localStorage.getItem('silo.volume') ?? 1);
-  const st = { queue: [], index: -1, offset: 0, method: 'direct', repeat: 'off', shuffle: false, order: [], seeking: false };
+  const st = { queue: [], index: -1, offset: 0, method: 'direct', repeat: 'off', shuffle: false, seeking: false, resumeAt: null, errors: 0 };
+  // Shuffle plays every song once: `heard` are done, `past` is the way back, `forced` were asked for with Play next.
+  let heard = new Set();
+  let past = [];
+  let forced = [];
+  let userId = null;
   let bar = null;
 
   const cur = () => st.queue[st.index];
-  const pos = () => st.offset + (audio.currentTime || 0);
+  const pos = () => (st.resumeAt !== null ? st.resumeAt : st.offset + (audio.currentTime || 0));
+  const fresh = (tracks) => tracks.map((t) => ({ ...t })); // the same song can be queued twice
+
+  function save() {
+    try {
+      if (!st.queue.length) return localStorage.removeItem(SAVED);
+      const from = Math.max(0, st.index - 100);
+      const tracks = st.queue.slice(from, from + 500).map(({ id, title, artist, album, albumId, duration }) => ({ id, title, artist, album, albumId, duration }));
+      localStorage.setItem(SAVED, JSON.stringify({ userId, tracks, index: st.index - from, pos: pos(), shuffle: st.shuffle, repeat: st.repeat }));
+    } catch { /* private window or full */ }
+    return undefined;
+  }
 
   function ensureBar() {
     if (bar) return bar;
@@ -40,8 +58,8 @@ function createMusic() {
       if (a === 'close') stop();
       if (a === 'queue') toggleQueue();
       if (a === 'lyrics') toggleLyrics();
-      if (a === 'shuffle') { st.shuffle = !st.shuffle; paintModes(); }
-      if (a === 'repeat') { st.repeat = { off: 'all', all: 'one', one: 'off' }[st.repeat]; paintModes(); }
+      if (a === 'shuffle') { st.shuffle = !st.shuffle; heard = new Set(cur() ? [cur()] : []); past = []; paintModes(); save(); toast(st.shuffle ? 'Shuffle on' : 'Shuffle off'); }
+      if (a === 'repeat') { st.repeat = { off: 'all', all: 'one', one: 'off' }[st.repeat]; paintModes(); save(); toast({ off: 'Repeat off', all: 'Repeating the queue', one: 'Repeating this song' }[st.repeat]); }
       if (e.target.closest('.now') && cur()?.albumId) location.hash = `#/item/${cur().albumId}`;
     };
     return bar;
@@ -60,13 +78,22 @@ function createMusic() {
     document.body.classList.add('has-bar');
   }
 
+  let loads = 0;
   async function loadTrack(i, start = 0) {
+    const mine = ++loads;
     st.index = i;
-    let t = cur();
+    const t = cur();
     if (!t) return;
+    st.resumeAt = null;
+    heard.add(t);
     if (!t.playback) {
-      const full = await api(`/api/items/${t.id}`);
-      t = st.queue[i] = { ...full, album: t.album || full.ancestors?.at(-1)?.title, albumId: t.albumId || full.parentId };
+      let full;
+      try { full = await api(`/api/items/${t.id}`); } catch (e) {
+        if (mine === loads) failed(e.message);
+        return;
+      }
+      if (mine !== loads) return; // skipped on while this one was loading
+      Object.assign(t, full, { album: t.album || full.ancestors?.at(-1)?.title, albumId: t.albumId || full.parentId });
     }
     const direct = t.playback?.mode === 'direct' && audio.canPlayType(t.playback.mime) !== '';
     st.method = direct ? 'direct' : 'transcode';
@@ -76,6 +103,14 @@ function createMusic() {
     audio.play().catch(() => {});
     paintNow();
     highlight();
+    save();
+  }
+
+  /** A song that can't be played: say so and go on, but stop after three in a row (drive unplugged, server gone). */
+  function failed(why) {
+    toast(`Couldn't play ${cur()?.title || 'this song'}${why ? `: ${why}` : ''}`, true);
+    if (++st.errors >= 3 || st.repeat === 'one') { st.errors = 0; audio.pause(); return; }
+    next(false);
   }
 
   function paintNow() {
@@ -84,8 +119,9 @@ function createMusic() {
     const r = (n) => $(`[data-r="${n}"]`, bar);
     r('title').textContent = t.title;
     r('sub').innerHTML = esc([t.artist, t.album].filter(Boolean).join(' · '));
+    r('art').style.visibility = '';
+    r('art').onerror = () => { r('art').style.visibility = 'hidden'; }; // no cover
     r('art').src = img(t.id, 120);
-    r('art').onerror = () => { r('art').removeAttribute('src'); };
     r('dur').textContent = fmtTime(t.duration);
     paintModes();
     renderQueue();
@@ -100,41 +136,60 @@ function createMusic() {
 
   function seekTo(t) {
     if (!cur()) return;
-    if (st.method === 'direct') audio.currentTime = t;
+    if (st.resumeAt !== null) loadTrack(st.index, t);
+    else if (st.method === 'direct') audio.currentTime = t;
     else loadTrack(st.index, t);
   }
 
   function toggle() {
     if (!cur()) return;
-    if (audio.paused) audio.play().catch(() => {}); else audio.pause();
+    if (st.resumeAt !== null) loadTrack(st.index, st.resumeAt);
+    else if (audio.paused) audio.play().catch(() => {}); else audio.pause();
   }
 
   function next(manual = false) {
     if (!st.queue.length) return;
     if (st.repeat === 'one' && !manual) return loadTrack(st.index);
     let i;
-    if (st.shuffle && st.queue.length > 1) {
-      do { i = Math.floor(Math.random() * st.queue.length); } while (i === st.index);
+    forced = forced.filter((t) => st.queue.includes(t));
+    if (st.shuffle && forced.length) i = st.queue.indexOf(forced.shift());
+    else if (st.shuffle) {
+      let left = st.queue.filter((t) => !heard.has(t));
+      if (!left.length && st.repeat === 'all') { heard = new Set(); left = st.queue.filter((t) => t !== cur()); if (!left.length) left = st.queue; }
+      i = left.length ? st.queue.indexOf(left[Math.floor(Math.random() * left.length)]) : st.queue.length;
     } else i = st.index + 1;
     if (i >= st.queue.length) {
       if (st.repeat === 'all') i = 0;
       else { audio.pause(); return; }
     }
+    if (cur()) past.push(cur());
     loadTrack(i);
   }
 
   function prev() {
-    if (pos() > 3 || st.index === 0) return seekTo(0);
+    if (pos() > 3) return seekTo(0);
+    if (st.shuffle) {
+      let t;
+      do t = past.pop(); while (t && !st.queue.includes(t));
+      return t ? loadTrack(st.queue.indexOf(t)) : seekTo(0);
+    }
+    if (st.index === 0) return seekTo(0);
     loadTrack(st.index - 1);
   }
 
   function stop() {
-    report(true, 'stopped');
+    if (st.resumeAt === null) report(true, 'stopped');
+    loads++;
+    st.resumeAt = null;
     audio.pause();
     audio.removeAttribute('src');
     audio.load();
     st.queue = [];
     st.index = -1;
+    heard = new Set();
+    past = [];
+    forced = [];
+    save();
     if (bar) bar.hidden = true;
     document.body.classList.remove('has-bar');
     $('.queue')?.remove();
@@ -216,12 +271,24 @@ function createMusic() {
     const el = $('.queue');
     if (!el) return;
     el.innerHTML = `<div class="row" style="padding:4px 8px 8px"><b>Queue</b><span class="spacer"></span><button class="btn sm ghost" data-clear>Clear upcoming</button></div>` +
-      st.queue.map((t, i) => `<div class="qi ${i === st.index ? 'cur' : ''}" data-i="${i}"><span class="muted small" style="width:20px">${i + 1}</span><div style="min-width:0;flex:1"><div>${esc(t.title)}</div><div class="muted small">${esc(t.artist || '')}</div></div><span class="muted small">${fmtTime(t.duration)}</span></div>`).join('');
+      st.queue.map((t, i) => `<div class="qi ${i === st.index ? 'cur' : ''}" data-i="${i}"><span class="muted small" style="width:20px">${i + 1}</span><div style="min-width:0;flex:1"><div>${esc(t.title)}</div><div class="muted small">${esc(t.artist || '')}</div></div><span class="muted small">${fmtTime(t.duration)}</span><button class="icon-btn rm" data-rm="${i}" title="Remove from the queue" aria-label="Remove">✕</button></div>`).join('');
     el.onclick = (e) => {
-      if (e.target.closest('[data-clear]')) { st.queue = st.queue.slice(0, st.index + 1); return renderQueue(); }
+      if (e.target.closest('[data-clear]')) { st.queue = st.queue.slice(0, st.index + 1); save(); return renderQueue(); }
+      const rm = e.target.closest('[data-rm]');
+      if (rm) return removeAt(Number(rm.dataset.rm));
       const qi = e.target.closest('[data-i]');
       if (qi) loadTrack(Number(qi.dataset.i));
     };
+  }
+
+  function removeAt(i) {
+    const playing = i === st.index;
+    st.queue.splice(i, 1);
+    if (!st.queue.length) return stop();
+    if (i < st.index) st.index--;
+    if (playing) loadTrack(Math.min(i, st.queue.length - 1));
+    else { save(); renderQueue(); }
+    return undefined;
   }
 
   function highlight() {
@@ -235,9 +302,12 @@ function createMusic() {
     const t = cur();
     if (!t || (!force && Date.now() - lastReport < 15_000)) return;
     lastReport = Date.now();
+    save();
     api(`/api/items/${t.id}/progress`, { method: 'POST', body: { position: pos(), state: state || (audio.paused ? 'paused' : 'playing'), method: st.method, client: 'music' } }).catch(() => {});
   };
   audio.addEventListener('timeupdate', () => {
+    if (st.resumeAt !== null) return;
+    if (audio.currentTime > 1) st.errors = 0;
     report();
     if (!bar || st.seeking) return;
     const t = cur();
@@ -256,12 +326,13 @@ function createMusic() {
   audio.addEventListener('error', () => {
     // Direct play failed in this browser: retry through the transcoder.
     const t = cur();
-    if (t && st.method === 'direct' && audio.getAttribute('src')) {
-      st.method = 'transcode';
-      st.offset = 0;
-      audio.src = `/api/items/${t.id}/transcode?start=0`;
-      audio.play().catch(() => {});
-    }
+    if (!t || !audio.getAttribute('src')) return;
+    if (st.method !== 'direct') return failed();
+    const at = audio.currentTime || 0;
+    st.method = 'transcode';
+    st.offset = at;
+    audio.src = `/api/items/${t.id}/transcode?start=${at}`;
+    audio.play().catch(() => {});
   });
   /** Media keys go to the music player; the video player borrows them while a video is open. */
   function bindMediaKeys() {
@@ -277,13 +348,49 @@ function createMusic() {
     navigator.mediaSession.metadata = t ? new MediaMetadata({ title: t.title, artist: t.artist || '', album: t.album || '', artwork: [{ src: img(t.id, 512), sizes: '512x512', type: 'image/jpeg' }] }) : null;
   }
   bindMediaKeys();
+  window.addEventListener('pagehide', () => { if (cur()) save(); });
 
   return {
-    play(tracks, index = 0) { st.queue = [...tracks]; loadTrack(index); },
+    play(tracks, index = 0) {
+      st.queue = fresh(tracks);
+      heard = new Set();
+      past = [];
+      forced = [];
+      st.errors = 0;
+      loadTrack(index);
+    },
+    /** Right after the current song, also while shuffling. */
+    playNext(tracks) {
+      const list = fresh(tracks);
+      if (!st.queue.length) { st.queue = list; return loadTrack(0); }
+      st.queue.splice(st.index + 1, 0, ...list);
+      forced = [...list, ...forced];
+      save();
+      return renderQueue();
+    },
+    /** Bring back this person's queue from before a reload, paused where it was. */
+    restore(id) {
+      userId = id;
+      if (st.queue.length) return;
+      let s = null;
+      try { s = JSON.parse(localStorage.getItem(SAVED)); } catch { /* none */ }
+      if (!s || s.userId !== id || !s.tracks?.[s.index]) return;
+      st.queue = s.tracks;
+      st.index = s.index;
+      st.shuffle = !!s.shuffle;
+      st.repeat = ['off', 'all', 'one'].includes(s.repeat) ? s.repeat : 'off';
+      heard = new Set([cur()]);
+      st.resumeAt = Math.max(0, Number(s.pos) || 0);
+      paintNow();
+      $('[data-r="pos"]', bar).textContent = fmtTime(st.resumeAt);
+      $('[data-r="seek"]', bar).value = cur().duration ? Math.round((st.resumeAt / cur().duration) * 1000) : 0;
+    },
+    get active() { return !!cur(); },
+    toggle,
     enqueue(tracks) {
       const wasEmpty = !st.queue.length;
-      st.queue.push(...tracks);
-      if (wasEmpty) loadTrack(0); else renderQueue();
+      st.queue.push(...fresh(tracks));
+      if (wasEmpty) loadTrack(0); else { save(); renderQueue(); }
     },
     pause() { audio.pause(); },
     stop,

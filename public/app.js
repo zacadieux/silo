@@ -437,7 +437,7 @@ async function itemView(id, live) {
       let head = '';
       if (discs.size > 1 && t.parentIndex !== lastDisc) { lastDisc = t.parentIndex; head = `<tr class="disc"><td colspan="4">Disc ${t.parentIndex || 1}</td></tr>`; }
       return `${head}<tr data-idx="${i}" data-id="${t.id}"><td class="n">${t.index ?? ''}</td><td>${esc(t.title)}${t.artist && t.artist !== item.artist ? `<div class="muted small">${esc(t.artist)}</div>` : ''}</td>
-        <td class="d">${fmtTime(t.duration)}</td><td class="a" style="width:110px;white-space:nowrap"><button class="icon-btn fav ${t.favorite ? 'on' : ''}" data-fav="${t.id}" title="Favorite">${t.favorite ? '♥' : '♡'}</button><button class="icon-btn" data-enqueue="${i}" title="Add to queue">+</button><button class="icon-btn" data-addpl="${t.id}" title="Add to a playlist">♫</button></td></tr>`;
+        <td class="d">${fmtTime(t.duration)}</td><td class="a" style="width:144px;white-space:nowrap"><button class="icon-btn fav ${t.favorite ? 'on' : ''}" data-fav="${t.id}" title="Favorite">${t.favorite ? '♥' : '♡'}</button><button class="icon-btn" data-playnext="${i}" title="Play next" aria-label="Play next">⤷</button><button class="icon-btn" data-enqueue="${i}" title="Add to queue">+</button><button class="icon-btn" data-addpl="${t.id}" title="Add to a playlist">♫</button></td></tr>`;
     }).join('')}</tbody></table>`;
   } else if (item.type === 'episode' && item.next) {
     body = `<h2>Next episode</h2><div class="shelf wide">${card({ ...item.next, seriesTitle: item.seriesTitle })}</div>`;
@@ -473,6 +473,8 @@ async function itemView(id, live) {
       fav.classList.toggle('on', t.favorite);
       return;
     }
+    const pn = e.target.closest('[data-playnext]');
+    if (pn) { e.stopPropagation(); const t = item.children[Number(pn.dataset.playnext)]; music.playNext([{ ...t, album: item.title, albumId: item.id }]); return toast(`Playing ${t.title} next`); }
     const enq = e.target.closest('[data-enqueue]');
     if (enq) { e.stopPropagation(); const t = item.children[Number(enq.dataset.enqueue)]; music.enqueue([{ ...t, album: item.title, albumId: item.id }]); return toast('Added to queue'); }
     const row = e.target.closest('tr[data-idx]');
@@ -798,6 +800,7 @@ async function router() {
   if (seg[0] === 'login') return authView('login');
   if (!state.me) {
     try { state.me = await api('/api/me'); await loadLibraries(); } catch { return; }
+    music.restore(state.me.id);
   }
   if (seg[0] === 'profiles') {
     setShell(false);
@@ -810,6 +813,7 @@ async function router() {
           music.stop();
           state.me = await api('/api/me');
           await loadLibraries();
+          music.restore(state.me.id);
         }
         location.hash = '#/';
       },
@@ -858,6 +862,13 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   $('#search-input').focus();
   $('#search-input').select();
+});
+// Space plays and pauses music when nothing else on the page uses it.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== ' ' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || !music.active || !$('#video-layer').hidden || $('.modal-back')) return;
+  if (e.target.closest?.('input, textarea, select, button, a, summary, audio, [contenteditable]')) return;
+  e.preventDefault();
+  music.toggle();
 });
 $('#menu-btn').onclick = () => document.body.classList.toggle('nav-open');
 let st;

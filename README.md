@@ -6,6 +6,9 @@ A self-hosted media server for your movies, TV shows and music. Point it at fold
 - **Metadata** from `.nfo` files (written by Jellyfin, Kodi, tinyMediaManager, Radarr/Sonarr), file names, folder artwork (`poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`), embedded music tags and cover art, and optionally [TMDB](https://www.themoviedb.org/) for posters, plots, genres and episode titles
 - **Web player** with resume, seeking, subtitles (embedded text tracks, `.srt`/`.vtt`/`.ass` files next to the video, and Blu-ray/DVD picture subtitles drawn into the video), audio track choice, quality selection, drag-to-seek with previews, subtitle size and timing, an episode list, and a next-episode countdown (it asks if you're still watching after three in a row)
 - **Fix anything by hand**: admins can edit a title, year, plot, genres, rating or collection and upload (or link) their own poster and backdrop. Edits are kept through rescans and online lookups, and *Undo all edits* goes back to what the files say
+- **Renaming-safe:** rename or move files and they keep their watch history, favorites and playlists
+- **HDR** movies keep their colours when converted for ordinary screens
+- **Library check** on the Dashboard: files that can't be read, and titles you have twice
 - **More like this** on every movie and show, clickable genres, and **🎲 Surprise me** to open something unwatched
 - **Daily backups** of users, history and playlists, plus one before each update
 - **History** of everything you've watched, and a ✕ to take something off Continue watching
@@ -173,6 +176,7 @@ Silo uses [yt-dlp](https://github.com/yt-dlp/yt-dlp): it downloads the official 
 | `SILO_YTDLP` | | Use this yt-dlp instead of Silo's own copy |
 | `SILO_BACKUP` | `1` | Set to `0` to turn off daily backups |
 | `SILO_BACKUP_KEEP` | `7` | How many daily backups to keep |
+| `SILO_TONEMAP` | `1` | HDR video is converted to normal colours when it has to be transcoded. Set to `0` to skip this on a slow server (HDR then looks pale) |
 | `SILO_UPDATE_CHECK` | `1` | Set to `0` to stop Silo checking GitHub for new versions |
 | `SILO_WATCHTOWER_URL`, `SILO_WATCHTOWER_TOKEN` | | Docker only: lets **Update now** ask Watchtower to pull the new image (see Updates) |
 | `SILO_SUPERVISED` | | Set to `1` when a service manager (systemd, pm2, your host) restarts Silo after it exits, so updates hand the restart to it |

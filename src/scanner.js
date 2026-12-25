@@ -15,12 +15,18 @@ export const offlineRoots = new Map();
 
 export const scanState = { running: false, libraryId: null, libraryName: null, done: 0, total: 0, startedAt: null, lastError: null, queue: [] };
 
-async function walk(dir, exts, out = []) {
+/** Library id -> files the last scan couldn't read: [{ file, error }]. Shown to admins on the Dashboard. */
+export const scanProblems = new Map();
+
+const within = (p, dir) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+
+async function walk(dir, exts, out = [], unreadable = []) {
   let entries;
   try {
     entries = await fs.promises.readdir(dir, { withFileTypes: true });
   } catch (e) {
     console.warn(`[scan] cannot read ${dir}: ${e.message}`);
+    if (e.code !== 'ENOENT') unreadable.push({ file: dir, error: e.code === 'EACCES' || e.code === 'EPERM' ? 'No permission to read this folder' : e.message });
     return out;
   }
   for (const ent of entries) {
@@ -33,7 +39,7 @@ async function walk(dir, exts, out = []) {
     }
     if (isDir) {
       if (/^(extras|featurettes|behind the scenes|deleted scenes|trailers|samples?)$/i.test(ent.name)) continue;
-      await walk(full, exts, out);
+      await walk(full, exts, out, unreadable);
     } else if (isFile && exts.has(path.extname(ent.name).toLowerCase())) {
       if (/(^|[\s._-])sample([\s._-]|$)/i.test(path.basename(ent.name, path.extname(ent.name)))) continue;
       out.push(full);
@@ -245,27 +251,46 @@ export async function scanLibrary(libraryId) {
   // An unplugged external drive usually leaves an empty or missing folder behind. Treat that as
   // offline and keep its items (and everyone's watch history) instead of deleting them.
   const offline = [];
+  const problems = []; // folders and files that couldn't be read this time
   for (const root of roots) {
     let entries = null;
     try { entries = await fs.promises.readdir(root); } catch { /* missing */ }
     if (!entries || entries.length === 0) { offline.push(root); continue; }
-    for (const f of await walk(root, exts)) files.push([root, f]);
+    for (const f of await walk(root, exts, [], problems)) files.push([root, f]);
   }
   if (offline.length) console.warn(`[scan] ${lib.name}: folder offline or empty, keeping its items: ${offline.join(', ')}`);
-  const isOffline = (p) => offline.some((r) => p && (p === r || p.startsWith(r.endsWith(path.sep) ? r : r + path.sep)));
+  const unreadable = problems.map((p) => p.file);
+  const isOffline = (p) => !!p && [...offline, ...unreadable].some((r) => within(p, r));
   scanState.total = files.length;
   scanState.done = 0;
   const seen = new Set();
   const existing = new Map(q('SELECT id, path, size, mtime, side_mtime, poster FROM items WHERE library_id = ? AND path IS NOT NULL AND size IS NOT NULL').all(lib.id).map((r) => [r.path, r]));
+  // Renamed or moved files: same size and change time as an item whose own file is gone. They keep their
+  // item, and with it watch history, favorites, playlists and hand edits.
+  const present = new Set(files.map((f) => f[1]));
+  const gone = new Map();
+  for (const r of existing.values()) {
+    if (present.has(r.path) || !r.size || isOffline(r.path)) continue;
+    const k = `${r.size}:${r.mtime}`;
+    if (!gone.has(k)) gone.set(k, []);
+    gone.get(k).push(r);
+  }
+  const claimMoved = (file, st) => {
+    const list = gone.get(`${st.size}:${Math.floor(st.mtimeMs)}`);
+    if (!list?.length) return null;
+    const same = list.findIndex((r) => path.basename(r.path) === path.basename(file));
+    return list.splice(Math.max(0, same), 1)[0];
+  };
   const sideCache = new Map();
+  let moved = 0;
   let added = 0;
   let updated = 0;
   let failed = 0;
 
   await mapLimit(files, 4, async ([root, file]) => {
+    const prev = existing.get(file);
     try {
       const st = await fs.promises.stat(file);
-      const prev = existing.get(file);
       const side = sidecarMtime(sideCache, root, file);
       if (prev && prev.size === st.size && prev.mtime === Math.floor(st.mtimeMs)) {
         // Unchanged file; reread it only if an .nfo, picture or subtitle next to it changed.
@@ -280,12 +305,26 @@ export async function scanLibrary(libraryId) {
       if (lib.type !== 'music' && !info.videoCodec) return; // not actually a video
       if (lib.type === 'music' && !info.audioCodec) return;
       if (lib.type !== 'music') info.external = externalSubs(file);
-      const id = tx(() => handler(lib, root, file, st, info));
+      const old = prev ? null : claimMoved(file, st);
+      const id = tx(() => {
+        if (old) {
+          // Artwork that lived next to the old file is gone; a new name may also mean another title, so look it up again.
+          const lost = (p) => (p && !p.startsWith('embedded:') && !fs.existsSync(p) ? null : p);
+          const row = q('SELECT poster, backdrop FROM items WHERE id = ?').get(old.id);
+          q('UPDATE items SET key = ?, path = ?, poster = ?, backdrop = ? WHERE id = ?').run(`file:${file}`, file, lost(row.poster), lost(row.backdrop), old.id);
+          if (path.basename(old.path) !== path.basename(file)) q('UPDATE items SET tmdb_id = NULL WHERE id = ?').run(old.id);
+        }
+        return handler(lib, root, file, st, info);
+      });
       q('UPDATE items SET side_mtime = ? WHERE id = ?').run(side, id);
       seen.add(id);
-      prev ? updated++ : added++;
+      if (old) moved++; else if (prev) updated++; else added++;
     } catch (e) {
+      if (e.code === 'ENOENT') return; // deleted while the scan was running
       failed++;
+      // A drive hiccup must not delete the item and everyone's watch history with it.
+      if (prev) seen.add(prev.id);
+      problems.push({ file, error: e.message });
       console.warn(`[scan] failed ${file}: ${e.message}`);
     } finally {
       scanState.done++;
@@ -305,17 +344,18 @@ export async function scanLibrary(libraryId) {
     }
     q('UPDATE libraries SET last_scan = ? WHERE id = ?').run(Date.now(), lib.id);
     offlineRoots.set(lib.id, offline);
+    scanProblems.set(lib.id, problems.slice(0, 200));
   });
   dirCache.clear();
   refreshRatings(lib);
-  console.log(`[scan] ${lib.name}: ${files.length} files, ${added} added, ${updated} updated, ${removed} removed, ${failed} failed`);
+  console.log(`[scan] ${lib.name}: ${files.length} files, ${added} added, ${updated} updated, ${moved} moved, ${removed} removed, ${failed} failed`);
 
   try {
     await enrichLibrary(lib);
   } catch (e) {
     console.warn(`[metadata] ${lib.name}: ${e.message}`);
   }
-  return { files: files.length, added, updated, removed, failed, offline };
+  return { files: files.length, added, updated, moved, removed, failed, offline };
 }
 
 /**
@@ -352,7 +392,8 @@ export function refreshRatings(lib) {
 
 /** Queue scans so only one runs at a time. */
 export function queueScan(libraryIds) {
-  for (const id of libraryIds) if (!scanState.queue.includes(id) && scanState.libraryId !== id) scanState.queue.push(id);
+  // Also when that library is being scanned right now: something changed after the scan listed its folders.
+  for (const id of libraryIds) if (!scanState.queue.includes(id)) scanState.queue.push(id);
   if (!scanState.running) runQueue();
 }
 

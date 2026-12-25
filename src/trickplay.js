@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { config } from './config.js';
 import { touch } from './cache.js';
+import { ensureColor, toneMap } from './hdr.js';
 
 export const BIF_INTERVAL = 10; // seconds between thumbnails
 const jobs = new Map(); // out file -> promise
@@ -41,7 +42,7 @@ function extract(item, tmp) {
   return new Promise((resolve, reject) => {
     // -skip_frame nokey: decode keyframes only (fast); fps picks one per interval from them.
     const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-skip_frame', 'nokey', '-i', item.path, '-map', '0:v:0', '-an', '-sn',
-      '-vf', `fps=1/${BIF_INTERVAL}:eof_action=pass,scale=320:-2`, '-q:v', '6', path.join(tmp, '%06d.jpg')];
+      '-vf', `fps=1/${BIF_INTERVAL}:eof_action=pass,scale=320:-2${toneMap(item).map((f) => `,${f}`).join('')}`, '-q:v', '6', path.join(tmp, '%06d.jpg')];
     execFile(config.ffmpeg, args, { timeout: 15 * 60_000 }, (err, _o, stderr) => (err ? reject(new Error(stderr || err.message)) : resolve()));
   });
 }
@@ -49,7 +50,7 @@ function extract(item, tmp) {
 async function build(item, out) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'silo-bif-'));
   try {
-    await extract(item, tmp);
+    await extract(await ensureColor(item), tmp);
     const names = fs.readdirSync(tmp).filter((n) => n.endsWith('.jpg')).sort();
     if (!names.length) throw new Error('no frames');
     const bif = packBif(names.map((n) => fs.readFileSync(path.join(tmp, n))));

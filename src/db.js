@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
+import { fold } from './fold.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS favorites (
@@ -102,6 +103,7 @@ fs.mkdirSync(config.dataDir, { recursive: true });
 fs.mkdirSync(path.join(config.dataDir, 'images'), { recursive: true });
 
 export const db = new DatabaseSync(path.join(config.dataDir, 'silo.db'));
+db.function('fold', { deterministic: true }, fold);
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 db.exec(SCHEMA);
 db.exec('PRAGMA optimize=0x10002;'); // refresh query planner statistics when they're stale
