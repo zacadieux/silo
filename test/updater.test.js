@@ -36,6 +36,7 @@ const archive = pack('0.10.0');
 let sum = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
 
 let base;
+const asked = [];
 const server = http.createServer((req, res) => {
   if (req.url.startsWith('/repos/zacadieux/silo/releases')) {
     const asset = (n) => ({ name: n, browser_download_url: `${base}/dl/${n}` });
@@ -46,6 +47,11 @@ const server = http.createServer((req, res) => {
   }
   if (req.url === '/dl/silo-0.10.0.tar.gz') return res.end(fs.readFileSync(archive));
   if (req.url === '/dl/silo-0.10.0.tar.gz.sha256') return res.end(`${sum}  silo-0.10.0.tar.gz\n`);
+  if (req.url.startsWith('/wt-ok/v1/update')) {
+    asked.push(`${req.method} ${req.url} ${req.headers.authorization}`);
+    res.statusCode = req.method === 'POST' ? 202 : 405; // like nickfedor/watchtower
+    return res.end();
+  }
   res.statusCode = 404;
   res.end();
 });
@@ -108,4 +114,7 @@ test('Docker installs need Watchtower to update from the Dashboard', async () =>
   process.env.SILO_WATCHTOWER_TOKEN = 'x';
   assert.equal(upd.updateStatus().canInstall, true);
   await assert.rejects(upd.installUpdate(), /Watchtower answered 404/);
+  process.env.SILO_WATCHTOWER_URL = `${base}/wt-ok/`;
+  await upd.installUpdate();
+  assert.deepEqual(asked, ['POST /wt-ok/v1/update?async=true Bearer x']);
 });

@@ -198,9 +198,17 @@ export async function installGit(latest, appDir = APP_DIR) {
 }
 
 async function askWatchtower() {
-  const r = await fetch(`${env.SILO_WATCHTOWER_URL.replace(/\/$/, '')}/v1/update`, {
-    headers: { Authorization: `Bearer ${env.SILO_WATCHTOWER_TOKEN}` }, signal: AbortSignal.timeout(30_000),
-  });
+  // The maintained fork (nickfedor/watchtower) only takes POST, and answers right away with async=true.
+  // The original takes any method and answers when it's done, which can be after this container is replaced.
+  let r;
+  try {
+    r = await fetch(`${env.SILO_WATCHTOWER_URL.replace(/\/$/, '')}/v1/update?async=true`, {
+      method: 'POST', headers: { Authorization: `Bearer ${env.SILO_WATCHTOWER_TOKEN}` }, signal: AbortSignal.timeout(30_000),
+    });
+  } catch (e) {
+    if (e.name === 'TimeoutError') return; // accepted, still pulling the image
+    throw new Error("Couldn't reach Watchtower. Check SILO_WATCHTOWER_URL and that its container is running");
+  }
   if (!r.ok) throw new Error(`Watchtower answered ${r.status}`);
 }
 

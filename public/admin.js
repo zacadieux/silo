@@ -230,7 +230,7 @@ async function usersTab(el) {
 const UPDATE_STEPS_DOCKER = `<ul class="small" style="margin:8px 0 0;padding-left:18px;line-height:1.7">
   <li><b>Portainer:</b> Stacks › your Silo stack › <i>Update the stack</i> with <i>Re-pull image</i> on (or <i>Pull and redeploy</i> for a Git stack).</li>
   <li><b>Docker Compose:</b> <code>docker compose pull &amp;&amp; docker compose up -d</code> (built from the repo: <code>git pull &amp;&amp; docker compose up -d --build</code>).</li>
-  <li><b>One click from here:</b> run <a href="https://containrrr.dev/watchtower/" target="_blank" rel="noopener" style="color:var(--accent)">Watchtower</a> with its HTTP API on, and set <code>SILO_WATCHTOWER_URL</code> and <code>SILO_WATCHTOWER_TOKEN</code> for Silo (see the README).</li></ul>`;
+  <li><b>One click from here:</b> turn on the <a href="https://github.com/zacadieux/silo#updates" target="_blank" rel="noopener" style="color:var(--accent)">Watchtower part</a> of the stack file and set <code>WATCHTOWER_TOKEN</code>.</li></ul>`;
 
 /** Release notes are Markdown; show headings, bullets and links readably without a Markdown library. */
 function notesHtml(md) {

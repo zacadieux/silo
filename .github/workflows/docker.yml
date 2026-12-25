@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  pull_request:
+    paths: ['Dockerfile', '.dockerignore', 'docker-compose*.yml', '.github/workflows/docker.yml']
   workflow_dispatch:
 
 permissions:
@@ -14,14 +16,39 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
+      # With ffmpeg, so the scanning and streaming tests run too.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
       - run: npm test
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      # Start the image the way the stack file does and check it before publishing anything.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: silo:check
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Check the image
+        run: |
+          docker run -d --name silo -p 8096:8096 --user 1000:1000 -v silo-config:/config -v silo-youtube:/media/youtube \
+            -e SILO_ADMIN_USERNAME=admin -e SILO_ADMIN_PASSWORD=ci-check-pass silo:check
+          for i in $(seq 1 30); do curl -fsS localhost:8096/api/status && break; sleep 1; done
+          v=$(node -p "require('./package.json').version")
+          curl -fsS localhost:8096/api/status | grep -q "\"version\":\"$v\"" || { docker logs silo; echo "::error::Silo did not start"; exit 1; }
+          t=$(curl -fsS localhost:8096/api/login -H 'content-type: application/json' -d '{"username":"admin","password":"ci-check-pass","device":"ci"}' | node -p "JSON.parse(require('fs').readFileSync(0)).token")
+          curl -fsS localhost:8096/api/update -H "authorization: Bearer $t" | grep -q '"method":"docker"'
+          curl -fsS -X POST localhost:8096/api/backups -H "authorization: Bearer $t" -H 'content-type: application/json' -d '{}' | grep -q -- '-manual.db'
+          docker exec silo sh -c 'ffmpeg -version > /dev/null && touch /media/youtube/ok && test -f roku/fonts/Inter-Bold.ttf && test -f scripts/demo-media.js'
+          docker stop -t 10 silo && docker inspect -f '{{.State.ExitCode}}' silo | grep -qx 0
+          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.portainer.yml config -q
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -33,11 +60,14 @@ jobs:
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
             type=sha
-      - uses: docker/build-push-action@v6
+      - if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha

@@ -9,6 +9,9 @@ WORKDIR /app
 COPY package.json ./
 COPY src ./src
 COPY public ./public
+# For SILO_SEED_DEMO (generated test videos): the script and the font it draws titles with.
+COPY scripts ./scripts
+COPY roku/fonts/Inter-Bold.ttf ./roku/fonts/
 
 ENV NODE_ENV=production \
     SILO_PORT=8096 \
@@ -16,7 +19,8 @@ ENV NODE_ENV=production \
     SILO_MEDIA_ROOT=/media \
     SILO_IN_DOCKER=1
 
-RUN mkdir -p /config /media && chown -R node:node /config
+# /media/youtube: a named volume mounted here starts out writable for the default user (see docker-compose.yml).
+RUN mkdir -p /config /media/youtube && chown -R node:node /config /media/youtube
 VOLUME ["/config"]
 EXPOSE 8096
 

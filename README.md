@@ -28,7 +28,7 @@ A self-hosted media server for your movies, TV shows and music. Point it at fold
 
 ## Install with Portainer
 
-### Option A: from a Git repository (builds the image for you)
+### Option A: from a Git repository
 
 1. In Portainer go to **Stacks > Add stack**, name it `silo`, and choose **Repository**.
 2. Repository URL: this repo's URL. Compose path: `docker-compose.yml`.
@@ -168,7 +168,7 @@ Silo uses [yt-dlp](https://github.com/yt-dlp/yt-dlp): it downloads the official 
 
 | Variable | Default | |
 | --- | --- | --- |
-| `SILO_YOUTUBE_DIR` | `<data>/youtube` | Folder for the "YouTube" library Silo creates. With Docker, point it at a media folder (e.g. `/media/youtube`) rather than `/config` |
+| `SILO_YOUTUBE_DIR` | `<data>/youtube` | Folder for the "YouTube" library Silo creates. With Docker, set it to `/media/youtube` and uncomment the `YOUTUBE_DIR` line in the stack file: the media drives are mounted read-only, so downloads need a folder of their own |
 | `SILO_YOUTUBE_HOURS` | `6` | How often each channel is checked |
 | `SILO_YTDLP` | | Use this yt-dlp instead of Silo's own copy |
 | `SILO_BACKUP` | `1` | Set to `0` to turn off daily backups |
@@ -275,7 +275,7 @@ Silo checks GitHub for a new release twice a day. When one is out, admins see **
 
 - **Without Docker** (a download, a hosting panel, systemd): **Update now** downloads the release, checks its SHA-256 checksum, replaces Silo's program files (the old ones stay in `.update-backup`, and it rolls back if anything fails) and restarts. If a service manager runs Silo, set `SILO_SUPERVISED=1` so it does the restart.
 - **From a git checkout:** **Update now** checks out the new release tag and restarts. It refuses if you've changed files locally.
-- **Docker / Portainer:** a container is updated by pulling the new image. In Portainer: *Stacks › Silo › Update the stack* with *Re-pull image* on. With Compose: `docker compose pull && docker compose up -d`. For one-click updates from the Dashboard, run [Watchtower](https://containrrr.dev/watchtower/) with `WATCHTOWER_HTTP_API_UPDATE=true` and a `WATCHTOWER_HTTP_API_TOKEN`, then give Silo `SILO_WATCHTOWER_URL` (e.g. `http://watchtower:8080`) and `SILO_WATCHTOWER_TOKEN`.
+- **Docker / Portainer:** a container is updated by pulling the new image. In Portainer: *Stacks › Silo › Update the stack* with *Re-pull image* on. With Compose: `docker compose pull && docker compose up -d` (or `git pull && docker compose up -d --build` to build it yourself). For one-click updates from the Dashboard, uncomment the `watchtower` service at the bottom of the stack file and set `WATCHTOWER_TOKEN` to a long random password. It uses [nickfedor/watchtower](https://github.com/nicholas-fedor/watchtower), the maintained fork (the original stopped in 2025 and doesn't work with Docker 29), and only updates containers labelled for it, which here is just Silo.
 
 **Publishing a release:** set `"version"` in package.json, commit, then tag and push (`git tag v0.10.0 && git push origin v0.10.0`). Or, in the browser: *Releases › Draft a new release*, type the new tag, and publish; the package is attached a few minutes later. The Release workflow runs the tests, packages `silo-<version>.tar.gz` with its checksum and publishes the GitHub release; the Docker workflow publishes the matching image.
 
