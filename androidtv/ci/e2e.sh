@@ -211,8 +211,7 @@ check "episode list marks what is playing" "Playing now"
 check "episode list: current episode focused" "^\* 2. Game of Life"
 key KEYCODE_DPAD_UP KEYCODE_DPAD_CENTER
 sleep 8
-key KEYCODE_DPAD_UP
-shot picked-episode
+for _ in 1 2 3 4; do key KEYCODE_DPAD_UP; shot picked-episode; grep -q "S1:E1" "$OUT/$LAST.txt" && break; sleep 5; done   # the title hides with the controls
 check_shot "picking an episode plays it" "S1:E1"
 leave_player
 sleep 3
@@ -295,8 +294,7 @@ shot autoplay-waits
 check "waits for OK at the end" "OK to play"
 key KEYCODE_DPAD_CENTER
 sleep 8
-key KEYCODE_DPAD_UP
-shot after-ok
+for _ in 1 2 3 4; do key KEYCODE_DPAD_UP; shot after-ok; grep -q "S1:E2" "$OUT/$LAST.txt" && break; sleep 5; done
 check_shot "OK plays the next episode" "S1:E2"
 leave_player
 adb shell am start -n $PKG/.MainActivity
