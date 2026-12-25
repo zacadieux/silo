@@ -1,12 +1,13 @@
 package com.cadicarp.silo.tv.ui
 
-import android.view.Gravity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -54,18 +55,17 @@ import kotlin.math.abs
 private fun SidePanel(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect {
-            window?.setGravity(Gravity.END or Gravity.CENTER_VERTICAL)
-            window?.setDimAmount(0f)
-        }
-        Column(
-            Modifier.padding(end = 32.dp).width(400.dp).clip(RoundedCornerShape(14.dp)).background(Panel.copy(alpha = 0.96f)).padding(vertical = 18.dp),
-        ) {
-            Text(
-                title, color = TextColor, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
-            )
-            content()
+        SideEffect { window?.setDimAmount(0f) }
+        Box(Modifier.fillMaxSize().padding(end = 32.dp), contentAlignment = Alignment.CenterEnd) {
+            Column(
+                Modifier.width(400.dp).clip(RoundedCornerShape(14.dp)).background(Panel.copy(alpha = 0.96f)).padding(vertical = 18.dp),
+            ) {
+                Text(
+                    title, color = TextColor, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
+                )
+                content()
+            }
         }
     }
 }

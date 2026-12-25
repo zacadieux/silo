@@ -34,12 +34,16 @@ shot() {
   adb exec-out screencap -p > "$OUT/$name.png"
   dump > "$OUT/$name.xml"
   texts < "$OUT/$name.xml" > "$OUT/$name.txt"
+  LAST=$name
   echo "== $name"; head -40 "$OUT/$name.txt"
 }
 key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 0.9; done; }
 focused() { dump | texts | grep '^\* ' | head -3; }
 check() { # check <label> <text expected on screen>
   if dump | texts | grep -q "$2" || dump | grep -q "$2"; then echo "ok: $1"; else echo "FAIL: $1 (no \"$2\")"; FAILS=$((FAILS + 1)); fi
+}
+check_shot() { # the same, in the screen saved by the last shot (for things that hide after a few seconds)
+  if grep -q "$2" "$OUT/$LAST.txt"; then echo "ok: $1"; else echo "FAIL: $1 (no \"$2\")"; FAILS=$((FAILS + 1)); fi
 }
 wait_for() { # wait_for <text> <seconds>
   for _ in $(seq 1 "$2"); do dump | grep -q "$1" && return 0; sleep 1; done
@@ -209,10 +213,12 @@ key KEYCODE_DPAD_UP KEYCODE_DPAD_CENTER
 sleep 8
 key KEYCODE_DPAD_UP
 shot picked-episode
-check "picking an episode plays it" "S1:E1"
+check_shot "picking an episode plays it" "S1:E1"
 leave_player
 sleep 3
 shot after-episodes
+E2=$(curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/search?q=Game%20of%20Life" | python3 -c 'import sys,json;print(json.load(sys.stdin)["results"][0]["id"])')
+curl -s -X DELETE -H 'content-type: application/json' -H "authorization: Bearer $TOKEN" "$SERVER/api/items/$E2/progress"; echo   # started above; off Continue watching
 home
 sleep 3
 shot home-after-show
@@ -278,7 +284,10 @@ shot subtitle-panel
 check "timing shown" "+0.50 s"
 check "still playing after the change" "screen-player\|Subtitle style"
 key KEYCODE_BACK
-sleep 8
+sleep 5
+# A subtitle shows for 5 of every 15 seconds: enough pictures to catch one, against the clock in the video.
+for i in $(seq 1 7); do adb exec-out screencap -p > "$OUT/subs-$i.png"; sleep 1.5; done
+grep -o 'subtitles[^ ]*shift=[0-9.-]*' /tmp/silo.log | tail -1
 shot subtitles-shifted
 for i in $(seq 1 9); do adb shell input keyevent KEYCODE_MEDIA_FAST_FORWARD; sleep 0.5; done
 sleep 12
@@ -288,7 +297,7 @@ key KEYCODE_DPAD_CENTER
 sleep 8
 key KEYCODE_DPAD_UP
 shot after-ok
-check "OK plays the next episode" "S1:E2"
+check_shot "OK plays the next episode" "S1:E2"
 leave_player
 adb shell am start -n $PKG/.MainActivity
 sleep 4
