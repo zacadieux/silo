@@ -4,8 +4,10 @@ A self-hosted media server for your movies, TV shows and music. Point it at fold
 
 - **Movies, TV and music libraries** with automatic scanning of local folders and drives
 - **Metadata** from `.nfo` files (written by Jellyfin, Kodi, tinyMediaManager, Radarr/Sonarr), file names, folder artwork (`poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`), embedded music tags and cover art, and optionally [TMDB](https://www.themoviedb.org/) for posters, plots, genres and episode titles
-- **Web player** with resume, seeking, subtitles (embedded text tracks, `.srt`/`.vtt`/`.ass` files next to the video, and Blu-ray/DVD picture subtitles drawn into the video), audio track choice, quality selection, next-episode countdown
+- **Web player** with resume, seeking, subtitles (embedded text tracks, `.srt`/`.vtt`/`.ass` files next to the video, and Blu-ray/DVD picture subtitles drawn into the video), audio track choice, quality selection, drag-to-seek with previews, subtitle size and timing, an episode list, and a next-episode countdown (it asks if you're still watching after three in a row)
 - **Fix anything by hand**: admins can edit a title, year, plot, genres, rating or collection and upload (or link) their own poster and backdrop. Edits are kept through rescans and online lookups, and *Undo all edits* goes back to what the files say
+- **More like this** on every movie and show, clickable genres, and **🎲 Surprise me** to open something unwatched
+- **Daily backups** of users, history and playlists, plus one before each update
 - **History** of everything you've watched, and a ✕ to take something off Continue watching
 - **Home spotlight**, one-click play from any poster, and endless scrolling through big libraries
 - **Chapters and Skip intro**: chapter marks on the seek bar, and a Skip intro / Skip recap button when a chapter is named that way. Also playback speed, picture-in-picture, and keyboard shortcuts (press `?` in the player)
@@ -169,6 +171,8 @@ Silo uses [yt-dlp](https://github.com/yt-dlp/yt-dlp): it downloads the official 
 | `SILO_YOUTUBE_DIR` | `<data>/youtube` | Folder for the "YouTube" library Silo creates. With Docker, point it at a media folder (e.g. `/media/youtube`) rather than `/config` |
 | `SILO_YOUTUBE_HOURS` | `6` | How often each channel is checked |
 | `SILO_YTDLP` | | Use this yt-dlp instead of Silo's own copy |
+| `SILO_BACKUP` | `1` | Set to `0` to turn off daily backups |
+| `SILO_BACKUP_KEEP` | `7` | How many daily backups to keep |
 | `SILO_UPDATE_CHECK` | `1` | Set to `0` to stop Silo checking GitHub for new versions |
 | `SILO_WATCHTOWER_URL`, `SILO_WATCHTOWER_TOKEN` | | Docker only: lets **Update now** ask Watchtower to pull the new image (see Updates) |
 | `SILO_SUPERVISED` | | Set to `1` when a service manager (systemd, pm2, your host) restarts Silo after it exits, so updates hand the restart to it |
@@ -233,6 +237,8 @@ The player picks those tracks when a video starts; you can still switch while wa
 | --- | --- |
 | Space / K | Play or pause |
 | ← / → | Back 10 s / forward 30 s |
+| G / H | Subtitles earlier / later |
+| E | Episode list |
 | J / L | Back / forward 10 s |
 | ↑ / ↓ | Volume |
 | 0–9 | Jump to 0%–90% |
@@ -275,7 +281,9 @@ Silo checks GitHub for a new release twice a day. When one is out, admins see **
 
 ## Backups
 
-Everything Silo knows (users, libraries, watch progress, playlists) lives in one SQLite file, `/config/silo.db`. **Dashboard → Settings → Backup** downloads a consistent copy while the server keeps running. To restore, stop the stack, put the file back as `/config/silo.db`, and start it again. Artwork and thumbnails are rebuilt on their own, so the database is all you need to keep.
+Everything Silo knows (users, libraries, watch progress, playlists) lives in one SQLite file, `/config/silo.db`. Silo copies it to `/config/backups` once a day (keeping the last 7) and again right before every update from the Dashboard. **Dashboard → Settings → Backups** lists them, with **Back up now** and a download button. They sit on the same drive as Silo, so keep a downloaded copy somewhere else too.
+
+To restore, stop Silo, delete `silo.db`, `silo.db-wal` and `silo.db-shm` from the config folder, put the backup there renamed to `silo.db`, and start it again. Artwork and thumbnails are rebuilt on their own.
 
 ## Using it on a phone
 

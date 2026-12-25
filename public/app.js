@@ -54,16 +54,17 @@ function subtitleFor(item) {
 
 const QUICK = new Set(['movie', 'episode', 'series', 'season', 'album', 'track']);
 
-export function card(item, { removable = false } = {}) {
+export function card(item, { removable = false, wide = false } = {}) {
   const rm = removable ? `<button class="qremove" data-unresume="${item.id}" title="Remove from Continue watching" aria-label="Remove">✕</button>` : '';
   const qp = QUICK.has(item.type) ? `<button class="qplay" data-qplay="${item.id}" data-qtype="${item.type}" title="Play" aria-label="Play ${esc(item.title)}">▶</button>` : '';
   const pct = item.duration && item.position ? Math.min(100, (item.position / item.duration) * 100) : 0;
   const badge = item.played ? '<span class="seen">✓</span>'
     : item.unplayed && item.type !== 'artist' && item.type !== 'album' ? `<span class="count">${item.unplayed}</span>` : '';
-  return `<a class="card ${shape(item)}" href="#/item/${item.id}">
-    <div class="art">${art(item, item.type === 'episode' ? 480 : 320)}${badge}${qp}${rm}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>
+  const land = wide && item.type === 'movie'; // movies on a landscape row use their backdrop, so they line up with episodes
+  return `<a class="card ${land ? 'landscape' : shape(item)}" href="#/item/${item.id}">
+    <div class="art">${art(item, land || item.type === 'episode' ? 480 : 320, land && item.hasBackdrop ? 'backdrop' : 'poster')}${badge}${qp}${rm}${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>
     <div class="t" title="${esc(item.title)}">${esc(item.title)}</div>
-    <div class="s">${item.note ? esc(item.note) : subtitleFor(item) || '&nbsp;'}</div>
+    <div class="s">${item.note ? esc(item.note) : [subtitleFor(item), removable && pct && item.duration - item.position >= 60 ? `${fmtRuntime(item.duration - item.position)} left` : ''].filter(Boolean).join(' · ') || '&nbsp;'}</div>
   </a>`;
 }
 
@@ -224,14 +225,15 @@ function runSpotlight() {
   start();
 }
 
-async function homeView() {
+async function homeView(live) {
   const data = await api('/api/home');
+  if (!live()) return;
   const parts = [spotlight(data.spotlight)];
   if (!state.libraries.length) {
     parts.push(`<h1>Welcome to Silo</h1><div class="empty">No libraries yet.${state.me.isAdmin
       ? '<br><a class="btn primary" href="#/admin">Add a library</a>' : ' Ask your server admin to add one.'}</div>`);
   }
-  parts.push(shelf('Continue watching', data.resume, '#/history', true, { removable: true }));
+  parts.push(shelf('Continue watching', data.resume, '#/history', true, { removable: true, wide: true }));
   parts.push(shelf('Next up', data.nextUp, null, true));
   parts.push(shelf('Favorites', data.favorites, '#/favorites', false));
   for (const l of data.latest) {
@@ -248,11 +250,17 @@ const LIB_TABS = {
 };
 
 let libObserver = null;
-async function libraryView(id, params) {
+const remembered = (k) => { try { return localStorage.getItem(`silo.${k}`); } catch { return null; } };
+const remember = (k, v) => { try { localStorage.setItem(`silo.${k}`, v); } catch { /* private window */ } };
+async function libraryView(id, params, live) {
   const lib = state.libraries.find((l) => l.id === Number(id)) || (await loadLibraries(), state.libraries.find((l) => l.id === Number(id)));
   if (!lib) { view().innerHTML = '<div class="empty">Library not found.</div>'; return; }
   let tabs = LIB_TABS[lib.type];
-  const collections = lib.type === 'movies' ? await api(`/api/libraries/${lib.id}/collections`).catch(() => []) : [];
+  const [collections, genres] = await Promise.all([
+    lib.type === 'movies' ? api(`/api/libraries/${lib.id}/collections`).catch(() => []) : [],
+    api(`/api/libraries/${lib.id}/genres`).catch(() => []),
+  ]);
+  if (!live()) return;
   if (collections.length) tabs = [...tabs, ['collection', 'Collections']];
   const type = params.get('type') || tabs[0][0];
   const collection = params.get('collection') || '';
@@ -263,15 +271,16 @@ async function libraryView(id, params) {
         <div class="t" title="${esc(c.name)}">${esc(c.name)}</div><div class="s">${c.yearFrom && c.yearTo && c.yearFrom !== c.yearTo ? `${c.yearFrom}–${c.yearTo}` : c.yearFrom || '&nbsp;'}</div></a>`).join('')}</div>`;
     return;
   }
-  const sort = params.get('sort') || 'title';
+  // The last order picked in this library, unless the link asks for one.
+  const sort = params.get('sort') || (collection ? 'oldest' : remembered(`sort.${lib.id}`)) || 'title';
   const genre = params.get('genre') || '';
   const watched = params.get('watched') || '';
   const filter = params.get('q') || '';
   const base = () => Object.fromEntries(Object.entries({ type, sort, q: filter, genre, watched, collection }).filter(([, v]) => v));
   const qs = (o) => '?' + new URLSearchParams({ ...base(), ...o });
-  const genres = await api(`/api/libraries/${lib.id}/genres`).catch(() => []);
   const canWatch = lib.type !== 'music';
-  view().innerHTML = `<div class="row"><h1>${collection ? `<a href="#/library/${lib.id}?type=collection" class="muted" title="All collections">‹</a> ${esc(collection)}` : esc(lib.name)}</h1><span class="spacer"></span>
+  view().innerHTML = `<div class="row"><h1>${collection ? `<a href="#/library/${lib.id}?type=collection" class="muted" title="All collections">‹</a> ${esc(collection)}` : esc(lib.name)} <span class="lib-count" id="lib-count"></span></h1><span class="spacer"></span>
+      ${canWatch ? '<button class="btn" id="lib-surprise" title="Open something you haven’t watched, picked at random (follows the genre filter)">🎲 Surprise me</button>' : ''}
       <input type="search" id="lib-filter" placeholder="Filter" value="${esc(filter)}" style="width:180px">
       ${genres.length ? `<select id="lib-genre"><option value="">All genres</option>${genres.map((g) => `<option value="${esc(g.name)}" ${g.name === genre ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>` : ''}
       ${`<select id="lib-watched">${[['', 'Any status'], ...(canWatch ? [['unwatched', 'Unwatched'], ['watched', 'Watched']] : []), ['favorites', '♥ Favorites']].map(([v, l]) => `<option value="${v}" ${v === watched ? 'selected' : ''}>${l}</option>`).join('')}</select>`}
@@ -279,7 +288,15 @@ async function libraryView(id, params) {
         .map(([v, l]) => `<option value="${v}" ${v === sort ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     ${tabs.length > 1 && !collection ? `<div class="tabs">${tabs.map(([t, l]) => `<a href="#/library/${lib.id}${t === 'collection' ? '?type=collection' : qs({ type: t })}" class="${t === type ? 'active' : ''}">${l}</a>`).join('')}</div>` : '<div style="height:14px"></div>'}
     <div class="grid" id="lib-grid"></div><div id="lib-more" style="text-align:center;margin-top:24px"></div>`;
-  $('#lib-sort').onchange = (e) => { location.hash = `#/library/${lib.id}${qs({ sort: e.target.value })}`; };
+  if ($('#lib-surprise')) $('#lib-surprise').onclick = async () => {
+    const p = new URLSearchParams({ type, sort: 'random', limit: 1, watched: 'unwatched', ...(genre ? { genre } : {}), ...(collection ? { collection } : {}) });
+    try {
+      const { items } = await api(`/api/libraries/${lib.id}/items?${p}`);
+      if (items.length) location.hash = `#/item/${items[0].id}`;
+      else toast(genre ? `You’ve watched everything in ${genre}` : 'You’ve watched everything here');
+    } catch (e) { toast(e.message, true); }
+  };
+  $('#lib-sort').onchange = (e) => { remember(`sort.${lib.id}`, e.target.value); location.hash = `#/library/${lib.id}${qs({ sort: e.target.value })}`; };
   if ($('#lib-genre')) $('#lib-genre').onchange = (e) => { const o = base(); delete o.genre; if (e.target.value) o.genre = e.target.value; location.hash = `#/library/${lib.id}?${new URLSearchParams(o)}`; };
   if ($('#lib-watched')) $('#lib-watched').onchange = (e) => { const o = base(); delete o.watched; if (e.target.value) o.watched = e.target.value; location.hash = `#/library/${lib.id}?${new URLSearchParams(o)}`; };
   let ft;
@@ -289,37 +306,45 @@ async function libraryView(id, params) {
       const p = new URLSearchParams({ ...base() });
       p.delete('q');
       if (e.target.value) p.set('q', e.target.value);
-      history.replaceState(null, '', `#/library/${lib.id}?${p}`);
-      load(0, true);
+      history.replaceState(history.state, '', `#/library/${lib.id}?${p}`);
+      lastHash = location.hash;
+      load(0, true).catch((err) => toast(err.message, true));
     }, 250);
   };
   let offset = 0;
-  const load = async (off, reset) => {
+  let seq = 0;
+  const load = async (off, reset, limit = 120) => {
+    const mine = ++seq;
     const f = $('#lib-filter').value;
-    const p = new URLSearchParams({ ...base(), offset: off, limit: 120 });
+    const p = new URLSearchParams({ ...base(), offset: off, limit });
     p.delete('q');
     if (watched === 'favorites') { p.delete('watched'); p.set('favorites', '1'); }
     if (f) p.set('q', f);
-    const data = await api(`/api/libraries/${lib.id}/items?${p}`);
+    let data;
+    try { data = await api(`/api/libraries/${lib.id}/items?${p}`); } finally { if (mine === seq) loading = false; }
     const grid = $('#lib-grid');
-    if (!grid) return;
+    // A newer filter or page was asked for meanwhile, or the person moved on.
+    if (!grid || mine !== seq || !live()) return;
+    $('#lib-count').textContent = data.total ? data.total.toLocaleString() : '';
     if (reset) grid.innerHTML = '';
     grid.insertAdjacentHTML('beforeend', data.items.map(card).join(''));
     offset = off + data.items.length;
-    if (!data.total) grid.outerHTML = `<div class="empty" id="lib-grid">${f ? 'No matches.' : watched === 'favorites' ? 'No favorites here yet. Use the ♡ button on anything you love.' : 'This library is empty. If you just added it, the scan may still be running.'}</div>`;
+    grid.className = data.total ? 'grid' : 'empty';
+    if (!data.total) grid.innerHTML = `${f ? 'No matches.' : watched === 'favorites' ? 'No favorites here yet. Use the ♡ button on anything you love.' : watched || genre ? 'Nothing matches these filters.' : 'This library is empty. If you just added it, the scan may still be running.'}`;
     $('#lib-more').innerHTML = offset < data.total ? '<button class="btn">Load more</button>' : '';
     const b = $('#lib-more button');
-    if (b) b.onclick = () => load(offset);
-    loading = false;
+    if (b) b.onclick = () => load(offset).catch((err) => toast(err.message, true));
+    state.loaded = offset;
   };
   // Endless scrolling: fetch the next page as the bottom of the grid comes into view.
   let loading = false;
   libObserver?.disconnect();
   libObserver = new IntersectionObserver((entries) => {
-    if (entries.some((e) => e.isIntersecting) && !loading && $('#lib-more button')) { loading = true; load(offset); }
+    if (entries.some((e) => e.isIntersecting) && !loading && $('#lib-more button')) { loading = true; load(offset).catch(() => {}); }
   }, { rootMargin: '800px' });
   libObserver.observe($('#lib-more'));
-  await load(0, true);
+  // Coming back to this page: load as many as before, so the scroll position still exists.
+  await load(0, true, Math.min(1000, Math.max(120, state.restore?.loaded || 0)));
 }
 
 function heroMeta(item) {
@@ -329,7 +354,8 @@ function heroMeta(item) {
   if (item.rating) bits.push(`★ ${item.rating.toFixed(1)}`);
   if (item.height) bits.push(item.height >= 2000 ? '4K' : item.height >= 1000 ? '1080p' : item.height >= 700 ? '720p' : 'SD');
   if (item.played) bits.push('<span style="color:var(--ok)">✓ Watched</span>');
-  const genres = (item.genres || '').split(/[,;/]\s*/).filter(Boolean).slice(0, 4).map((g) => `<span class="chip">${esc(g)}</span>`).join('');
+  const genres = (item.genres || '').split(/[,;/]\s*/).filter(Boolean).slice(0, 4).map((g) => (['movie', 'series'].includes(item.type) && item.library
+    ? `<a class="chip" href="#/library/${item.library.id}?genre=${encodeURIComponent(g.trim())}" title="More ${esc(g)}">${esc(g)}</a>` : `<span class="chip">${esc(g)}</span>`)).join('');
   return `<div class="meta">${bits.map((b) => `<span>${b}</span>`).join('<span class="muted">·</span>')}${genres}</div>`;
 }
 
@@ -361,8 +387,9 @@ function episodesHtml(eps) {
         <div class="act"><button class="btn sm" data-play="${e.id}">▶ Play</button></div></div>`).join('')}</div>`;
 }
 
-async function itemView(id) {
+async function itemView(id, live) {
   const item = await api(`/api/items/${id}`);
+  if (!live()) return;
   const isVideo = item.type === 'movie' || item.type === 'episode';
   const sq = ['album', 'artist', 'track'].includes(item.type);
   const actions = [];
@@ -416,6 +443,7 @@ async function itemView(id) {
     body = `<h2>Next episode</h2><div class="shelf wide">${card({ ...item.next, seriesTitle: item.seriesTitle })}</div>`;
   }
 
+  if (!live()) return;
   const sub = item.type === 'episode' ? `<div class="muted">S${item.parentIndex}E${item.index}${item.seriesTitle ? ` · <a href="#/item/${item.ancestors[0].id}">${esc(item.seriesTitle)}</a>` : ''}</div>`
     : item.type === 'album' ? `<div class="muted">${item.ancestors[0] ? `<a href="#/item/${item.ancestors[0].id}">${esc(item.artist || item.ancestors[0].title)}</a>` : esc(item.artist || '')}${item.childCount ? ` · ${item.childCount} tracks` : ''}</div>` : '';
   const useBackdrop = item.hasBackdrop && !sq;
@@ -425,7 +453,11 @@ async function itemView(id) {
       <div class="info">${crumbs(item)}<h1>${esc(item.title)}</h1>${sub}${heroMeta(item)}
         ${item.overview ? `<p class="overview">${esc(item.overview)}</p>` : ''}
         ${item.people?.length ? `<p class="cast muted small">Starring ${item.people.slice(0, 8).map((n) => `<a href="#/search?q=${encodeURIComponent(n)}">${esc(n)}</a>`).join(', ')}</p>` : ''}
-        <div class="row">${actions.join('')}</div>${techInfo(item)}</div></section>${body}`;
+        <div class="row">${actions.join('')}</div>${techInfo(item)}</div></section>${body}<div id="similar"></div>`;
+  if (item.type === 'movie' || item.type === 'series') {
+    // Loaded after the page itself, so it never slows it down.
+    api(`/api/items/${item.id}/similar`).then(({ items }) => { const box = $('#similar'); if (box && live()) box.innerHTML = shelf('More like this', items); }).catch(() => {});
+  }
 
   view().onclick = async (e) => {
     const playBtn = e.target.closest('[data-play]');
@@ -619,11 +651,12 @@ async function playItem(id) {
   openVideo(item, { start: item.played ? 0 : item.position || 0 });
 }
 
-async function searchView(params) {
+async function searchView(params, live) {
   const term = params.get('q') || '';
-  $('#search-input').value = term;
+  if (document.activeElement !== $('#search-input')) $('#search-input').value = term;
   if (!term) { view().innerHTML = '<div class="empty">Type to search.</div>'; return; }
   const { results } = await api(`/api/search?q=${encodeURIComponent(term)}`);
+  if (!live()) return; // a newer search is on its way
   const groups = [['Movies', 'movie'], ['Shows', 'series'], ['Episodes', 'episode'], ['Artists', 'artist'], ['Albums', 'album'], ['Songs', 'track']];
   const byTitle = results.filter((r) => !r.matched || r.matched === 'title');
   const other = results.filter((r) => r.matched && r.matched !== 'title');
@@ -658,6 +691,7 @@ async function accountView() {
     <label class="field">Preferred audio language<select name="audioLanguage">${langOpts(prefs.audioLanguage, 'The file’s default track')}</select></label>
     <label class="field">Subtitle language<select name="subtitleLanguage">${langOpts(prefs.subtitleLanguage, `Same as audio language${prefs.homeLanguage ? ` (or ${esc(LANGUAGES.find(([c]) => c === prefs.homeLanguage)?.[1] || prefs.homeLanguage)})` : ''}`)}</select></label>
     <label class="field">Show subtitles<select name="subtitleMode">${modes.map(([v, l]) => `<option value="${v}" ${v === (prefs.subtitleMode || 'auto') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label class="check" style="margin-bottom:12px"><input type="checkbox" name="autoplayNext" ${prefs.autoplayNext === false ? '' : 'checked'}> Play the next episode automatically</label>
     <p class="muted small" style="margin-top:0">The player picks these tracks when a video starts. You can still change them while watching.</p>
     <button class="btn primary">Save</button></form></div>
   <div class="panel" style="max-width:420px;margin-bottom:18px">
@@ -689,7 +723,7 @@ async function accountView() {
   $('#prefs-form').onsubmit = async (e) => {
     e.preventDefault();
     try {
-      state.me.prefs = await api('/api/me/prefs', { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) });
+      state.me.prefs = await api('/api/me/prefs', { method: 'PUT', body: { ...Object.fromEntries(new FormData(e.target)), autoplayNext: e.target.autoplayNext.checked } });
       toast('Playback preferences saved');
     } catch (err) { toast(err.message, true); }
   };
@@ -726,8 +760,27 @@ function linkView(params) {
 // ---------- router ----------
 
 let routeToken = 0;
+let lastHash = null;
+
+// Where each page in the back/forward history was scrolled to. Going back returns there; a new page starts at the top.
+history.scrollRestoration = 'manual';
+const places = new Map(); // history entry number -> { y, loaded }
+let entry = null;
+let entries = Date.now(); // numbers from before a reload never match
+function trackPlace() {
+  if (entry !== null) places.set(entry, { y: window.scrollY, loaded: state.loaded });
+  const known = history.state?.n;
+  if (known === undefined) { entry = ++entries; history.replaceState({ n: entry }, ''); } else entry = known;
+  state.loaded = 0;
+  state.restore = known === undefined ? null : places.get(known) || null;
+}
+
 async function router() {
   const token = ++routeToken;
+  const live = () => token === routeToken;
+  const again = lastHash === location.hash; // refreshing the page we're on (after playing, editing, marking watched)
+  lastHash = location.hash;
+  trackPlace();
   document.body.classList.remove('nav-open');
   const hash = location.hash.slice(1) || '/';
   const [pathPart, queryPart] = hash.split('?');
@@ -765,14 +818,17 @@ async function router() {
   setShell(true);
   renderNav();
   view().onclick = null;
-  view().innerHTML = skeleton(!seg.length ? 'home' : seg[0] === 'item' ? 'item' : 'grid');
-  window.scrollTo(0, 0);
+  if (!again) {
+    view().innerHTML = skeleton(!seg.length ? 'home' : seg[0] === 'item' ? 'item' : 'grid');
+    window.scrollTo(0, 0);
+  }
+  const restore = state.restore;
   if (seg[0] !== 'search') $('#search-input').value = '';
   try {
-    if (!seg.length) await homeView();
-    else if (seg[0] === 'library') await libraryView(seg[1], params);
-    else if (seg[0] === 'item') await itemView(seg[1]);
-    else if (seg[0] === 'search') await searchView(params);
+    if (!seg.length) await homeView(live);
+    else if (seg[0] === 'library') await libraryView(seg[1], params, live);
+    else if (seg[0] === 'item') await itemView(seg[1], live);
+    else if (seg[0] === 'search') await searchView(params, live);
     else if (seg[0] === 'account') await accountView();
     else if (seg[0] === 'link') linkView(params);
     else if (seg[0] === 'playlists') await playlistsView(view());
@@ -784,11 +840,25 @@ async function router() {
       await adminView(params, { onLibrariesChanged: async () => { await loadLibraries(); renderNav(); } });
     } else view().innerHTML = '<div class="empty">Page not found.</div>';
   } catch (err) {
-    if (token === routeToken) view().innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+    if (live()) view().innerHTML = `<div class="empty">${esc(err.message)}</div>`;
   }
+  if (!live()) return;
+  if (restore) window.scrollTo(0, restore.y);
+  const name = seg.length ? $('#view h1')?.firstChild?.textContent?.trim() : '';
+  const label = seg[0] === 'library' ? params.get('collection') || state.libraries.find((l) => l.id === Number(seg[1]))?.name : name;
+  document.title = label ? `${label} · Silo` : 'Silo';
 }
 
 window.addEventListener('hashchange', router);
+if (matchMedia('(hover: hover)').matches) $('#search-input').placeholder += '  ( / )';
+// "/" jumps to search from anywhere, like on most sites.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || $('#topbar').hidden || !$('#video-layer').hidden) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable || $('.modal-back')) return;
+  e.preventDefault();
+  $('#search-input').focus();
+  $('#search-input').select();
+});
 $('#menu-btn').onclick = () => document.body.classList.toggle('nav-open');
 let st;
 $('#search-input').oninput = (e) => {

@@ -20,6 +20,7 @@ import { config } from './config.js';
 import { trickplayFor } from './trickplay.js';
 import { youtubeState, youtubeDir, channelsOut, addChannel, removeChannel, queueYouTube, trimChannel, clampKeep, recentDownloads, youtubeDisks } from './youtube.js';
 import { diskSpace, isLow } from './disk.js';
+import { listBackups, backupFile, makeBackup, backupState, backupsEnabled, backupKeep, writeCopy } from './backup.js';
 import { currentVersion, updateStatus, checkForUpdate, startInstall } from './updater.js';
 import { cleanRating, ratingLevel, LEVELS } from './ratings.js';
 
@@ -187,13 +188,14 @@ function ancestors(item) {
 
 function childOrder(type) {
   if (type === 'artist') return 'year DESC, sort_title';
+  if (type === 'series') return 'COALESCE(index_number, 1) = 0, sort_title'; // specials after the regular seasons
   return 'sort_title';
 }
 
 /** All playable leaves under an item, in play order. */
 function leaves(item) {
   if (PLAYABLE.has(item.type)) return [item];
-  if (item.type === 'series') return q(`SELECT e.* FROM items s JOIN items e ON e.parent_id = s.id WHERE s.parent_id = ? ORDER BY e.sort_title`).all(item.id);
+  if (item.type === 'series') return q(`SELECT e.* FROM items s JOIN items e ON e.parent_id = s.id WHERE s.parent_id = ? ORDER BY COALESCE(e.parent_index, 1) = 0, e.sort_title`).all(item.id);
   if (item.type === 'artist') return q(`SELECT t.* FROM items a JOIN items t ON t.parent_id = a.id WHERE a.parent_id = ? ORDER BY a.year, a.sort_title, t.sort_title`).all(item.id);
   return q('SELECT * FROM items WHERE parent_id = ? ORDER BY sort_title').all(item.id);
 }
@@ -202,7 +204,7 @@ function nextEpisode(item, user) {
   if (item.type !== 'episode' || (user && !ratingOk(user, item))) return null;
   const season = q('SELECT * FROM items WHERE id = ?').get(item.parent_id);
   return q(`SELECT e.* FROM items s JOIN items e ON e.parent_id = s.id
-            WHERE s.parent_id = ? AND e.sort_title > ? ORDER BY e.sort_title LIMIT 1`).get(season.parent_id, item.sort_title) || null;
+            WHERE s.parent_id = ? AND e.sort_title > ?${item.parent_index === 0 ? ' AND e.parent_index = 0' : ''} ORDER BY e.sort_title LIMIT 1`).get(season.parent_id, item.sort_title) || null;
 }
 
 // ---------- routes ----------
@@ -298,6 +300,7 @@ function prefsOf(userId) {
     subtitleLanguage: typeof p.subtitleLanguage === 'string' ? p.subtitleLanguage : '',
     // Default: subtitles when the audio isn't in your language, forced ones (signs, foreign lines) otherwise.
     subtitleMode: SUB_MODES.includes(p.subtitleMode) ? p.subtitleMode : 'auto',
+    autoplayNext: p.autoplayNext !== false,
     homeLanguage: homeLanguage(),
   };
 }
@@ -314,10 +317,13 @@ route('GET', '/api/me', ({ user }) => {
 
 route('PUT', '/api/me/prefs', ({ user, body }) => {
   const lang = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '').slice(0, 3);
+  // Only what was sent changes: the TV apps don't know every setting.
+  const now = prefsOf(user.id);
   const prefs = {
-    audioLanguage: lang(body.audioLanguage),
-    subtitleLanguage: lang(body.subtitleLanguage),
-    subtitleMode: SUB_MODES.includes(body.subtitleMode) ? body.subtitleMode : 'auto',
+    audioLanguage: body.audioLanguage === undefined ? now.audioLanguage : lang(body.audioLanguage),
+    subtitleLanguage: body.subtitleLanguage === undefined ? now.subtitleLanguage : lang(body.subtitleLanguage),
+    subtitleMode: SUB_MODES.includes(body.subtitleMode) ? body.subtitleMode : now.subtitleMode,
+    autoplayNext: typeof body.autoplayNext === 'boolean' ? body.autoplayNext : now.autoplayNext,
   };
   q('UPDATE users SET prefs = ? WHERE id = ?').run(JSON.stringify(prefs), user.id);
   return prefsOf(user.id);
@@ -648,6 +654,9 @@ const SORTS = {
   random: 'RANDOM()',
 };
 
+/** % and _ are literal characters in what people type, not wildcards. */
+const likeText = (s) => String(s).replace(/[\\%_]/g, (c) => `\\${c}`);
+
 route('GET', '/api/libraries/:id/items', ({ params, url, user }) => {
   const lib = q('SELECT * FROM libraries WHERE id = ?').get(Number(params.id));
   if (!lib || !canSee(user, lib.id)) throw httpError(404, 'Library not found');
@@ -661,8 +670,9 @@ route('GET', '/api/libraries/:id/items', ({ params, url, user }) => {
   const genre = url.searchParams.get('genre');
   const where = ['library_id = ?', 'type = ?'];
   const args = [lib.id, type];
-  if (filter) { where.push('title LIKE ?'); args.push(`%${filter}%`); }
-  if (genre) { where.push('genres LIKE ?'); args.push(`%${genre}%`); }
+  if (filter) { where.push("title LIKE ? ESCAPE '\\'"); args.push(`%${likeText(filter)}%`); }
+  // Whole genres only: "Drama" shouldn't list "Melodrama".
+  if (genre) { where.push(`(',' || REPLACE(REPLACE(REPLACE(genres, ';', ','), '/', ','), ', ', ',') || ',') LIKE ? ESCAPE '\\'`); args.push(`%,${likeText(genre)},%`); }
   const collection = url.searchParams.get('collection');
   if (collection) { where.push('collection = ?'); args.push(collection); }
   if (url.searchParams.get('favorites')) { where.push('EXISTS (SELECT 1 FROM favorites f WHERE f.item_id = items.id AND f.user_id = ?)'); args.push(user.id); }
@@ -685,7 +695,7 @@ route('GET', '/api/libraries/:id/items', ({ params, url, user }) => {
 route('GET', '/api/libraries/:id/genres', ({ params, user }) => {
   if (!canSee(user, params.id)) throw httpError(404, 'Library not found');
   const counts = new Map();
-  for (const r of q("SELECT genres FROM items WHERE library_id = ? AND genres IS NOT NULL AND type IN ('movie','series','album')").all(Number(params.id))) {
+  for (const r of q(`SELECT genres FROM items WHERE library_id = ? AND genres IS NOT NULL AND type IN ('movie','series','album')${ratingSql(user)}`).all(Number(params.id))) {
     for (const g of r.genres.split(/[,;/]\s*/)) {
       const t = g.trim();
       if (t) counts.set(t, (counts.get(t) || 0) + 1);
@@ -697,7 +707,7 @@ route('GET', '/api/libraries/:id/genres', ({ params, user }) => {
 route('GET', '/api/libraries/:id/collections', ({ params, user }) => {
   if (!canSee(user, params.id)) throw httpError(404, 'Library not found');
   return q(`SELECT collection AS name, COUNT(*) AS count, MIN(year) AS yearFrom, MAX(year) AS yearTo,
-              (SELECT i2.id FROM items i2 WHERE i2.library_id = items.library_id AND i2.collection = items.collection ORDER BY i2.year, i2.sort_title LIMIT 1) AS coverId
+              (SELECT i2.id FROM items i2 WHERE i2.library_id = items.library_id AND i2.collection = items.collection${ratingSql(user, 'i2.')} ORDER BY i2.year, i2.sort_title LIMIT 1) AS coverId
             FROM items WHERE library_id = ? AND type = 'movie' AND collection IS NOT NULL${ratingSql(user)}
             GROUP BY collection HAVING COUNT(*) > 1 ORDER BY collection COLLATE NOCASE`).all(Number(params.id)).map((r) => ({ ...r }));
 });
@@ -727,6 +737,36 @@ route('GET', '/api/items/:id', ({ params, user }) => {
     out.nextUp = up ? serialize(up, user) : null;
   }
   return out;
+});
+
+// More like this: titles sharing genres (rare ones count more), cast or a collection. Unwatched ones first among equals.
+const words = (s) => String(s || '').split(/[,;/]\s*/).map((w) => w.trim().toLowerCase()).filter(Boolean);
+route('GET', '/api/items/:id/similar', ({ params, url, user }) => {
+  const item = getItem(params.id, user);
+  if (item.type !== 'movie' && item.type !== 'series') return { items: [] };
+  const limit = Math.min(Math.max(1, Number(url.searchParams.get('limit')) || 16), 40);
+  const rows = q(`SELECT id, genres, people, year, rating, collection,
+                    COALESCE((SELECT p.played FROM progress p WHERE p.item_id = items.id AND p.user_id = ?), 0) AS played
+                  FROM items WHERE type = ?${libSql(user)}`).all(user.id, item.type);
+  const uses = new Map();
+  for (const r of rows) { r.g = new Set(words(r.genres)); for (const g of r.g) uses.set(g, (uses.get(g) || 0) + 1); }
+  const genres = new Set(words(item.genres));
+  const cast = new Set(words(item.people));
+  const scored = [];
+  for (const r of rows) {
+    if (r.id === item.id) continue;
+    let score = 0;
+    for (const g of genres) if (r.g.has(g)) score += 1 + Math.log(rows.length / uses.get(g));
+    if (cast.size) for (const p of words(r.people)) if (cast.has(p)) score += 1.5;
+    if (item.collection && r.collection === item.collection) score += 6;
+    if (!score) continue;
+    if (item.year && r.year) score += Math.max(0, 1 - Math.abs(item.year - r.year) / 20);
+    score += (r.rating || 0) / 20 - (r.played ? 0.75 : 0);
+    scored.push([score, r.id]);
+  }
+  const ids = scored.sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, limit).map((s) => s[1]);
+  const byId = new Map(q('SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(ids)).map((r) => [r.id, r]));
+  return { items: serializeMany(ids.map((id) => byId.get(id)).filter(Boolean), user) };
 });
 
 route('GET', '/api/items/:id/tracks', ({ params, user }) => {
@@ -1155,8 +1195,7 @@ route('GET', '/api/home', ({ user }) => {
 route('GET', '/api/search', ({ url, user }) => {
   const term = String(url.searchParams.get('q') || '').trim();
   if (term.length < 1) return { results: [] };
-  // % and _ are literal characters in a search, not wildcards.
-  const lit = term.replace(/[\\%_]/g, (c) => `\\${c}`);
+  const lit = likeText(term);
   const like = `%${lit}%`;
   const L = (col) => `${col} LIKE ? ESCAPE '\\'`;
   // Titles first; then movies and shows by cast, genre or description (2+ letters), and albums by genre.
@@ -1353,10 +1392,30 @@ route('GET', '/api/backup', ({ req, res }) => {
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
   const file = path.join(dir, `silo-backup-${stamp}.db`);
   fs.rmSync(file, { force: true });
-  db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+  writeCopy(file);
   res.setHeader('Content-Disposition', `attachment; filename="silo-backup-${stamp}.db"`);
   res.on('close', () => fs.rm(file, { force: true }, () => {}));
   sendFile(req, res, file, { type: 'application/x-sqlite3', cache: 'no-store' });
+}, { admin: true });
+
+// Backups kept on the server: daily, before updates, and on demand. See backup.js.
+const backupsOut = () => ({ enabled: backupsEnabled(), keep: backupKeep(), error: backupState.error, backups: listBackups() });
+route('GET', '/api/backups', backupsOut, { admin: true });
+route('POST', '/api/backups', () => {
+  try { makeBackup('manual'); } catch (e) { throw httpError(507, e.message); }
+  return backupsOut();
+}, { admin: true });
+route('GET', '/api/backups/:name', ({ params, req, res }) => {
+  const file = backupFile(params.name);
+  if (!file) throw httpError(404, 'Backup not found');
+  res.setHeader('Content-Disposition', `attachment; filename="${params.name}"`);
+  sendFile(req, res, file, { type: 'application/x-sqlite3', cache: 'no-store' });
+}, { admin: true });
+route('DELETE', '/api/backups/:name', ({ params }) => {
+  const file = backupFile(params.name);
+  if (!file) throw httpError(404, 'Backup not found');
+  fs.rmSync(file, { force: true });
+  return backupsOut();
 }, { admin: true });
 
 route('GET', '/api/fs/roots', () => {

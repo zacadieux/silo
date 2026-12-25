@@ -265,7 +265,7 @@ test('picture subtitles, language preferences, favorites and lyrics', { skip: !h
 
   // Language preferences are stored per user and validated.
   const prefs = (await call('/api/me/prefs', { method: 'PUT', body: { audioLanguage: 'ENG', subtitleMode: 'bogus' } })).data;
-  assert.deepEqual(prefs, { audioLanguage: 'eng', subtitleLanguage: '', subtitleMode: 'auto', homeLanguage: 'eng' });
+  assert.deepEqual(prefs, { audioLanguage: 'eng', subtitleLanguage: '', subtitleMode: 'auto', autoplayNext: true, homeLanguage: 'eng' });
   assert.equal((await call('/api/me')).data.prefs.audioLanguage, 'eng');
 
   // Favorites: toggle, flag on items, home shelf, library filter.

@@ -263,12 +263,20 @@ function createMusic() {
       audio.play().catch(() => {});
     }
   });
-  if ('mediaSession' in navigator) {
-    navigator.mediaSession.setActionHandler('play', () => audio.play());
-    navigator.mediaSession.setActionHandler('pause', () => audio.pause());
-    navigator.mediaSession.setActionHandler('nexttrack', () => next(true));
-    navigator.mediaSession.setActionHandler('previoustrack', () => prev());
+  /** Media keys go to the music player; the video player borrows them while a video is open. */
+  function bindMediaKeys() {
+    if (!('mediaSession' in navigator)) return;
+    const on = (name, fn) => { try { navigator.mediaSession.setActionHandler(name, fn); } catch { /* not supported here */ } };
+    on('play', () => { if (cur()) audio.play(); });
+    on('pause', () => audio.pause());
+    on('nexttrack', () => next(true));
+    on('previoustrack', () => prev());
+    on('seekbackward', null);
+    on('seekforward', null);
+    const t = cur();
+    navigator.mediaSession.metadata = t ? new MediaMetadata({ title: t.title, artist: t.artist || '', album: t.album || '', artwork: [{ src: img(t.id, 512), sizes: '512x512', type: 'image/jpeg' }] }) : null;
   }
+  bindMediaKeys();
 
   return {
     play(tracks, index = 0) { st.queue = [...tracks]; loadTrack(index); },
@@ -280,6 +288,7 @@ function createMusic() {
     pause() { audio.pause(); },
     stop,
     highlight,
+    bindMediaKeys,
   };
 }
 

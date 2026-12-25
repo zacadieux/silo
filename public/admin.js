@@ -304,8 +304,36 @@ async function followInstall(target, refresh) {
   toast('Silo is taking a while to come back. Reload the page in a minute.', true);
 }
 
+const BACKUP_KIND = { daily: 'Daily', update: 'Before an update', manual: 'Made by hand' };
+function backupsPanel(b, size) {
+  const last = b.backups[0];
+  return `<div class="row" style="justify-content:space-between"><h3 style="margin:0">Backups</h3><button class="btn sm" data-bk="now">Back up now</button></div>
+    <p class="muted small">Users, libraries, watch history and playlists. Your media files aren't included. ${b.enabled ? `Silo makes one every day and keeps the last ${b.keep}, plus one before each update.` : 'Daily backups are off (<code>SILO_BACKUP=0</code>).'}
+      They're on the same drive as Silo, so download one now and then to keep somewhere else.</p>
+    ${b.error ? `<p class="small" style="color:var(--danger)">The last daily backup failed: ${esc(b.error)}</p>` : ''}
+    ${last ? `<table class="list"><tbody>${b.backups.map((x) => `<tr><td>${esc(new Date(x.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }))}</td><td class="muted">${BACKUP_KIND[x.kind]}</td><td class="muted">${size(x.size)}</td>
+      <td style="text-align:right;white-space:nowrap"><a class="btn sm" href="/api/backups/${encodeURIComponent(x.name)}" download title="Download">⤓</a> <button class="btn sm ghost danger" data-bk="delete" data-name="${esc(x.name)}" title="Delete this backup" aria-label="Delete">✕</button></td></tr>`).join('')}</tbody></table>`
+    : '<p class="small">No backups yet. The first daily one is made a few minutes after Silo starts.</p>'}
+    <details style="margin-top:12px"><summary class="small" style="cursor:pointer">How to restore</summary><p class="muted small" style="margin-bottom:0">Stop Silo. In its config folder, delete <code>silo.db</code>, <code>silo.db-wal</code> and <code>silo.db-shm</code>, put the backup there renamed to <code>silo.db</code>, and start Silo again. Backups are in the <code>backups</code> folder next to it.</p></details>`;
+}
+function wireBackups(size) {
+  const box = $('#backups');
+  box.onclick = async (e) => {
+    const btn = e.target.closest('[data-bk]');
+    if (!btn) return;
+    const { bk, name } = btn.dataset;
+    if (bk === 'delete' && !confirm('Delete this backup?')) return;
+    btn.disabled = true;
+    try {
+      const out = bk === 'now' ? await api('/api/backups', { method: 'POST' }) : await api(`/api/backups/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      box.innerHTML = backupsPanel(out, size);
+      toast(bk === 'now' ? 'Backup made' : 'Backup deleted');
+    } catch (err) { btn.disabled = false; toast(err.message, true); }
+  };
+}
+
 async function settingsTab(el) {
-  const [s, sys, cache, upd] = await Promise.all([api('/api/settings'), api('/api/system'), api('/api/cache'), api('/api/update')]);
+  const [s, sys, cache, upd, bk] = await Promise.all([api('/api/settings'), api('/api/system'), api('/api/cache'), api('/api/update'), api('/api/backups')]);
   const mb = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b >= 1048576 ? `${Math.round(b / 1048576)} MB` : `${Math.max(0, Math.round(b / 1024))} KB`);
   el.innerHTML = `${updatesPanel(upd)}<div class="panel" style="max-width:640px;margin-bottom:18px"><form id="tmdb">
       <h3 style="margin-top:0">Online metadata (optional)</h3>
@@ -317,9 +345,7 @@ async function settingsTab(el) {
       <h3 style="margin-top:0">Household language</h3>
       <p class="muted small">The language everyone here speaks. When a video's audio is in another language, Silo turns on subtitles in this one (unless a profile chose otherwise under Account › Playback).</p>
       <div class="row"><select name="language">${LANGUAGES.map(([c, n]) => `<option value="${c}" ${c === s.language ? 'selected' : ''}>${n}</option>`).join('')}</select><button class="btn primary">Save</button></div></form></div>
-    <div class="panel" style="max-width:640px;margin-bottom:18px"><h3 style="margin-top:0">Backup</h3>
-      <p class="muted small">Downloads Silo's database: users, libraries, watch history and playlists. Your media files aren't included (they stay on your drives). To restore, stop Silo, delete <code>silo.db</code>, <code>silo.db-wal</code> and <code>silo.db-shm</code> from the config folder, put the backup there renamed to <code>silo.db</code>, and start Silo again.</p>
-      <a class="btn" href="/api/backup" download>⤓ Download backup</a></div>
+    <div class="panel" style="max-width:640px;margin-bottom:18px" id="backups">${backupsPanel(bk, mb)}</div>
     <div class="panel" style="max-width:640px;margin-bottom:18px"><h3 style="margin-top:0">Storage</h3>
       <p class="muted small">Thumbnails, seek previews and converted subtitles are made on demand and kept in the config folder. When they pass ${mb(cache.limit)} (<code>SILO_CACHE_MAX_MB</code>), the least recently used are removed. Clearing is always safe; they're rebuilt when needed.</p>
       <div class="meter"><i style="width:${Math.min(100, (cache.total / cache.limit) * 100).toFixed(1)}%"></i></div>
@@ -337,6 +363,7 @@ async function settingsTab(el) {
         <tr><td class="muted">Items</td><td>${esc(Object.entries(sys.items).map(([k, v]) => `${v} ${k}`).join(', ') || 'none')}</td></tr>
       </tbody></table></div>`;
   wireUpdates(el, () => settingsTab(el));
+  wireBackups(mb);
   $('#lang').onsubmit = async (e) => {
     e.preventDefault();
     try { await api('/api/settings', { method: 'PUT', body: { language: e.target.language.value } }); toast('Saved'); } catch (err) { toast(err.message, true); }
