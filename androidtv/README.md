@@ -10,15 +10,17 @@ An Android TV / Google TV app for Silo, written in Kotlin with Compose for TV an
 - *More like this* and genre buttons on details pages, *Surprise me* in libraries, and the order you last picked in each one
 - Music: play an album or a song with cover art
 
-## Installing a test build
+## Installing and updating
 
-Every push to main that changes `androidtv/` (or *Run workflow* on the Actions page) builds an APK and publishes it as the **androidtv-latest** pre-release:
+Every push to main that changes `androidtv/` (or *Run workflow* on the Actions page) builds an APK, tries it on an Android TV emulator and publishes it as the **androidtv-latest** pre-release:
 
 `https://github.com/zacadieux/silo/releases/download/androidtv-latest/silo-googletv.apk`
 
-On the TV: install **Downloader** (by AFTVnews) from the Play Store, allow it to install apps when asked (Settings > Apps > Security & restrictions > Unknown sources on older models), and enter the link above. Or with a computer: turn on Developer options and Network debugging on the TV, then `adb connect <tv-ip>` and `adb install -r silo-googletv.apk`.
+**The first time**, on the TV: install **Downloader** (by AFTVnews) from the Play Store, allow it to install apps when asked, and enter the link above. Or with a computer: turn on Developer options and Network debugging on the TV, then `adb connect <tv-ip>` and `adb install -r silo-googletv.apk`.
 
-Until a release key is set up (below), each build is signed with a throwaway key, so Android refuses to install a new build over an old one: uninstall the old one first.
+**After that the app updates itself.** It looks for a newer build when Home opens. *Update* appears in the menu, and Settings › *Update now* downloads and installs it. The first time, Android asks you to allow Silo to install apps. The app reads `version.json` next to the APK, checks the download's SHA-256, and Android only installs it when it has the same signing key.
+
+Put what's new for people in `whatsnew.txt` before pushing; the app shows it.
 
 ## Release key
 

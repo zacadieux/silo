@@ -50,8 +50,25 @@ jobs:
             [ $attempt = 3 ] && exit 1
             sleep 60
           done
+          mkdir -p "$RUNNER_TEMP/out"
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/silo-googletv.apk"
+          cp "$RUNNER_TEMP/silo-googletv.apk" "$RUNNER_TEMP/out/"
+          # What the app's own updater reads.
+          jq -n --argjson code "$SILO_VERSION_CODE" --arg name "$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)" \
+            --argjson size "$(stat -c %s "$RUNNER_TEMP/silo-googletv.apk")" --arg sha "$(sha256sum "$RUNNER_TEMP/silo-googletv.apk" | cut -d' ' -f1)" \
+            --rawfile notes whatsnew.txt '{versionCode: $code, versionName: $name, size: $size, sha256: $sha, notes: ($notes | rtrimstr("\n"))}' | tee "$RUNNER_TEMP/out/version.json"
           echo "::notice title=APK::$(du -h "$RUNNER_TEMP/silo-googletv.apk" | cut -f1) built from ${GITHUB_SHA::7}"
+
+      # The same app as version 1, looking for updates on the emulator's host: the test updates it to the real build.
+      - name: Old version for the update test
+        env:
+          SILO_VERSION_CODE: 1
+          SILO_UPDATE_URL: http://10.0.2.2:8198/version.json
+          SILO_KEYSTORE_PASSWORD: ${{ secrets.SILO_KEYSTORE_PASSWORD }}
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon assembleRelease 2>&1 | tee -a "$RUNNER_TEMP/build.log"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/silo-old.apk"
 
       # Compiler errors as one annotation, readable on the run page without downloading logs.
       - name: Report errors
@@ -64,7 +81,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: silo-googletv
-          path: ${{ runner.temp }}/silo-googletv.apk
+          path: ${{ runner.temp }}/out/
 
       - name: Which key signed it
         run: |
@@ -75,19 +92,6 @@ jobs:
           else
             echo "::notice title=Release key::Signed with your permanent key, SHA-256 $sha"
           fi
-
-      # A stable download link for installing on a TV with the Downloader app. Only from main, whether pushed or
-      # started with "Run workflow", so work on other branches never replaces it.
-      - name: Publish test build
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag=androidtv-latest
-          gh release delete "$tag" --yes --cleanup-tag || true
-          gh release create "$tag" "$RUNNER_TEMP/silo-googletv.apk" --prerelease --target "$GITHUB_SHA" \
-            --title "Silo for Google TV (test build)" \
-            --notes "Built from ${GITHUB_REF_NAME} at ${GITHUB_SHA::7}. Install with the Downloader app: https://github.com/${GITHUB_REPOSITORY}/releases/download/$tag/silo-googletv.apk"
 
   # Installs the APK on an Android TV emulator, signs in to a local Silo server with demo media, browses and plays.
   # Screenshots and on-screen text are published as the "androidtv-e2e" pre-release.
@@ -141,3 +145,35 @@ jobs:
           gh release delete androidtv-e2e --yes --cleanup-tag || true
           gh release create androidtv-e2e /tmp/e2e.tgz --prerelease --target "$GITHUB_SHA" \
             --title "Google TV app: emulator test run" --notes "Screenshots and on-screen text from the emulator test of ${GITHUB_SHA::7}."
+
+  # A stable download link, for the Downloader app and for the app's own updates. Only from main, whether pushed or
+  # started with "Run workflow", and only after the emulator could sign in and play: a broken app couldn't update itself.
+  publish:
+    needs: [build, e2e]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: androidtv-publish
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: silo-googletv
+          path: out
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=androidtv-latest
+          code=$(jq .versionCode out/version.json)
+          live=$(gh release download "$tag" -p version.json -O - 2>/dev/null | jq .versionCode 2>/dev/null || true)
+          if [ "${live:-0}" -gt "$code" ]; then echo "::notice::Build $live is already published; $code is older."; exit 0; fi
+          notes="Silo $(jq -r .versionName out/version.json) for Google TV, built from ${GITHUB_SHA::7}. $(jq -r .notes out/version.json)
+
+          The app updates itself (Settings). To install it the first time, use the Downloader app: https://github.com/${GITHUB_REPOSITORY}/releases/download/$tag/silo-googletv.apk"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+            gh release upload "$tag" out/silo-googletv.apk out/version.json --clobber
+            gh release edit "$tag" --prerelease --title "Silo for Google TV" --notes "$notes"
+          else
+            gh release create "$tag" out/silo-googletv.apk out/version.json --prerelease --target "$GITHUB_SHA" --title "Silo for Google TV" --notes "$notes"
+          fi

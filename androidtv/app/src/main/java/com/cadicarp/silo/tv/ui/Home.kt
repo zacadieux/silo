@@ -40,6 +40,7 @@ import com.cadicarp.silo.tv.data.ApiError
 import com.cadicarp.silo.tv.data.Home
 import com.cadicarp.silo.tv.data.Item
 import com.cadicarp.silo.tv.data.Library
+import com.cadicarp.silo.tv.data.Updater
 import com.cadicarp.silo.tv.data.WatchNext
 import com.cadicarp.silo.tv.play
 
@@ -68,6 +69,7 @@ fun NavBar(nav: Nav, libraries: List<Library>, current: String, firstFocus: Focu
             }
             item { SiloButton("Search", { nav.go(Screen.Search) }, primary = current == "search") }
             item { SiloButton("Settings", { nav.go(Screen.Settings) }, primary = current == "settings") }
+            if (Updater.available != null && current != "settings") item { SiloButton("⬆  Update", { nav.go(Screen.Settings) }) }
         }
     }
 }
@@ -88,6 +90,7 @@ fun HomeScreen(nav: Nav) {
     var focusedOnce by rememberSaveable { mutableStateOf(false) }
 
     OnResume {
+        Updater.check()
         try {
             LibraryCache.load()
             val h = App.api.get<Home>("/api/home")
