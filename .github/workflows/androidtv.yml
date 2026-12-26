@@ -137,6 +137,7 @@ jobs:
           script: bash androidtv/ci/e2e.sh /tmp/apk/silo-googletv.apk /tmp/e2e http://10.0.2.2:8197 http://127.0.0.1:8197 reviewer ci-review-pass
       - name: Publish screenshots
         if: always()
+        continue-on-error: true # two runs at once can trip over each other here; that mustn't hold back a release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
