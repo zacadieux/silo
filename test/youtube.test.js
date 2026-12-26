@@ -173,6 +173,8 @@ const fresh = (more = {}) => {
   Object.assign(state, { uploads: uploads(1, 15) }, more);
   save();
 };
+/** videoAction() hands the download to Silo's own queue: wait for that instead of checking alongside it. */
+const idle = async () => { do await new Promise((r) => setTimeout(r, 20)); while (yt.youtubeState.running || yt.youtubeState.queue.length); };
 const get = (id) => q('SELECT * FROM youtube_channels WHERE id = ?').get(id);
 
 test('finding a channel: by name, by a video or playlist link', async () => {
@@ -206,7 +208,7 @@ test('filters leave videos out, and do not use up the first downloads', async ()
 
   // Any of them can still be fetched by hand, and deleted again.
   assert.ok(yt.videoAction(ch.id, 'vid00000014', 'get'));
-  await yt.checkChannel(ch.id);
+  await idle();
   assert.equal(row('vid00000014').status, 'downloaded');
   const list = (await yt.channelVideos(ch.id)).videos;
   assert.equal(list[0].id, 'vid00000014');
@@ -236,7 +238,7 @@ test('older videos can be listed and downloaded', async () => {
   assert.equal(r.more, true);
   assert.equal(row('vid00000061'), undefined, 'a new upload is left for the next check');
   yt.videoAction(ch.id, 'vid00000020', 'get');
-  await yt.checkChannel(ch.id);
+  await idle();
   assert.equal(row('vid00000020').status, 'downloaded');
   assert.equal(row('vid00000061').status, 'downloaded');
   yt.removeChannel(ch.id, true);

@@ -428,7 +428,7 @@ async function itemView(id, live) {
   const more = [];
   if (isVideo || item.type === 'track') more.push(`<a href="/api/items/${item.id}/stream?download=1" download title="Download the original file">Download</a>`);
   if (state.me.isAdmin && item.type !== 'track') more.push(`<button data-act="edit" title="Edit title, details and artwork">Edit details${item.edited?.length ? ' <span class="badge">edited</span>' : ''}</button>`);
-  if (state.me.isAdmin && (item.type === 'movie' || item.type === 'series')) more.push('<button data-act="refresh" title="Look up metadata online">Refresh details from the web</button>');
+  if (state.me.isAdmin && (item.type === 'movie' || item.type === 'series')) more.push('<button data-act="refresh" title="Look up metadata online">Refresh details</button>');
   if (more.length) actions.push(`<details class="more"><summary class="btn" title="More" aria-label="More">⋯</summary><div class="panel">${more.join('')}</div></details>`);
 
   let body = '';
