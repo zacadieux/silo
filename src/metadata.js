@@ -1,143 +1,265 @@
-// Optional online metadata from TMDB (themoviedb.org). Only runs when an API key is configured.
+// Online details and artwork for movies and shows: matches each title with an entry at one of the sources (sources.js),
+// fills in what the files themselves don't say, and saves posters, backdrops and episode pictures in the data folder.
 import fs from 'node:fs';
 import path from 'node:path';
-import { q, getSetting } from './db.js';
+import crypto from 'node:crypto';
+import { q } from './db.js';
 import { config } from './config.js';
+import { fold } from './fold.js';
+import { sourcesFor, sourceById, tmdbKey } from './sources.js';
 
-const API = 'https://api.themoviedb.org/3';
-const IMG = 'https://image.tmdb.org/t/p';
+export { tmdbKey };
 
-export function tmdbKey() {
-  return getSetting('tmdb_key') || config.tmdbKey || '';
-}
+const RETRY = 14 * 86_400_000; // titles that weren't found are tried again after two weeks
+const imagesDir = path.join(config.dataDir, 'images');
 
-async function tmdb(pathname, params = {}) {
-  const key = tmdbKey();
-  const url = new URL(API + pathname);
-  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
-  const headers = { accept: 'application/json' };
-  // v4 read access tokens are long JWTs; v3 keys are 32 hex chars.
-  if (key.length > 40) headers.authorization = `Bearer ${key}`;
-  else url.searchParams.set('api_key', key);
-  const res = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
-  if (res.status === 429) {
-    await new Promise((r) => setTimeout(r, 2000));
-    return tmdb(pathname, params);
-  }
-  if (!res.ok) throw new Error(`TMDB ${res.status} for ${pathname}`);
-  return res.json();
-}
+/** What the Dashboard shows while titles are looked up. */
+export const lookupState = { running: false, library: null, done: 0, total: 0, found: 0, queue: [], lastError: null };
 
-async function download(imgPath, name, size = 'w500') {
-  if (!imgPath) return null;
-  const dest = path.join(config.dataDir, 'images', `${name}${path.extname(imgPath) || '.jpg'}`);
+async function download(url, name) {
+  if (!url) return null;
+  // The name follows the picture's address, so a new picture at the source gets a new file.
+  const ext = /\.(png|webp)(?:$|\?)/i.exec(url)?.[0].replace('?', '').toLowerCase() || '.jpg';
+  const dest = path.join(imagesDir, `${name}-${crypto.createHash('sha1').update(url).digest('hex').slice(0, 8)}${ext}`);
   if (fs.existsSync(dest)) return dest;
-  const res = await fetch(`${IMG}/${size}${imgPath}`, { signal: AbortSignal.timeout(30000) });
-  if (!res.ok) return null;
-  fs.writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
-  return dest;
-}
-
-let genreCache = null;
-async function genres() {
-  if (genreCache) return genreCache;
-  const [m, t] = await Promise.all([tmdb('/genre/movie/list'), tmdb('/genre/tv/list')]);
-  genreCache = new Map([...m.genres, ...t.genres].map((g) => [g.id, g.name]));
-  return genreCache;
-}
-
-function isCached(p) {
-  return !p || p.startsWith(path.join(config.dataDir, 'images'));
-}
-
-async function enrichMovie(item) {
-  const res = await tmdb('/search/movie', { query: item.title, year: item.year || undefined });
-  const hit = res.results?.[0];
-  if (!hit) return q('UPDATE items SET tmdb_id = 0 WHERE id = ?').run(item.id);
-  const g = await genres();
-  const poster = isCached(item.poster) ? await download(hit.poster_path, `tmdb-m${hit.id}-poster`) : null;
-  const backdrop = isCached(item.backdrop) ? await download(hit.backdrop_path, `tmdb-m${hit.id}-backdrop`, 'w1280') : null;
-  q(`UPDATE items SET tmdb_id = ?, overview = COALESCE(NULLIF(?, ''), overview), year = COALESCE(year, ?), genres = ?, rating = ?,
-     poster = COALESCE(?, poster), backdrop = COALESCE(?, backdrop) WHERE id = ?`).run(
-    hit.id, hit.overview || '', hit.release_date ? Number(hit.release_date.slice(0, 4)) : null,
-    (hit.genre_ids || []).map((id) => g.get(id)).filter(Boolean).join(', ') || null,
-    hit.vote_average || null, poster, backdrop, item.id);
-  await saveCast(item.id, `/movie/${hit.id}/credits`);
-}
-
-/** Top-billed cast from TMDB, unless the item already has a cast (from an .nfo). */
-async function saveCast(itemId, pathname) {
   try {
-    const credits = await tmdb(pathname);
-    const names = (credits.cast || []).slice(0, 15).map((c) => c.name).filter(Boolean).join(', ');
-    if (names) q("UPDATE items SET people = ? WHERE id = ? AND (people IS NULL OR people = '')").run(names, itemId);
-  } catch { /* cast is optional */ }
+    const res = await fetch(url, { signal: AbortSignal.timeout(30_000), headers: { 'user-agent': 'Silo media server (https://github.com/zacadieux/silo)' } });
+    if (!res.ok || !/^image\//.test(res.headers.get('content-type') || 'image/')) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 500) return null;
+    fs.writeFileSync(`${dest}.part`, buf);
+    fs.renameSync(`${dest}.part`, dest);
+    return dest;
+  } catch { return null; }
 }
 
-async function enrichSeries(item) {
-  const res = await tmdb('/search/tv', { query: item.title, first_air_date_year: item.year || undefined });
-  const hit = res.results?.[0];
-  if (!hit) return q('UPDATE items SET tmdb_id = 0 WHERE id = ?').run(item.id);
-  const g = await genres();
-  const poster = isCached(item.poster) ? await download(hit.poster_path, `tmdb-t${hit.id}-poster`) : null;
-  const backdrop = isCached(item.backdrop) ? await download(hit.backdrop_path, `tmdb-t${hit.id}-backdrop`, 'w1280') : null;
-  q(`UPDATE items SET tmdb_id = ?, overview = COALESCE(NULLIF(?, ''), overview), year = COALESCE(year, ?), genres = ?, rating = ?,
-     poster = COALESCE(?, poster), backdrop = COALESCE(?, backdrop) WHERE id = ?`).run(
-    hit.id, hit.overview || '', hit.first_air_date ? Number(hit.first_air_date.slice(0, 4)) : null,
-    (hit.genre_ids || []).map((id) => g.get(id)).filter(Boolean).join(', ') || null,
-    hit.vote_average || null, poster, backdrop, item.id);
-  await saveCast(item.id, `/tv/${hit.id}/aggregate_credits`);
-  await enrichSeasons(item.id, hit.id);
+/** May a lookup replace this picture? Not one from the person's own folders, unless it's gone. */
+const replaceable = (p) => !p || p.startsWith(imagesDir) || (!p.startsWith('embedded:') && !fs.existsSync(p));
+
+// ---------- which entry is it? ----------
+
+const key = (s) => fold(String(s || '').replace(/&/g, ' and ')).replace(/^(the|a|an) /, '');
+/** 0 to 1: how much two titles look alike. */
+function alike(a, b) {
+  const [x, y] = [key(a), key(b)];
+  if (!x || !y) return 0;
+  if (x === y) return 1;
+  const [s, l] = x.length < y.length ? [x, y] : [y, x];
+  if (l.startsWith(`${s} `)) return Math.max(0.6, s.length / l.length); // "Alien" / "Alien Directors Cut"
+  const [p, r] = [new Set(x.split(' ')), new Set(y.split(' '))];
+  const both = [...p].filter((w) => r.has(w)).length;
+  return (both / (p.size + r.size - both)) * 0.9;
 }
 
-async function enrichSeasons(seriesItemId, tvId) {
-  for (const season of q("SELECT * FROM items WHERE parent_id = ? AND type = 'season'").all(seriesItemId)) {
-    let data;
-    try { data = await tmdb(`/tv/${tvId}/season/${season.index_number}`); } catch { continue; }
-    const sp = isCached(season.poster) ? await download(data.poster_path, `tmdb-t${tvId}-s${season.index_number}`) : null;
-    q("UPDATE items SET overview = COALESCE(NULLIF(?, ''), overview), poster = COALESCE(?, poster), tmdb_id = ? WHERE id = ?")
-      .run(data.overview || '', sp, data.id || null, season.id);
-    const byNum = new Map((data.episodes || []).map((e) => [e.episode_number, e]));
-    for (const ep of q("SELECT * FROM items WHERE parent_id = ? AND type = 'episode'").all(season.id)) {
-      const e = byNum.get(ep.index_number);
-      if (!e) { q('UPDATE items SET tmdb_id = 0 WHERE id = ?').run(ep.id); continue; }
-      const still = isCached(ep.poster) ? await download(e.still_path, `tmdb-t${tvId}-e${e.id}`, 'w300') : null;
-      const placeholder = /^Episode \d+$/.test(ep.title);
-      q(`UPDATE items SET title = ?, overview = COALESCE(NULLIF(?, ''), overview), year = COALESCE(year, ?), poster = COALESCE(?, poster),
-         rating = ?, tmdb_id = ? WHERE id = ?`).run(
-        placeholder && e.name ? e.name : ep.title, e.overview || '', e.air_date ? Number(e.air_date.slice(0, 4)) : null,
-        still, e.vote_average || null, e.id, ep.id);
-    }
-  }
+/** The result that is this title, or null when none convincingly is: no picture is better than a wrong one. */
+export function bestMatch(title, year, results) {
+  let best = null;
+  results.forEach((r, i) => {
+    const t = Math.max(alike(title, r.title), r.original ? alike(title, r.original) : 0);
+    const off = year && r.year ? Math.abs(year - r.year) : null;
+    if (off !== null && off > 2) return;
+    // Sources also find a film by its title in other languages; then only the year and being first can tell.
+    const good = t === 1 || (t >= 0.6 && off !== null && off <= 1) || (t >= 0.8 && off === null) || (i === 0 && results.length <= 3 && off === 0);
+    if (!good) return;
+    const score = t + (off === null ? 0 : 0.5 - off * 0.2) - i * 0.03 + (r.thumb ? 0.05 : 0);
+    if (!best || score > best.score) best = { score, r };
+  });
+  return best?.r || null;
 }
 
-export async function enrichLibrary(lib) {
-  if (!tmdbKey() || lib.type === 'music') return;
-  const type = lib.type === 'movies' ? 'movie' : 'series';
-  const items = q('SELECT * FROM items WHERE library_id = ? AND type = ? AND tmdb_id IS NULL').all(lib.id, type);
-  for (const item of items) {
+/** Ids people put in names, as Jellyfin, Plex and Radarr do: "Heat (1995) {tmdb-949}", "[imdbid-tt0113277]". */
+export function idsInPath(p) {
+  const s = String(p || '').split(/[\\/]/).slice(-2).join('/');
+  return { tmdb: /[[{(]tmdb(?:id)?[-=:](\d+)[\]})]/i.exec(s)?.[1] || null, imdb: /[[{(](?:imdb(?:id)?[-=:])?(tt\d{6,})[\]})]/i.exec(s)?.[1] || null };
+}
+
+async function findMatch(item) {
+  const ids = idsInPath(item.path);
+  const known = item.tmdb_id > 0 ? String(item.tmdb_id) : ids.tmdb;
+  let error = null;
+  for (const src of sourcesFor(item.type)) {
     try {
-      if (type === 'movie') await enrichMovie(item);
-      else await enrichSeries(item);
-    } catch (e) {
-      console.warn(`[metadata] ${item.title}: ${e.message}`);
-    }
+      if (src.id === 'tmdb' && known) return { src, id: known };
+      if (ids.imdb) { const id = await src.byImdb(item.type, ids.imdb); if (id) return { src, id }; }
+      let hit = bestMatch(item.title, item.year, await src.search(item.type, item.title, item.year));
+      // The year in a file name is sometimes off by one, and sources filter strictly.
+      if (!hit && item.year && src.id !== 'tvmaze') hit = bestMatch(item.title, item.year, await src.search(item.type, item.title));
+      if (hit) return { src, id: hit.id };
+    } catch (e) { error = e; }
   }
-  // New episodes for series that were already matched.
-  if (type === 'series') {
-    const stale = q(`SELECT DISTINCT s.id, s.tmdb_id FROM items s JOIN items se ON se.parent_id = s.id JOIN items e ON e.parent_id = se.id
-                     WHERE s.library_id = ? AND s.type = 'series' AND s.tmdb_id > 0 AND e.tmdb_id IS NULL`).all(lib.id);
-    for (const s of stale) {
-      try { await enrichSeasons(s.id, s.tmdb_id); } catch (e) { console.warn(`[metadata] ${e.message}`); }
-    }
-  }
-  if (items.length) console.log(`[metadata] ${lib.name}: looked up ${items.length} ${type === 'movie' ? 'movies' : 'series'}`);
+  if (error) throw error; // a source was unreachable: not the same as "not found", so it's tried again next time
+  return null;
 }
 
-/** Force a fresh lookup for one item. */
+// ---------- filling in ----------
+
+/**
+ * Applies an entry to a movie or show. `blanks`: only fill what's empty (titles with their own .nfo).
+ * `chosen`: someone picked this entry, so it replaces what an earlier, wrong match filled in.
+ */
+async function apply(item, src, id, { blanks = false, chosen = false } = {}) {
+  const d = await src.details(item.type, id);
+  const tag = `${src.id}-${item.type[0]}${id}`;
+  const poster = replaceable(item.poster) ? await download(d.poster, `${tag}-poster`) : null;
+  const backdrop = replaceable(item.backdrop) ? await download(d.backdrop, `${tag}-backdrop`) : null;
+  const text = { overview: d.overview || null, year: d.year, genres: d.genres, rating: d.rating, people: d.people, collection: item.type === 'movie' ? d.collection : null };
+  // What a wrong match left behind goes, also where the right one has nothing.
+  const wipe = (col, now) => (chosen && !now && item[col]?.startsWith(imagesDir) ? null : now || item[col]);
+  const pick = (col) => (blanks || col === 'people' || col === 'collection' || (col === 'year' && !chosen)
+    ? (chosen ? text[col] ?? null : item[col] || text[col]) : text[col] ?? (chosen ? null : item[col]));
+  q('UPDATE items SET tmdb_id = ?, match = ?, lookup_at = ?, overview = ?, year = ?, genres = ?, rating = ?, people = ?, collection = ?, poster = ?, backdrop = ? WHERE id = ?').run(
+    src.id === 'tmdb' ? Number(id) : 0, `${src.id}:${id}`, Date.now(), pick('overview'), pick('year') || item.year, pick('genres'), pick('rating'), pick('people'), pick('collection'),
+    wipe('poster', poster), wipe('backdrop', backdrop), item.id);
+  if (item.type === 'series') await applySeasons(item.id, src, id, chosen);
+  return d;
+}
+
+async function applySeasons(seriesId, src, id, chosen = false) {
+  const seasons = q("SELECT * FROM items WHERE parent_id = ? AND type = 'season'").all(seriesId);
+  const found = await src.seasons(id, seasons.map((s) => s.index_number));
+  for (const season of seasons) {
+    const d = found.get(season.index_number);
+    const poster = d && replaceable(season.poster) ? await download(d.poster, `${src.id}-t${id}-s${season.index_number}`) : null;
+    const old = (row) => (chosen && row.poster?.startsWith(imagesDir) ? null : row.poster);
+    if (d || chosen) q("UPDATE items SET overview = COALESCE(NULLIF(?, ''), overview), poster = ?, tmdb_id = ? WHERE id = ?").run(d?.overview || '', poster || old(season), d?.id || null, season.id);
+    for (const ep of q("SELECT * FROM items WHERE parent_id = ? AND type = 'episode'").all(season.id)) {
+      const e = d?.episodes.get(ep.index_number);
+      // 0: looked for and not there. A season the source doesn't have yet is asked for again.
+      if (!e) { if (d || chosen) q('UPDATE items SET tmdb_id = 0, poster = ? WHERE id = ?').run(old(ep), ep.id); continue; }
+      const still = replaceable(ep.poster) ? await download(e.still, `${src.id}-t${id}-e${e.id}`) : null;
+      const placeholder = /^Episode \d+$/.test(ep.title);
+      q(`UPDATE items SET title = ?, overview = COALESCE(NULLIF(?, ''), overview), year = COALESCE(year, ?), poster = ?, rating = COALESCE(?, rating), tmdb_id = ? WHERE id = ?`)
+        .run(placeholder && e.title ? e.title : ep.title, e.overview, e.year, still || old(ep), e.rating, e.id, ep.id);
+    }
+  }
+}
+
+/** Looks one title up by itself. Returns whether it was found. */
+export async function lookupItem(item) {
+  const m = await findMatch(item);
+  if (!m) {
+    q('UPDATE items SET tmdb_id = COALESCE(tmdb_id, 0), lookup_at = ? WHERE id = ?').run(Date.now(), item.id);
+    return false;
+  }
+  await apply(item, m.src, m.id, { blanks: item.tmdb_id !== null });
+  return true;
+}
+
+/** A fresh lookup someone asked for: keeps the entry it's matched with, or tries to find one. */
 export async function refreshItem(item) {
-  q('UPDATE items SET tmdb_id = NULL WHERE id = ?').run(item.id);
-  const fresh = q('SELECT * FROM items WHERE id = ?').get(item.id);
-  if (item.type === 'movie') await enrichMovie(fresh);
-  else if (item.type === 'series') await enrichSeries(fresh);
+  const [source, id] = String(item.match || '').split(':');
+  const src = sourceById(source);
+  if (src?.ready()) { await apply(item, src, id); return true; }
+  return lookupItem({ ...item, tmdb_id: null });
+}
+
+/** Someone picked the right entry. */
+export async function chooseMatch(item, source, id) {
+  const src = sourceById(source);
+  if (!src?.kinds.includes(item.type) || !src.ready() || !/^\d+$/.test(String(id))) throw new Error('Unknown entry');
+  return apply(item, src, String(id), { chosen: true });
+}
+
+/** Entries that might be this title, from every source, for someone to choose from. */
+export async function searchMatches(item, title, year) {
+  const lists = await Promise.allSettled(sourcesFor(item.type).map(async (src) => {
+    let r = await src.search(item.type, title, year);
+    if (!r.length && year) r = await src.search(item.type, title);
+    return r.map((x) => ({ source: src.id, sourceName: src.name, ...x, overview: x.overview.slice(0, 300), current: item.match === `${src.id}:${x.id}` }));
+  }));
+  if (lists.length && lists.every((l) => l.status === 'rejected')) throw lists[0].reason;
+  return lists.flatMap((l) => (l.status === 'fulfilled' ? l.value : [])).slice(0, 24);
+}
+
+/** Pictures to choose from for a movie, show or season. */
+export async function artworkOptions(item) {
+  const top = item.type === 'season' ? q('SELECT * FROM items WHERE id = ?').get(item.parent_id) : item;
+  const kind = top.type;
+  const entries = [];
+  const [source, id] = String(top.match || (top.tmdb_id > 0 ? `tmdb:${top.tmdb_id}` : '')).split(':');
+  if (sourceById(source)?.ready()) entries.push([sourceById(source), id]);
+  // Other sources often have more pictures: use them when they clearly have the same title.
+  for (const src of sourcesFor(kind)) {
+    if (src.id === source) continue;
+    try { const hit = bestMatch(top.title, top.year, await src.search(kind, top.title, top.year)); if (hit) entries.push([src, hit.id]); } catch {}
+  }
+  const out = { poster: [], backdrop: [], match: null };
+  for (const [src, entry] of entries) {
+    try {
+      const r = await src.images(kind, entry, item.type === 'season' ? item.index_number : undefined);
+      for (const t of ['poster', 'backdrop']) out[t].push(...r[t].slice(0, 40).map((o) => ({ ...o, source: src.name })));
+      if (src.id === source) { const d = await src.details(kind, entry); out.match = { source: src.name, title: d.title, year: d.year }; }
+    } catch (e) { console.warn(`[artwork] ${top.title}: ${e.message}`); }
+  }
+  return out;
+}
+
+// ---------- whole libraries ----------
+
+/** Titles worth looking up: new ones, and ones still without a poster (after a while, or right away when asked). */
+function wanted(lib, asked) {
+  const type = lib.type === 'movies' ? 'movie' : 'series';
+  // A YouTube channel isn't a TV show: its name would match something unrelated.
+  return q(`SELECT * FROM items WHERE library_id = ? AND type = ? AND COALESCE(genres, '') != 'YouTube'
+            AND (tmdb_id IS NULL OR ((poster IS NULL OR (match IS NULL AND overview IS NULL)) AND COALESCE(lookup_at, 0) < ?)) ORDER BY added_at DESC`)
+    .all(lib.id, type, asked ? Date.now() : Date.now() - RETRY);
+}
+
+async function lookupLibrary(lib, asked) {
+  const type = lib.type === 'movies' ? 'movie' : 'series';
+  if (lib.type === 'music' || !sourcesFor(type).length) return;
+  const items = wanted(lib, asked);
+  Object.assign(lookupState, { library: lib.name, done: 0, total: items.length, found: 0 });
+  let failures = 0;
+  const work = items.slice();
+  await Promise.all(Array.from({ length: 3 }, async () => {
+    while (work.length && failures < 6) {
+      const item = work.shift();
+      try {
+        if (await lookupItem(item)) lookupState.found++;
+        failures = 0;
+      } catch (e) {
+        failures++; // several in a row: the internet or the service is down. The next scan goes on from here.
+        lookupState.lastError = e.status === 401 ? 'TMDB doesn\'t accept the API key. Check it in Settings.' : `${item.title}: ${e.message}`;
+        console.warn(`[metadata] ${item.title}: ${e.message}`);
+      }
+      lookupState.done++;
+    }
+  }));
+  if (type === 'series') {
+    // New episodes of shows that are already matched.
+    for (const s of q(`SELECT DISTINCT s.id, s.match, s.tmdb_id FROM items s JOIN items se ON se.parent_id = s.id JOIN items e ON e.parent_id = se.id
+                       WHERE s.library_id = ? AND s.type = 'series' AND (s.match IS NOT NULL OR s.tmdb_id > 0) AND e.tmdb_id IS NULL`).all(lib.id)) {
+      const [source, id] = (s.match || `tmdb:${s.tmdb_id}`).split(':');
+      const src = sourceById(source);
+      if (src?.ready()) try { await applySeasons(s.id, src, id); } catch (e) { console.warn(`[metadata] ${e.message}`); }
+    }
+  }
+  if (items.length) console.log(`[metadata] ${lib.name}: looked up ${items.length}, found ${lookupState.found}`);
+}
+
+/** Looks libraries up in the background, one at a time. `asked`: someone pressed the button, so don't wait for the retry date. */
+export function queueLookup(ids, asked = false) {
+  for (const id of ids) {
+    const e = lookupState.queue.find((x) => x.id === id);
+    if (e) e.asked ||= asked; else lookupState.queue.push({ id, asked });
+  }
+  if (!lookupState.running) run();
+}
+
+async function run() {
+  lookupState.running = true;
+  lookupState.lastError = null;
+  while (lookupState.queue.length) {
+    const { id, asked } = lookupState.queue.shift();
+    const lib = q('SELECT * FROM libraries WHERE id = ?').get(id);
+    if (lib) await lookupLibrary(lib, asked).catch((e) => { lookupState.lastError = e.message; console.warn(`[metadata] ${lib.name}: ${e.message}`); });
+  }
+  Object.assign(lookupState, { running: false, library: null });
+}
+
+/** A TMDB key was added: titles matched without one, or not found, are looked up again. */
+export function relookup() {
+  q("UPDATE items SET tmdb_id = NULL WHERE type IN ('movie','series') AND tmdb_id = 0 AND (match IS NOT NULL OR overview IS NULL)").run();
+  queueLookup(q('SELECT id FROM libraries').all().map((l) => l.id), true);
 }

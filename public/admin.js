@@ -104,10 +104,16 @@ function libraryForm(lib, settings, done) {
 }
 
 /** Files the scan couldn't read and titles that exist more than once. Silo never deletes media, so it only points them out. */
-function healthPanel({ problems, duplicates }) {
+function healthPanel({ problems, duplicates, noArt = [], lookup = {} }) {
   const gb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round((b || 0) / 1e6))} MB`);
   const path = (p) => `<code style="word-break:break-all">${esc(p)}</code>`;
   let out = '';
+  if (noArt.length && !lookup.running) {
+    out += `<details class="panel" style="margin-top:18px"><summary style="cursor:pointer"><b>${noArt.length}${noArt.length === 500 ? '+' : ''} title${noArt.length === 1 ? '' : 's'} without a poster</b></summary>
+      <p class="muted small">${lookup.ready ? 'Silo couldn’t find these online, or hasn’t looked yet. Open one and choose “Artwork and match” to pick the right title by hand.' : 'Turn on online lookup in Settings and Silo finds posters for them.'}</p>
+      ${lookup.ready ? '<button class="btn sm" data-a="lookup">Look them up now</button>' : ''}
+      <div class="noart">${noArt.map((t) => `<a href="#/item/${t.id}">${esc(t.title)}${t.year ? ` <span class="muted">${t.year}</span>` : ''}</a>`).join('')}</div></details>`;
+  }
   if (problems.length) {
     out += `<details class="panel" style="margin-top:18px" ${problems.length <= 5 ? 'open' : ''}><summary style="cursor:pointer"><b>${problems.length} file${problems.length === 1 ? '' : 's'} or folder${problems.length === 1 ? '' : 's'} couldn't be read</b></summary>
       <p class="muted small">Anything already in Silo is kept, and every scan tries again. A file that stays here is probably damaged or only partly copied; a lot at once usually means a problem with the drive.</p>
@@ -129,7 +135,10 @@ async function librariesTab(el, ctx) {
     : scan.lastError ? `<div class="panel" style="margin-bottom:16px;color:var(--danger)">Last scan error: ${esc(scan.lastError)}</div>` : '';
   const low = libs.flatMap((l) => l.lowSpace || []).filter((d, i, a) => a.findIndex((x) => x.total === d.total && x.free === d.free) === i);
   const lowLine = low.map((d) => `<div class="panel" style="margin-bottom:16px;border-color:var(--danger);color:var(--danger)">Low disk space: ${(d.free / 1e9).toFixed(1)} GB free of ${(d.total / 1e9).toFixed(0)} GB on the drive with ${esc(d.path)}</div>`).join('');
-  el.innerHTML = `${scanLine}${lowLine}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add library</button><button class="btn" data-a="scanall" ${libs.length ? '' : 'disabled'}>↻ Scan all</button></div>
+  const lk = health.lookup || {};
+  const lookLine = lk.running ? `<div class="panel" style="margin-bottom:16px">Finding artwork and details${lk.library ? ` for <b>${esc(lk.library)}</b>` : ''}… ${lk.done} of ${lk.total}${lk.found ? ` · ${lk.found} found` : ''}</div>`
+    : lk.lastError ? `<div class="panel" style="margin-bottom:16px;color:var(--danger)">Online lookup: ${esc(lk.lastError)}</div>` : '';
+  el.innerHTML = `${scanLine}${lookLine}${lowLine}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add library</button><button class="btn" data-a="scanall" ${libs.length ? '' : 'disabled'}>↻ Scan all</button></div>
     ${libs.length ? `<table class="list"><thead><tr><th>Name</th><th>Type</th><th>Folders</th><th>Items</th><th>Last scan</th><th></th></tr></thead><tbody>
       ${libs.map((l) => `<tr><td><a href="#/library/${l.id}"><b>${esc(l.name)}</b></a></td><td>${TYPES[l.type]}</td>
         <td class="small">${l.paths.map((p) => esc(p) + (l.offline.includes(p) ? ' <span class="badge" style="color:var(--danger)" title="Folder missing or empty at last scan. Items kept.">offline</span>' : '')).join('<br>')}</td>
@@ -142,6 +151,7 @@ async function librariesTab(el, ctx) {
     if (!t) return;
     try {
       if (t.dataset.a === 'add') libraryForm(null, settings, () => { ctx.onLibrariesChanged(); librariesTab(el, ctx); });
+      if (t.dataset.a === 'lookup') { await api('/api/lookup', { method: 'POST' }); librariesTab(el, ctx); }
       if (t.dataset.a === 'scanall') { await api('/api/scan', { method: 'POST' }); toast('Scan started'); librariesTab(el, ctx); }
       if (t.dataset.scan) { await api(`/api/libraries/${t.dataset.scan}/scan`, { method: 'POST' }); toast('Scan started'); librariesTab(el, ctx); }
       if (t.dataset.edit) libraryForm(libs.find((l) => l.id === Number(t.dataset.edit)), settings, () => { ctx.onLibrariesChanged(); librariesTab(el, ctx); });
@@ -158,7 +168,7 @@ async function librariesTab(el, ctx) {
     } catch (err) { toast(err.message, true); }
   };
   clearTimeout(pollTimer);
-  if (scan.running || scan.queue.length) {
+  if (scan.running || scan.queue.length || lk.running) {
     const again = () => {
       if (!el.isConnected) return;
       if ($('.modal')) pollTimer = setTimeout(again, 1000); // not under an open dialog, but carry on after it
@@ -352,8 +362,9 @@ async function settingsTab(el) {
   const [s, sys, cache, upd, bk] = await Promise.all([api('/api/settings'), api('/api/system'), api('/api/cache'), api('/api/update'), api('/api/backups')]);
   const mb = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b >= 1048576 ? `${Math.round(b / 1048576)} MB` : `${Math.max(0, Math.round(b / 1024))} KB`);
   el.innerHTML = `${updatesPanel(upd)}<div class="panel" style="max-width:640px;margin-bottom:18px"><form id="tmdb">
-      <h3 style="margin-top:0">Online metadata (optional)</h3>
-      <p class="muted small">Silo works fully offline using file names, folder artwork and embedded tags. Add a free <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener" style="color:var(--accent)">TMDB API key</a> to also fetch posters, backdrops, plots, genres and episode titles for movies and TV.</p>
+      <h3 style="margin-top:0">Artwork and details from the web</h3>
+      <p class="muted small">Artwork and .nfo files next to your videos always come first. For titles without them, Silo looks up posters, plots and episode names. The best source is TMDB: add a free <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener" style="color:var(--accent)">TMDB API key</a> (two minutes) for the most posters and backdrops.</p>
+      <label class="row small" style="gap:8px;margin:0 0 14px;flex-wrap:nowrap"><input type="checkbox" name="free" ${s.freeSources ? 'checked' : ''}><span>Also use TVmaze (shows) and Wikipedia (movies). They need no key. <span class="muted">Only titles are sent. With this off and no key, Silo stays offline.</span></span></label>
       <label class="field">TMDB API key or read access token<input type="password" name="key" placeholder="${s.tmdbKeySet ? '•••••••• (saved)' : 'Paste key'}" autocomplete="off"></label>
       ${s.tmdbFromEnv ? '<p class="muted small">A key is set through the TMDB_API_KEY environment variable.</p>' : ''}
       <div class="row"><button class="btn primary">Save</button>${s.tmdbKeySet ? '<button type="button" class="btn danger" data-clear>Remove key</button>' : ''}</div></form></div>
@@ -388,9 +399,13 @@ async function settingsTab(el) {
     e.preventDefault();
     const key = e.target.key.value.trim();
     if (!key) return;
-    await api('/api/settings', { method: 'PUT', body: { tmdbKey: key } });
-    toast('Saved. Run a scan to fetch metadata.');
-    settingsTab(el);
+    const btn = $('button.primary', e.target);
+    btn.disabled = true;
+    try {
+      await api('/api/settings', { method: 'PUT', body: { tmdbKey: key } });
+      toast('The key works. Looking up your movies and shows…');
+      settingsTab(el);
+    } catch (err) { btn.disabled = false; toast(err.message, true); }
   };
   el.querySelectorAll('[data-clearcache]').forEach((b) => {
     b.onclick = async () => {
@@ -399,6 +414,9 @@ async function settingsTab(el) {
       settingsTab(el);
     };
   });
+  $('#tmdb').free.onchange = async (e) => {
+    try { await api('/api/settings', { method: 'PUT', body: { freeSources: e.target.checked } }); toast(e.target.checked ? 'On. Looking up titles without a poster…' : 'Off'); } catch (err) { e.target.checked = !e.target.checked; toast(err.message, true); }
+  };
   const c = $('[data-clear]', el);
   if (c) c.onclick = async () => { await api('/api/settings', { method: 'PUT', body: { tmdbKey: '' } }); settingsTab(el); };
 }

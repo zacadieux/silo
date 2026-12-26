@@ -489,3 +489,19 @@ details.more .panel > *:hover { background: #ffffff12; }
 @media (max-width: 700px) { .lib-bar .spacer { flex-basis: 100%; height: 0; } .lib-bar input[type=search] { flex: 1; min-width: 120px; } .lib-bar select { flex: 1; min-width: 104px; } }
 .vctl .time .ends { color: #ffffff9c; margin-left: 10px; }
 @media (max-width: 700px) { .vctl .time .ends { display: none; } }
+
+/* ---------- artwork picker ---------- */
+.modal .tabs button { padding: 10px 14px; color: var(--muted); border: 0; border-bottom: 2px solid transparent; background: none; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.modal .tabs button.active { color: var(--text); border-color: var(--accent); }
+.pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px; max-height: 56vh; overflow: auto; padding: 3px; }
+.pics.backdrop { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.pics button { display: grid; gap: 5px; align-content: start; padding: 0; border: 0; background: none; cursor: pointer; text-align: left; }
+.pics img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 7px; background: var(--bg-3); }
+.pics.backdrop img { aspect-ratio: 16 / 9; }
+.pics button:hover img { box-shadow: 0 0 0 2px var(--text); } .pics button.sel img { box-shadow: 0 0 0 3px var(--accent); } .pics button.busy img { opacity: .4; }
+.hits { max-height: 54vh; overflow: auto; }
+.hit { display: flex; gap: 14px; align-items: center; padding: 10px 4px; border-bottom: 1px solid #ffffff0d; }
+.hit .th { flex: none; width: 56px; aspect-ratio: 2 / 3; border-radius: 5px; overflow: hidden; background: var(--bg-3); } .hit .th img { width: 100%; height: 100%; object-fit: cover; }
+.hit .tx { flex: 1; min-width: 0; } .hit .ov { color: #bdbdc0; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.noart { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 16px; margin-top: 12px; font-size: 14px; max-height: 320px; overflow: auto; }
+.noart a:hover { color: var(--accent-2); }

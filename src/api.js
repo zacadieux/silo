@@ -12,7 +12,8 @@ import { lyricsFor } from './lyrics.js';
 import { chaptersFor } from './chapters.js';
 import { cacheStats, clearCache, CACHE_KINDS } from './cache.js';
 import { masterPlaylist, mediaPlaylist, getSegment, stopSession, hlsStats, burnIndex } from './hls.js';
-import { tmdbKey, refreshItem } from './metadata.js';
+import { tmdbKey, refreshItem, chooseMatch, searchMatches, artworkOptions, lookupState, queueLookup, relookup } from './metadata.js';
+import { sourcesFor, freeSources, tmdb } from './sources.js';
 import {
   sendFile, playbackInfo, keyframeBefore, canCopy, previewFrame, transcodeVideo, transcodeAudio, subtitleFile, imageFor, streamsOf, transcodeStats,
 } from './stream.js';
@@ -678,7 +679,11 @@ route('GET', '/api/health', () => {
         ON d.parent_id = e.parent_id AND d.index_number = e.index_number
       JOIN items se ON se.id = e.parent_id JOIN items sh ON sh.id = se.parent_id
       WHERE e.type = 'episode' ORDER BY sh.sort_title, e.sort_title, e.size DESC LIMIT 400`).all();
-  return { problems, duplicates: [...group(movies, (r) => `${r.title} (${r.year})`), ...group(episodes, (r) => `${r.title} S${r.parent_index}E${r.index_number}`)] };
+  // No poster of their own, not even from a season: these show a frame of the video.
+  const noArt = q(`SELECT id, title, year, type FROM items i WHERE type IN ('movie','series') AND poster IS NULL AND COALESCE(genres, '') != 'YouTube'
+                   AND NOT EXISTS (SELECT 1 FROM items s WHERE s.parent_id = i.id AND s.type = 'season' AND s.poster IS NOT NULL) ORDER BY sort_title LIMIT 500`).all().map((r) => ({ ...r }));
+  const { running, library, done, total, found, lastError } = lookupState;
+  return { noArt, lookup: { running, library, done, total, found, lastError, ready: !!(sourcesFor('movie').length || sourcesFor('series').length) }, problems, duplicates: [...group(movies, (r) => `${r.title} (${r.year})`), ...group(episodes, (r) => `${r.title} S${r.parent_index}E${r.index_number}`)] };
 }, { admin: true });
 route('GET', '/api/scan/status', () => ({ ...scanState, queue: [...scanState.queue] }), { admin: true });
 
@@ -903,8 +908,38 @@ route('POST', '/api/items/:id/played', ({ params, body, user }) => {
 
 route('POST', '/api/items/:id/refresh', async ({ user, params }) => {
   const item = getItem(params.id, user);
-  if (!tmdbKey()) throw httpError(400, 'Add a TMDB API key in Settings first');
-  await refreshItem(item);
+  if (!sourcesFor(item.type).length) throw httpError(400, 'Online lookup is off. Turn it on in Dashboard › Settings.');
+  try { return { ok: true, found: await refreshItem(item) }; } catch (e) { throw httpError(502, e.message); }
+}, { admin: true });
+
+// Choosing artwork, and correcting which movie or show a title is.
+const lookupable = (item, types) => {
+  if (!types.includes(item.type)) throw httpError(400, 'Only movies and shows can be looked up');
+  if (!sourcesFor(item.type === 'season' ? 'series' : item.type).length) throw httpError(400, 'Online lookup is off. Turn it on in Dashboard › Settings.');
+  return item;
+};
+route('GET', '/api/items/:id/artwork/options', async ({ user, params }) => artworkOptions(lookupable(getItem(params.id, user), ['movie', 'series', 'season'])), { admin: true });
+route('GET', '/api/items/:id/matches', async ({ user, params, url }) => {
+  const item = lookupable(getItem(params.id, user), ['movie', 'series']);
+  const title = String(url.searchParams.get('q') || item.title).trim().slice(0, 200);
+  try { return { matches: await searchMatches(item, title, Number(url.searchParams.get('year')) || null) }; } catch (e) { throw httpError(502, e.message); }
+}, { admin: true });
+route('POST', '/api/items/:id/match', async ({ user, params, body }) => {
+  const item = lookupable(getItem(params.id, user), ['movie', 'series']);
+  let d;
+  try { d = await chooseMatch(item, String(body.source), String(body.id)); } catch (e) { throw httpError(502, e.message); }
+  // The file's name led to the wrong entry, so its title is probably off too. Kept as an edit, so rescans don't undo it.
+  if (d.title && fold(d.title) !== fold(item.title)) {
+    const o = parseOverrides(item);
+    o.title = d.title;
+    o.sort_title = sortTitle(d.title);
+    saveOverrides(item.id, o);
+  }
+  return { ok: true };
+}, { admin: true });
+route('POST', '/api/lookup', () => {
+  if (!sourcesFor('movie').length && !sourcesFor('series').length) throw httpError(400, 'Online lookup is off. Turn it on in Dashboard › Settings.');
+  queueLookup(q("SELECT id FROM libraries WHERE type != 'music'").all().map((l) => l.id), true);
   return { ok: true };
 }, { admin: true });
 
@@ -1418,6 +1453,7 @@ route('DELETE', '/api/users/:id', ({ params, user }) => {
 
 route('GET', '/api/settings', () => ({
   tmdbKeySet: !!tmdbKey(),
+  freeSources: freeSources(),
   tmdbFromEnv: !!config.tmdbKey && !getSetting('tmdb_key'),
   scanIntervalMinutes: config.scanIntervalMinutes,
   watch: { enabled: watchState.enabled, watching: watchState.watching, errors: watchState.errors.map((e) => ({ root: e.root, error: e.error })) },
@@ -1428,8 +1464,18 @@ route('GET', '/api/settings', () => ({
   language: homeLanguage(),
 }), { admin: true });
 
-route('PUT', '/api/settings', ({ body }) => {
-  if (body.tmdbKey !== undefined) setSetting('tmdb_key', String(body.tmdbKey).trim());
+route('PUT', '/api/settings', async ({ body }) => {
+  if (body.tmdbKey !== undefined) {
+    const key = String(body.tmdbKey).trim();
+    // Ask TMDB right away whether it works, instead of failing quietly later. Unreachable isn't wrong: keep it.
+    if (key) await tmdb('/configuration', {}, key).catch((e) => { if (e.status === 401 || e.status === 403 || e.status === 404) throw httpError(400, 'TMDB doesn’t accept that key. Copy it again from themoviedb.org › Settings › API.'); });
+    setSetting('tmdb_key', key);
+    if (key) relookup();
+  }
+  if (body.freeSources !== undefined) {
+    setSetting('free_sources', body.freeSources ? '1' : '0');
+    if (body.freeSources) queueLookup(q("SELECT id FROM libraries WHERE type != 'music'").all().map((l) => l.id), true);
+  }
   if (body.language !== undefined) {
     const l = String(body.language).toLowerCase();
     if (!/^[a-z]{2,3}$/.test(l)) throw httpError(400, 'Pick a language');

@@ -3,7 +3,7 @@
 A self-hosted media server for your movies, TV shows and music. Point it at folders (including external hard drives), and it scans them, pulls artwork and details, and streams everything to any browser on your network: direct play when the browser can handle the file, and on-the-fly ffmpeg transcoding when it can't.
 
 - **Movies, TV and music libraries** with automatic scanning of local folders and drives
-- **Metadata** from `.nfo` files (written by Jellyfin, Kodi, tinyMediaManager, Radarr/Sonarr), file names, folder artwork (`poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`), embedded music tags and cover art, and optionally [TMDB](https://www.themoviedb.org/) for posters, plots, genres and episode titles
+- **Artwork and details** from `.nfo` files (written by Jellyfin, Kodi, tinyMediaManager, Radarr/Sonarr), file names, folder artwork (`poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`), and embedded music tags and cover art. What's missing is looked up online: at [TMDB](https://www.themoviedb.org) with a free key, and without one at [TVmaze](https://www.tvmaze.com) (shows, CC BY-SA) and Wikipedia (movies). A title is only matched when its name and year fit; *⋯ › Artwork and match* on any title lets you pick another poster or the right movie. Ids in names (`{tmdb-949}`, `[imdbid-tt0113277]`) are used when present. Turn it all off in Dashboard › Settings
 - **Web player** with resume, seeking, subtitles (embedded text tracks, `.srt`/`.vtt`/`.ass` files next to the video, and Blu-ray/DVD picture subtitles drawn into the video), audio track choice, quality selection, drag-to-seek with previews, subtitle size and timing, an episode list, and a next-episode countdown (it asks if you're still watching after three in a row)
 - **Fix anything by hand**: admins can edit a title, year, plot, genres, rating or collection and upload (or link) their own poster and backdrop. Edits are kept through rescans and online lookups, and *Undo all edits* goes back to what the files say
 - **Renaming-safe:** rename or move files and they keep their watch history, favorites and playlists
@@ -137,6 +137,7 @@ All settings are environment variables:
 | `SILO_PORT` | `8096` | Port inside the container (map it with `ports:`) |
 | `SILO_DATA_DIR` | `/config` in Docker, `./data` otherwise | Database and caches |
 | `SILO_MEDIA_ROOT` | `/media` | Where the folder picker starts |
+| `SILO_FREE_SOURCES` | `1` | `0` turns off TVmaze and Wikipedia lookups (also a switch in Settings) |
 | `TMDB_API_KEY` | | TMDB v3 key or v4 read token. Can also be set in Dashboard > Settings |
 | `SILO_SCAN_INTERVAL_MINUTES` | `60` | Automatic rescans; `0` turns them off. Silo also scans 5 s after starting |
 | `SILO_MAX_TRANSCODES` | `4` | Concurrent ffmpeg streams |

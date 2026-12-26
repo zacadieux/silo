@@ -4,6 +4,7 @@ import { music } from './music.js';
 import { playlistsView, playlistView, addToPlaylistDialog } from './playlists.js';
 import { profilesView, avatarHtml } from './profiles.js';
 
+import { artworkDialog } from './artwork.js';
 import { $, esc, api, toast, fmtTime, img, state, LANGUAGES, modal } from './util.js';
 
 // ---------- helpers ----------
@@ -428,7 +429,8 @@ async function itemView(id, live) {
   const more = [];
   if (isVideo || item.type === 'track') more.push(`<a href="/api/items/${item.id}/stream?download=1" download title="Download the original file">Download</a>`);
   if (state.me.isAdmin && item.type !== 'track') more.push(`<button data-act="edit" title="Edit title, details and artwork">Edit details${item.edited?.length ? ' <span class="badge">edited</span>' : ''}</button>`);
-  if (state.me.isAdmin && (item.type === 'movie' || item.type === 'series')) more.push('<button data-act="refresh" title="Look up metadata online">Refresh details</button>');
+  if (state.me.isAdmin && (item.type === 'movie' || item.type === 'series')) more.push('<button data-act="artwork">Artwork and match</button><button data-act="refresh" title="Look up metadata online">Refresh details</button>');
+  if (state.me.isAdmin && item.type === 'season') more.push('<button data-act="artwork">Choose artwork</button>');
   if (more.length) actions.push(`<details class="more"><summary class="btn" title="More" aria-label="More">⋯</summary><div class="panel">${more.join('')}</div></details>`);
 
   let body = '';
@@ -521,7 +523,8 @@ async function itemView(id, live) {
       }
       if (act === 'refresh') {
         toast('Looking up metadata…');
-        await api(`/api/items/${item.id}/refresh`, { method: 'POST' });
+        const res = await api(`/api/items/${item.id}/refresh`, { method: 'POST' });
+        if (!res.found) { toast('Not found online. Pick it by hand under “Artwork and match”.', true); return; }
         router();
       }
     } catch (err) { toast(err.message, true); }
