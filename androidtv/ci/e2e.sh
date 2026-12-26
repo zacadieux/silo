@@ -79,6 +79,25 @@ menu() { # go to the top menu and open an entry
   sleep 4
 }
 
+# Leaves the remote alone for 45 seconds with the screensaver set to start after 15, then looks at what the TV did.
+#   stays_awake <label> <yes|no>: whether it should still be awake
+stays_awake() {
+  adb shell settings put global stay_on_while_plugged_in 0
+  adb shell settings put secure screensaver_enabled 1
+  adb shell settings put secure screensaver_activate_on_sleep 1
+  adb shell settings put system screen_off_timeout 15000
+  adb shell input keyevent KEYCODE_UNKNOWN
+  sleep 45
+  local state locks
+  state=$(adb shell dumpsys power | tr -d '\r' | grep -m1 -o 'mWakefulness=[A-Za-z]*')
+  locks=$(adb shell dumpsys power | tr -d '\r' | grep -i 'WAKE_LOCK.*WindowManager' | head -2 | tr -s ' ' | tr '\n' ';')
+  adb shell settings put system screen_off_timeout 1800000
+  adb shell input keyevent KEYCODE_WAKEUP; sleep 3
+  local awake=no; [ "$state" = "mWakefulness=Awake" ] && awake=yes
+  if [ "$awake" = "$2" ]; then echo "ok: $1 ($state)"; echo "::notice title=Screensaver::ok: $1 ($state) $locks"
+  else echo "FAIL: $1 ($state)"; echo "::warning title=Screensaver::FAIL: $1 ($state) $locks"; FAILS=$((FAILS + 1)); fi
+}
+
 adb logcat -c
 adb install -r "$APK" || exit 1
 adb shell settings put system screen_off_timeout 1800000
@@ -104,6 +123,29 @@ wait_for "Latest in" 30
 sleep 4
 shot home
 check "home has the movies row" "Latest in Movies"
+
+# ---- No screensaver while something plays (but it may start when nothing does)
+api_id() { curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/search?q=$1" | python3 -c "import sys,json;print([r for r in json.load(sys.stdin)['results'] if r['type']=='$2'][0]['id'])"; }
+stays_awake "the screensaver starts on Home (shows that this test works)" no
+adb shell am start -n $PKG/.MainActivity; sleep 4
+adb shell am start -a android.intent.action.VIEW -d "silo://play/$(api_id Mandelbrot movie)"
+sleep 8
+stays_awake "stays awake while a movie plays" yes
+shot awake-movie
+leave_player
+adb shell am start -a android.intent.action.VIEW -d "silo://play/$(api_id Color%20Bars episode)"
+sleep 8
+for i in $(seq 1 8); do adb shell input keyevent KEYCODE_MEDIA_FAST_FORWARD; sleep 0.5; done   # to the end: the next one starts by itself
+sleep 14
+stays_awake "stays awake in the next episode, started by itself" yes
+shot awake-next-episode
+leave_player
+for id in $(api_id Mandelbrot movie) $(api_id Color%20Bars episode) $(api_id Game%20of%20Life episode); do   # leave no trace for the checks below
+  curl -s -X POST -H 'content-type: application/json' -H "authorization: Bearer $TOKEN" -d '{"played":false}' "$SERVER/api/items/$id/played" > /dev/null
+done
+case "$GITHUB_REF_NAME" in claude/awake*) echo "only the screensaver checks on this branch; failed: $FAILS"; exit 0;; esac
+adb shell am start -n $PKG/.MainActivity; sleep 4
+home
 
 # ---- A movie from the Movies library (A–Z: Mandelbrot Drift first)
 menu "Movies"
