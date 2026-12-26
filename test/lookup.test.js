@@ -10,9 +10,9 @@ process.env.SILO_DATA_DIR = tmp;
 delete process.env.TMDB_API_KEY;
 const { q, setSetting } = await import('../src/db.js');
 const meta = await import('../src/metadata.js');
-const { tuning } = await import('../src/sources.js');
-tuning.gap = {};
-tuning.retry = 5;
+const { tuning } = await import('../src/polite.js');
+Object.assign(tuning, { gaps: false, retry: 5, cache: 0, ladder: [5, 10_000_000] });
+Object.assign(meta.tuning, { again: -1000, margin: 0 });
 
 const KEY = 'k'.repeat(32);
 const calls = [];
@@ -183,6 +183,30 @@ test('when the internet is down nothing is marked as not found', async () => {
   await idle();
   assert.equal(row(id).match, 'tmdb:3');
   assert.equal(meta.lookupState.lastError, null);
+});
+
+test('"slow down" stops everything at that source, keeps what was not done, and goes on later', async () => {
+  const { restingUntil, wake } = await import('../src/polite.js');
+  const ids = Array.from({ length: 12 }, () => add({ type: 'movie', title: 'Heat', year: 1995 }));
+  busy = 99;
+  calls.length = 0;
+  meta.queueLookup([1]);
+  await idle();
+  busy = 0;
+  assert.ok(calls.length <= 6, `${calls.length} requests before stopping`);
+  assert.ok(restingUntil('TMDB') > Date.now());
+  assert.match(meta.lookupState.paused, /TMDB asked Silo to slow down/);
+  assert.ok(ids.every((id) => row(id).tmdb_id === null && row(id).match === null), 'not marked as missing, and not matched somewhere worse');
+  calls.length = 0;
+  meta.queueLookup([1], true);
+  await idle();
+  assert.equal(calls.length, 0, 'not even when someone presses the button');
+  await assert.rejects(meta.refreshItem(row(ids[0])), /slow down/);
+  wake('TMDB');
+  meta.queueLookup([1]);
+  await idle();
+  assert.ok(ids.every((id) => row(id).match === 'tmdb:949' && row(id).poster));
+  assert.equal(meta.lookupState.paused, null);
 });
 
 test('turned off, Silo asks nobody', async () => {

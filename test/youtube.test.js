@@ -167,6 +167,7 @@ test('adding the same channel twice is refused; removing can delete its files', 
   assert.ok(!fs.existsSync(ch.folder));
 });
 
+Object.assign(yt.pace, { request: 0, subtitles: 0, video: [0, 0], channel: [0, 0] });
 const row = (id) => q('SELECT status, attempts, error FROM youtube_videos WHERE video_id = ?').get(id);
 const fresh = (more = {}) => {
   for (const k of Object.keys(state)) if (!['channel', 'channelId'].includes(k)) delete state[k];
@@ -277,11 +278,34 @@ test('failures: for good, not yet, and when YouTube blocks the server', async ()
   save();
   r = await yt.checkChannel(ch.id);
   assert.match(r.error, /prove it isn't a bot/);
+  // From here YouTube is left alone: no other channel, no search, no "check now".
+  const lines = () => fs.readFileSync(process.env.FAKE_YT_STATE + '.log', 'utf8').split('\n').length;
+  const before = lines();
+  assert.match(yt.youtubePaused(), /slow down/);
+  yt.queueYouTube([ch.id]);
+  await assert.rejects(yt.lookup('something new'), /slow down/);
+  assert.match((await yt.checkChannel(ch.id)).error, /slow down/);
+  assert.equal(lines(), before);
+  assert.deepEqual(yt.youtubeState.queue, [ch.id], 'waits its turn');
+  yt.youtubeState.queue.length = 0;
+  // New cookies end the pause.
+  fs.writeFileSync(path.join(process.env.SILO_DATA_DIR, 'youtube-cookies.txt'), '# Netscape HTTP Cookie File');
+  fs.utimesSync(path.join(process.env.SILO_DATA_DIR, 'youtube-cookies.txt'), new Date(), new Date(Date.now() + 1000));
+  assert.equal(yt.youtubePaused(), null);
   assert.deepEqual([16, 17, 18].map((n) => row(`vid000000${n}`).attempts), [0, 0, 0]);
   for (const u of state.uploads) delete u.fail;
   save();
   await yt.checkChannel(ch.id);
   assert.equal(row('vid00000018').status, 'downloaded');
+  yt.removeChannel(ch.id, true);
+});
+
+test('subtitles that are refused do not cost the video', async () => {
+  fresh({ subsBlocked: true });
+  const ch = await yt.addChannel({ url: '@test', keep: 1, check: false });
+  assert.equal((await yt.checkChannel(ch.id)).error, null);
+  assert.equal(files(ch).length, 1);
+  assert.equal(yt.youtubePaused(), null);
   yt.removeChannel(ch.id, true);
 });
 

@@ -17,6 +17,7 @@ import { db, q, getSetting, setSetting } from './db.js';
 import { queueScan } from './scanner.js';
 import { diskSpace } from './disk.js';
 import { fold } from './fold.js';
+import { polite, rest, answered, wake, restingUntil, restingSince, restError } from './polite.js';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS youtube_channels (
@@ -223,8 +224,13 @@ export function safeName(s, max = 120) {
 const xmlEsc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 async function json(args) {
+  if (youtubePaused()) throw restError('YouTube');
   const r = await run(['-J', ...args], { timeout: 180_000 });
-  if (r.code !== 0) throw Object.assign(new Error(explain(lastLine(r.stderr)) || 'yt-dlp failed'), { raw: r.stderr });
+  if (r.code !== 0) {
+    if (blocked(r.stderr)) { backOff(); throw restError('YouTube'); }
+    throw Object.assign(new Error(explain(lastLine(r.stderr)) || 'yt-dlp failed'), { raw: r.stderr });
+  }
+  answered('YouTube');
   return JSON.parse(r.stdout);
 }
 
@@ -256,7 +262,7 @@ async function tab(url, name, count) {
 async function ownerOf(target) {
   if (target.kind === 'video') {
     // YouTube's own small lookup is much quicker than yt-dlp; yt-dlp is the fallback.
-    const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(target.url)}`, { signal: AbortSignal.timeout(10_000) }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+    const r = await polite(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(target.url)}`, { tries: 1, timeout: 10_000 }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
     try { if (r?.author_url) return channelUrl(r.author_url); } catch {}
   }
   const info = await json([...(target.kind === 'playlist' ? ['--flat-playlist', '--playlist-end', '1'] : ['--no-playlist']), target.url]);
@@ -379,10 +385,12 @@ async function downloadVideo(ch, video) {
   youtubeState.progress = null;
   let part = 0; // video and sound are separate downloads: show them as one, with the video as most of it
   let last = 0;
-  const get = (sponsors) => run([
+  const get = ({ sponsors, subs = true }) => run([
+    // Take it easy between requests, as yt-dlp advises for servers.
+    '--sleep-requests', String(pace.request), '--sleep-subtitles', String(pace.subtitles),
     '-f', format, '--merge-output-format', 'mp4',
     '--write-info-json', '--write-thumbnail', '--convert-thumbnails', 'jpg',
-    '--write-subs', '--sub-langs', 'en.*,en', '--convert-subs', 'srt', '--embed-chapters',
+    ...(subs ? ['--write-subs', '--sub-langs', 'en,en-US,en-GB', '--convert-subs', 'srt'] : []), '--embed-chapters',
     ...(sponsors ? ['--sponsorblock-mark', 'sponsor', '--sponsorblock-chapter-title', 'Sponsor'] : []),
     '--no-playlist', '--newline', '-o', path.join(tmp, 'video.%(ext)s'),
     `https://www.youtube.com/watch?v=${video.id}`,
@@ -398,9 +406,11 @@ async function downloadVideo(ch, video) {
     onStart: (proc) => { current = { channelId: ch.id, proc }; },
   }).finally(() => { current = null; });
   try {
-    let r = await get(ch.sponsors);
+    let r = await get({ sponsors: ch.sponsors });
+    // Subtitles have their own, stricter limit: do without them rather than lose the video or press on.
+    if (r.code !== 0 && /subtitles/i.test(lastLine(r.stderr)) && blocked(r.stderr)) r = await get({ sponsors: ch.sponsors, subs: false });
     // The sponsor list is a separate free service; a video is fine without it.
-    if (r.code !== 0 && ch.sponsors && /sponsorblock/i.test(r.stderr)) r = await get(false);
+    if (r.code !== 0 && ch.sponsors && /sponsorblock/i.test(r.stderr)) r = await get({ sponsors: false });
     if (!exists(ch.id)) throw new Error('Channel removed');
     if (r.code !== 0) throw new Error(lastLine(r.stderr) || `yt-dlp exited with ${r.code}`);
     const files = fs.readdirSync(tmp);
@@ -508,7 +518,8 @@ export async function checkChannel(id) {
     const order = new Map(latest.map((v, i) => [v.id, i]));
     const waiting = q("SELECT video_id AS id, title, duration FROM youtube_videos WHERE channel_id = ? AND status = 'failed' AND attempts < ?").all(ch.id, MAX_ATTEMPTS)
       .sort((a, b) => (order.get(b.id) ?? 1e9) - (order.get(a.id) ?? 1e9));
-    for (const v of waiting) {
+    for (const [i, v] of waiting.entries()) {
+      if (i) await breathe(pace.video);
       if (!exists(ch.id)) return { changed, error: null };
       const space = diskSpace(ch.folder);
       if (space && space.free < minFree()) {
@@ -518,6 +529,7 @@ export async function checkChannel(id) {
       }
       try {
         await downloadVideo(ch, v);
+        answered('YouTube');
         changed++;
         if (changed === 1 && waiting.length > 1) hooks.rescan([ch.library_id]); // something to watch while the rest downloads
       } catch (e) {
@@ -526,7 +538,7 @@ export async function checkChannel(id) {
         console.warn(`[youtube] ${ch.name}: ${v.title}: ${e.message}`);
         if (notYet(e.message)) { set('failed', 0); continue; } // a premiere: later
         if (forGood(e.message)) { set('skipped', 0); continue; }
-        if (blocked(e.message)) { set('failed', 0); error = explain(e.message); break; } // the rest would fail the same way
+        if (blocked(e.message)) { set('failed', 0); backOff(); error = explain(e.message); break; } // the rest would fail the same way
         error = `${v.title}: ${explain(e.message)}`;
         set('failed', 1);
       }
@@ -547,16 +559,39 @@ let working = false;
 export function queueYouTube(ids) {
   const due = ids || q('SELECT id FROM youtube_channels WHERE last_checked IS NULL OR last_checked < ?').all(Date.now() - CHECK_HOURS * 3600_000).map((r) => r.id);
   for (const id of due) if (!youtubeState.queue.includes(id)) youtubeState.queue.push(id);
-  if (!working && youtubeState.queue.length) work();
+  if (!working && youtubeState.queue.length && !youtubePaused()) work();
 }
+
+/** Seconds between requests, and [least, most] between videos and channels. Changed by tests. */
+export const pace = { request: 1, subtitles: 5, video: [15, 30], channel: [5, 12] };
+const breathe = ([least, most]) => new Promise((r) => setTimeout(r, (least + Math.random() * (most - least)) * 1000));
+
+/** After YouTube blocks this server: two hours without any request, and longer each time it happens again. */
+const backOff = () => rest('YouTube', 0, [2, 6, 12, 24, 48].map((h) => h * 3600_000));
+
+/** Why nothing is asked of YouTube at the moment, or null. New cookies end the pause: they are the way out of a block. */
+export function youtubePaused() {
+  if (!restingUntil('YouTube')) return null;
+  try {
+    if (fs.statSync(env.SILO_YOUTUBE_COOKIES || path.join(config.dataDir, 'youtube-cookies.txt')).mtimeMs > restingSince('YouTube') && !cookiesTried.has(restingSince('YouTube'))) {
+      cookiesTried.add(restingSince('YouTube'));
+      wake('YouTube');
+      return null;
+    }
+  } catch {}
+  return restError('YouTube').message;
+}
+const cookiesTried = new Set(); // yt-dlp also writes to the cookie file, so a pause is ended this way only once
 
 async function work() {
   working = true;
   youtubeState.running = true;
   try {
     await updateYtdlp().catch(() => {});
-    while (youtubeState.queue.length) {
+    for (let first = true; youtubeState.queue.length && !youtubePaused(); first = false) {
+      if (!first) await breathe(pace.channel);
       const id = youtubeState.queue.shift();
+      if (id === undefined) break;
       const r = await checkChannel(id).catch((e) => ({ error: e.message }));
       youtubeState.lastError = r?.error || null;
     }

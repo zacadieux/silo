@@ -19,7 +19,7 @@ import {
 } from './stream.js';
 import { config } from './config.js';
 import { trickplayFor } from './trickplay.js';
-import { youtubeState, youtubeDir, channelsOut, addChannel, removeChannel, updateChannel, queueYouTube, recentDownloads, youtubeDisks, lookup, channelVideos, videoAction } from './youtube.js';
+import { youtubeState, youtubeDir, channelsOut, addChannel, removeChannel, updateChannel, queueYouTube, recentDownloads, youtubeDisks, lookup, channelVideos, videoAction, youtubePaused } from './youtube.js';
 import { diskSpace, isLow } from './disk.js';
 import { listBackups, backupFile, makeBackup, backupState, backupsEnabled, backupKeep, writeCopy } from './backup.js';
 import { currentVersion, updateStatus, checkForUpdate, startInstall } from './updater.js';
@@ -627,7 +627,7 @@ route('GET', '/api/youtube', () => ({
   channels: channelsOut(),
   recent: recentDownloads(12),
   disks: youtubeDisks(),
-  state: { running: youtubeState.running, channelId: youtubeState.channelId, channel: youtubeState.channel, video: youtubeState.video, progress: youtubeState.progress, queued: youtubeState.queue.length },
+  state: { running: youtubeState.running, channelId: youtubeState.channelId, channel: youtubeState.channel, video: youtubeState.video, progress: youtubeState.progress, queued: youtubeState.queue.length, paused: youtubePaused() },
   folder: youtubeDir,
 }), { admin: true });
 // For the Add dialog: words → matching channels; any YouTube link → that channel with its newest videos.
@@ -685,8 +685,8 @@ route('GET', '/api/health', () => {
   // No poster of their own, not even from a season: these show a frame of the video.
   const noArt = q(`SELECT id, title, year, type FROM items i WHERE type IN ('movie','series') AND dup_of IS NULL AND poster IS NULL AND COALESCE(genres, '') != 'YouTube'
                    AND NOT EXISTS (SELECT 1 FROM items s WHERE s.parent_id = i.id AND s.type = 'season' AND s.poster IS NOT NULL) ORDER BY sort_title LIMIT 500`).all().map((r) => ({ ...r }));
-  const { running, library, done, total, found, lastError } = lookupState;
-  return { noArt, lookup: { running, library, done, total, found, lastError, ready: !!(sourcesFor('movie').length || sourcesFor('series').length) }, problems, duplicates: copies.shown, hidden: copies.hidden, order: orderReport(), auto: { duplicates: autoDuplicates(), order: autoOrder() } };
+  const { running, library, done, total, found, lastError, paused, pausedUntil } = lookupState;
+  return { noArt, lookup: { running, library, done, total, found, lastError, paused: pausedUntil > Date.now() ? paused : null, ready: !!(sourcesFor('movie').length || sourcesFor('series').length) }, problems, duplicates: copies.shown, hidden: copies.hidden, order: orderReport(), auto: { duplicates: autoDuplicates(), order: autoOrder() } };
 }, { admin: true });
 route('GET', '/api/scan/status', () => ({ ...scanState, queue: [...scanState.queue] }), { admin: true });
 
@@ -921,7 +921,10 @@ const lookupable = (item, types) => {
   if (!sourcesFor(item.type === 'season' ? 'series' : item.type).length) throw httpError(400, 'Online lookup is off. Turn it on in Dashboard › Settings.');
   return item;
 };
-route('GET', '/api/items/:id/artwork/options', async ({ user, params }) => artworkOptions(lookupable(getItem(params.id, user), ['movie', 'series', 'season'])), { admin: true });
+route('GET', '/api/items/:id/artwork/options', async ({ user, params }) => {
+  const item = lookupable(getItem(params.id, user), ['movie', 'series', 'season']);
+  try { return await artworkOptions(item); } catch (e) { throw httpError(502, e.message); }
+}, { admin: true });
 route('GET', '/api/items/:id/matches', async ({ user, params, url }) => {
   const item = lookupable(getItem(params.id, user), ['movie', 'series']);
   const title = String(url.searchParams.get('q') || item.title).trim().slice(0, 200);
