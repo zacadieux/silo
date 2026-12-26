@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -210,10 +212,11 @@ fun RowScroll(content: @Composable () -> Unit) = CompositionLocalProvider(LocalB
 
 /** A row of buttons that scrolls sideways. The room at both ends keeps a picked button, which grows, from being cut off. */
 @Composable
-fun ButtonRow(modifier: Modifier = Modifier, spacing: Dp = 12.dp, content: LazyListScope.() -> Unit) {
+fun ButtonRow(modifier: Modifier = Modifier, spacing: Dp = 12.dp, state: LazyListState = rememberLazyListState(), content: LazyListScope.() -> Unit) {
     RowScroll {
         LazyRow(
             modifier = modifier.offset(x = (-10).dp),
+            state = state,
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(spacing),
             content = content,

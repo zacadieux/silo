@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -109,6 +111,7 @@ private fun playItem(context: android.content.Context, it: Item, fromStart: Bool
 @Composable
 private fun Header(it: Item, nav: Nav, onPlay: (Boolean) -> Unit, onChange: (String, String, Map<String, Any?>) -> Unit) {
     val firstButton = remember { FocusRequester() }
+    val buttons = rememberLazyListState()
     var focusedOnce by rememberSaveable { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 48.dp)) {
         val square = it.type == "album" || it.type == "artist" || it.type == "track"
@@ -144,7 +147,7 @@ private fun Header(it: Item, nav: Nav, onPlay: (Boolean) -> Unit, onChange: (Str
                 Text(o, color = TextColor.copy(alpha = 0.88f), fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(560.dp))
             }
             Spacer(Modifier.height(20.dp))
-            ButtonRow {
+            ButtonRow(state = buttons) {
                 val first = Modifier.focusRequester(firstButton)
                 when (it.type) {
                     "movie", "episode" -> {
@@ -192,6 +195,17 @@ private fun Header(it: Item, nav: Nav, onPlay: (Boolean) -> Unit, onChange: (Str
                 }
             }
         }
+    }
+    // Back from watching part of it: the new Resume button comes first, so go to it.
+    val resumable = it.resumeAt > 0
+    var wasResumable by rememberSaveable { mutableStateOf(resumable) }
+    LaunchedEffect(resumable) {
+        if (resumable && !wasResumable) {
+            buttons.scrollToItem(0)
+            withFrameNanos { }
+            runCatching { firstButton.requestFocus() }
+        }
+        wasResumable = resumable
     }
     LaunchedEffect(it.id) { if (!focusedOnce) { focusedOnce = true; runCatching { firstButton.requestFocus() } } }
     Spacer(Modifier.height(28.dp))
