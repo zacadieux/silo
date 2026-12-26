@@ -1,1 +1,1 @@
-Updates install from Settings, no Downloader needed. No screensaver while something plays. The player shows when a video ends. Tidier cards and menus.
+Updates install from Settings, no Downloader needed. No screensaver while something plays. The player shows when a video ends. Tidier cards and menus, and Resume shows right after you stop watching.

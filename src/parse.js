@@ -57,7 +57,8 @@ export function parseTitleYear(name) {
 export function parseEpisode(filePath) {
   const base = path.basename(filePath, path.extname(filePath));
   const patterns = [
-    /^(.*?)[\s._-]*s(\d{1,4})[\s._-]*e(\d{1,4})(?:[\s._-]*-?e?(\d{1,4}))?(.*)$/i, // 4-digit seasons: years (YouTube)
+    // A second number is a double episode only when it says so ("E02E03", "E02-E03", "E02-03"): in "S01E03 1080p" it isn't.
+    /^(.*?)[\s._-]*s(\d{1,4})[\s._-]*e(\d{1,4})(?:(?:[\s._-]*e|-)(\d{1,4})(?![\dpi]))?(.*)$/i, // 4-digit seasons: years (YouTube)
     /^(.*?)[\s._-]*(\d{1,2})x(\d{2,3})(?:-(\d{2,3}))?(.*)$/i,
     /^(.*?)[\s._-]*season[\s._-]*(\d{1,3})[\s._-]*episode[\s._-]*(\d{1,4})()(.*)$/i,
   ];

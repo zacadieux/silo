@@ -106,7 +106,6 @@ export const db = new DatabaseSync(path.join(config.dataDir, 'silo.db'));
 db.function('fold', { deterministic: true }, fold);
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 db.exec(SCHEMA);
-db.exec('PRAGMA optimize=0x10002;'); // refresh query planner statistics when they're stale
 
 // Migrations for databases created by older versions.
 const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
@@ -155,6 +154,11 @@ CREATE TRIGGER items_names_insert AFTER INSERT ON items BEGIN UPDATE items SET n
 CREATE TRIGGER items_names_update AFTER UPDATE OF title, artist ON items BEGIN UPDATE items SET names = fold(title || ' ' || COALESCE(artist, '')) WHERE id = NEW.id; END;
 CREATE INDEX IF NOT EXISTS items_names ON items(type, library_id, names);`);
 db.exec("UPDATE items SET names = fold(title || ' ' || COALESCE(artist, '')) WHERE names IS NULL");
+
+// Refresh the query planner's statistics when they're stale: after the migrations, because a new index without statistics
+// can make it choose a plan that takes seconds in a big library.
+if (!itemCols.includes('names') || !itemCols.includes('dup_of')) db.exec('ANALYZE items');
+db.exec('PRAGMA optimize=0x10002;');
 
 const stmtCache = new Map();
 /** Cached prepared statement. */

@@ -517,7 +517,7 @@ class PlayerActivity : ComponentActivity() {
         val p = pb ?: return
         if (music.value) return
         val pos = at ?: (player.currentPosition / 1000.0)
-        App.scope.launch {
+        App.lastReport = App.scope.launch {
             runCatching {
                 App.api.send("POST", "/api/items/${it.id}/progress", mapOf("position" to pos, "state" to state, "method" to p.method, "client" to Device.name))
             }
@@ -558,9 +558,15 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch { load(next.id, fromStart = false) }
     }
 
+    /** Leaving: say where it stopped before the page underneath comes back, so that page can already show it. */
+    override fun onPause() {
+        super.onPause()
+        if (isFinishing && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)) report("stopped")
+    }
+
     override fun onStop() {
         super.onStop()
-        if (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING) report("stopped")
+        if (!isFinishing && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)) report("stopped")
         player.pause()
         // Pressing Home closes a video, so the server isn't left converting it for nobody.
         if (!music.value && !isChangingConfigurations) finish()

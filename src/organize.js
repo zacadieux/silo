@@ -4,7 +4,7 @@
 //    listed where it belongs. Unclear cases are only suggested.
 // Both are worked out again after every scan and lookup, can be undone per title, and can be turned off.
 import path from 'node:path';
-import { q, tx, getSetting } from './db.js';
+import { q, tx, getSetting, setSetting } from './db.js';
 import { fold } from './fold.js';
 import { parseEpisode, cleanTitle } from './parse.js';
 import { alike } from './alike.js';
@@ -177,12 +177,13 @@ export function planOrder(show, files, list) {
     const t = to && { s: to.season, e: to.number };
     plan.push({ ...r, to: t && !same(t, r.from) ? t : null, why, title: to?.title || r.title, sure: true });
   }
+  const moves = (p) => !!p.to && p.sure && p.f.state !== 'off';
   // A move may not land on another file's place, unless that file moves away too. Otherwise it's only a suggestion.
   for (let changed = true; changed;) {
     changed = false;
     const final = new Map();
     for (const p of plan) {
-      const k = p.to && p.sure && p.f.state !== 'off' ? p.to : p.from;
+      const k = moves(p) ? p.to : p.from;
       if (k.e === null) continue;
       const key = `${k.s}x${k.e}`;
       if (!final.has(key)) final.set(key, []);
@@ -191,10 +192,10 @@ export function planOrder(show, files, list) {
     for (const here of final.values()) {
       if (here.length < 2) continue;
       // Two copies of one episode, both numbered wrongly in the same way, may go together.
-      if (here.every((p) => p.to && p.sure && same(p.from, here[0].from))) continue;
+      if (here.every((p) => moves(p) && same(p.from, here[0].from))) continue;
       // A copy that was already right, by its own title, is fine to join: duplicates are handled after this.
-      if (here.every((p) => p.confirmed || (p.why === 'title' && p.sure && p.to))) continue;
-      for (const p of here) if (p.to && p.sure) { p.sure = false; changed = true; }
+      if (here.every((p) => p.confirmed || (p.why === 'title' && moves(p)))) continue;
+      for (const p of here) if (moves(p)) { p.sure = false; changed = true; }
     }
   }
   return plan.filter((p) => p.to).map((p) => ({ id: p.f.id, from: p.from, to: p.to, why: p.why, sure: p.sure, title: p.title }));
@@ -257,9 +258,35 @@ export function orderShow(show) {
   return moved;
 }
 
+/**
+ * Once: Silo used to read "Show S01E03 1080p.mkv" as a double episode called "p". Gives such episodes their number as a
+ * name again, so the lookup finds the real one.
+ */
+export function repairTitles() {
+  if (getSetting('titles_repaired')) return 0;
+  const before = (file) => {
+    const m = path.basename(file, path.extname(file)).match(/^(.*?)[\s._-]*s(\d{1,4})[\s._-]*e(\d{1,4})(?:[\s._-]*-?e?(\d{1,4}))?(.*)$/i);
+    return m ? cleanTitle(m[5] || '').replace(/^[-–\s]+/, '') || null : null;
+  };
+  let n = 0;
+  tx(() => {
+    for (const e of q("SELECT id, path, title, index_number FROM items WHERE type = 'episode' AND path IS NOT NULL").all()) {
+      const now = parseEpisode(e.path);
+      const wrong = before(e.path);
+      if (!now || !wrong || wrong === now.title || e.title !== wrong) continue;
+      q('UPDATE items SET title = ?, file_title = ?, tmdb_id = NULL, lookup_at = NULL WHERE id = ?').run(now.title || `Episode ${e.index_number}`, now.title, e.id);
+      n++;
+    }
+    setSetting('titles_repaired', '1');
+  });
+  if (n) console.log(`[tidy] ${n} episode names repaired`);
+  return n;
+}
+
 /** After a scan: orders the shows whose episode lists are known, then hides duplicates. */
 export function tidyLibrary(lib) {
   if (lib.type === 'music') return;
+  repairTitles();
   let moved = 0;
   if (lib.type === 'tv') for (const show of seriesOf(lib)) moved += orderShow(show);
   const hidden = hideDuplicates(lib);

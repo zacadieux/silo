@@ -7,10 +7,11 @@ import path from 'node:path';
 
 process.env.SILO_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'silo-tidy-'));
 const { q, setSetting } = await import('../src/db.js');
-const { hideDuplicates, edition, planOrder, orderShow, saveList, tidyLibrary, decide, duplicateReport, readName } = await import('../src/organize.js');
+const { hideDuplicates, edition, planOrder, orderShow, saveList, tidyLibrary, decide, duplicateReport, readName, repairTitles } = await import('../src/organize.js');
 
 q("INSERT INTO libraries (id, name, type, created_at) VALUES (1, 'Movies', 'movies', 0), (2, 'TV', 'tv', 0)").run();
 const [movies, tv] = [1, 2].map((id) => q('SELECT * FROM libraries WHERE id = ?').get(id));
+const { parseEpisode } = await import('../src/parse.js');
 let n = 0;
 const add = (o) => {
   const r = { library_id: 1, key: `k${++n}`, title: 'X', added_at: n, ...o };
@@ -53,6 +54,22 @@ const LIST = [[1, 1, 'The Train Job', '2002-09-20'], [1, 2, 'Bushwhacked', '2002
 const plan = (...files) => planOrder('Firefly', files.map((p, i) => (typeof p === 'string' ? { id: i, path: `/tv/Firefly/${p}` } : { id: i, ...p, path: `/tv/Firefly/${p.path}` })), LIST)
   .map((p) => `${p.id}>${p.to.s}x${p.to.e}${p.sure ? '' : '?'}`);
 
+test('a resolution after the episode number is not a second episode, and old names are repaired', () => {
+  const p = (f) => { const e = parseEpisode(`/tv/Show/${f}`); return [e.episode, e.episodeEnd, e.title]; };
+  assert.deepEqual(p('Show S01E03 1080p.mkv'), [3, null, null]);
+  assert.deepEqual(p('Show.S01E03.720p.WEB-DL.mkv'), [3, null, null]);
+  assert.deepEqual(p('Show S01E03-1080p.mkv'), [3, null, null]);
+  assert.deepEqual(p('Show S01E05 - 24 Hours.mkv'), [5, null, '24 Hours']);
+  assert.deepEqual(p('Show S01E02E03 - Two.mkv'), [2, 3, 'Two']);
+  assert.deepEqual(p('Show S01E02-E03.mkv'), [2, 3, null]);
+  assert.deepEqual(p('Show S01E02-03 Two.mkv'), [2, 3, 'Two']);
+  const bad = add({ library_id: 2, type: 'episode', title: 'p', index_number: 3, tmdb_id: 7, path: '/tv/Show/Show S01E03 1080p.mkv' });
+  const good = add({ library_id: 2, type: 'episode', title: 'Real Name', index_number: 4, tmdb_id: 8, path: '/tv/Show/Show S01E04 1080p.mkv' });
+  assert.equal(repairTitles(), 1);
+  assert.deepEqual([row(bad).title, row(bad).tmdb_id, row(good).title], ['Episode 3', null, 'Real Name']);
+  q('DELETE FROM items WHERE id IN (?, ?)').run(bad, good);
+});
+
 test('episodes are placed by their title, date or running number', () => {
   assert.deepEqual(plan('Firefly S01E01 - The Train Job.mkv', 'Firefly S01E02 - Bushwhacked.mkv'), []);
   assert.deepEqual(plan('Firefly S01E01 - Bushwhacked.mkv', 'Firefly S01E02 - The Train Job.mkv'), ['0>1x2', '1>1x1'], 'swapped');
@@ -65,6 +82,7 @@ test('episodes are placed by their title, date or running number', () => {
   assert.deepEqual(plan('Season 1/Firefly S01E04.mkv', 'Season 2/Firefly S02E01.mkv'), [], 'other seasons exist: leave it');
   assert.deepEqual(plan('Firefly S01E01 - Bushwhacked.mkv', 'Firefly S01E02.mkv'), ['0>1x2?'], 'the place is taken by a file that says nothing: only suggested');
   assert.deepEqual(plan('Firefly S01E01 - Something Else Entirely.mkv'), []);
+  assert.deepEqual(plan({ path: 'Firefly S01E01 - Bushwhacked.mkv' }, { path: 'Firefly S01E02 - The Train Job.mkv', state: 'off' }), ['0>1x2?', '1>1x1'], 'half a swap undone: the other half only suggests');
   assert.deepEqual(readName('/tv/Show/Show S01E02 - A Title.mkv', 'Show'), { from: { s: 1, e: 2 }, title: 'A Title', absolute: null, date: null });
 });
 

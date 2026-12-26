@@ -53,7 +53,7 @@ fun open(nav: Nav, item: Item) {
 @Composable
 fun OnResume(block: suspend () -> Unit) {
     val owner = LocalLifecycleOwner.current
-    LaunchedEffect(owner) { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { block() } }
+    LaunchedEffect(owner) { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { App.reported(); block() } }
 }
 
 @Composable
