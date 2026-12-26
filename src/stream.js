@@ -364,7 +364,8 @@ export async function warmImages(libraryId) {
   if (warming) return;
   warming = true;
   try {
-    for (const [types, widths] of [[['movie', 'series', 'album'], [400, 300]], [['episode'], [400, 480]]]) {
+    // The sizes the browser and the TV app ask for.
+    for (const [types, widths] of [[['movie', 'series', 'album'], [320, 300]], [['episode'], [480]]]) {
       const rows = q(`SELECT * FROM items WHERE library_id = ? AND type IN (SELECT value FROM json_each(?)) AND dup_of IS NULL ORDER BY added_at DESC LIMIT 60`).all(libraryId, JSON.stringify(types));
       for (const item of rows) for (const w of widths) {
         if (active.size) return;
