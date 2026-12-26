@@ -140,6 +140,15 @@ db.exec(`CREATE TRIGGER items_overrides AFTER UPDATE ON items WHEN NEW.overrides
   WHERE id = NEW.id;
 END`);
 
+// Search key: title and artist as fold() leaves them. Kept up to date by triggers, with an index small enough to read
+// from start to end on every keystroke, so searching 100,000 songs takes milliseconds.
+if (!itemCols.includes('names')) db.exec('ALTER TABLE items ADD COLUMN names TEXT');
+db.exec(`DROP TRIGGER IF EXISTS items_names_insert; DROP TRIGGER IF EXISTS items_names_update;
+CREATE TRIGGER items_names_insert AFTER INSERT ON items BEGIN UPDATE items SET names = fold(title || ' ' || COALESCE(artist, '')) WHERE id = NEW.id; END;
+CREATE TRIGGER items_names_update AFTER UPDATE OF title, artist ON items BEGIN UPDATE items SET names = fold(title || ' ' || COALESCE(artist, '')) WHERE id = NEW.id; END;
+CREATE INDEX IF NOT EXISTS items_names ON items(type, library_id, names);`);
+db.exec("UPDATE items SET names = fold(title || ' ' || COALESCE(artist, '')) WHERE names IS NULL");
+
 const stmtCache = new Map();
 /** Cached prepared statement. */
 export function q(sql) {

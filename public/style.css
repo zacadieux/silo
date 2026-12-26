@@ -474,3 +474,18 @@ a.chip:hover { background: #ffffff26; color: #fff; }
 .yt-vids > div:not(.have) > div > div:first-child { color: #b9b9bd; }
 .yt-vids .btn { flex: none; }
 @media (max-width: 480px) { .yt-grid { grid-template-columns: 1fr; } .yt-drive { width: 100%; } .yt-acts .spacer { display: none; } .yt-acts .btn { padding: 6px 9px; } }
+
+/* ---------- menu icons, "more" menus, library toolbar ---------- */
+#nav .ico svg { display: block; width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#nav a .ico { color: var(--muted); } #nav a:hover .ico { color: var(--text); } #nav a.active .ico { color: inherit; }
+details.more { position: relative; }
+details.more summary { list-style: none; } details.more summary::-webkit-details-marker { display: none; }
+details.more .panel { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 15; padding: 6px; min-width: 210px; display: grid; background: var(--bg-3); box-shadow: 0 12px 32px #000a; }
+details.more .panel > * { display: block; width: 100%; text-align: left; padding: 10px 12px; border: 0; border-radius: 7px; background: none; font-size: 14px; cursor: pointer; }
+details.more .panel > *:hover { background: #ffffff12; }
+.lib-bar h1 { margin-right: 8px; }
+.lib-bar input[type=search] { width: 150px; }
+.lib-bar select { width: auto; max-width: 160px; }
+@media (max-width: 700px) { .lib-bar .spacer { flex-basis: 100%; height: 0; } .lib-bar input[type=search] { flex: 1; min-width: 120px; } .lib-bar select { flex: 1; min-width: 104px; } }
+.vctl .time .ends { color: #ffffff9c; margin-left: 10px; }
+@media (max-width: 700px) { .vctl .time .ends { display: none; } }

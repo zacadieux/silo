@@ -27,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
@@ -81,7 +82,7 @@ fun DetailsScreen(nav: Nav, id: Long) {
     Box(Modifier.fillMaxSize()) {
         val backdropId = if (it.hasBackdrop) it.id else it.ancestors.firstOrNull { a -> a.type == "series" }?.id
         Backdrop(backdropId?.let { b -> App.api.imageUrl(b, 1280, backdrop = true) })
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 28.dp)) {
+        PageScroll { LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 28.dp)) {
             item { Header(it, nav, onPlay = { fromStart -> playItem(context, it, fromStart) }, onChange = ::change) }
             when (it.type) {
                 "series" -> item { SeasonsAndEpisodes(nav, it) }
@@ -92,7 +93,7 @@ fun DetailsScreen(nav: Nav, id: Long) {
             }
             if (similar.isNotEmpty()) item { ItemRow("More like this", similar, { c -> nav.go(Screen.Details(c.id)) }) }
             item { Spacer(Modifier.height(40.dp)) }
-        }
+        } }
     }
 }
 
@@ -117,7 +118,7 @@ private fun Header(it: Item, nav: Nav, onPlay: (Boolean) -> Unit, onChange: (Str
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.width(if (wide) 256.dp else if (square) 170.dp else 150.dp)
-                .height(if (wide) 144.dp else if (square) 170.dp else 225.dp),
+                .height(if (wide) 144.dp else if (square) 170.dp else 225.dp).clip(RoundedCornerShape(8.dp)),
         )
         Spacer(Modifier.width(28.dp))
         Column(Modifier.weight(1f)) {
@@ -143,7 +144,7 @@ private fun Header(it: Item, nav: Nav, onPlay: (Boolean) -> Unit, onChange: (Str
                 Text(o, color = TextColor.copy(alpha = 0.88f), fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(560.dp))
             }
             Spacer(Modifier.height(20.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ButtonRow {
                 val first = Modifier.focusRequester(firstButton)
                 when (it.type) {
                     "movie", "episode" -> {
@@ -207,8 +208,10 @@ private fun SeasonsAndEpisodes(nav: Nav, series: Item) {
     LaunchedEffect(chosen) { runCatching { episodes = App.api.get<Item>("/api/items/$chosen").children } }
     Column {
         if (seasons.size > 1) {
-            LazyRow(contentPadding = PaddingValues(horizontal = 48.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 14.dp)) {
-                items(seasons, key = { s -> s.id }) { s -> SiloButton(s.title, { chosen = s.id }, primary = s.id == chosen) }
+            RowScroll {
+                LazyRow(contentPadding = PaddingValues(horizontal = 48.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 14.dp)) {
+                    items(seasons, key = { s -> s.id }) { s -> SiloButton(s.title, { chosen = s.id }, primary = s.id == chosen) }
+                }
             }
         }
         ItemRow(seasons.firstOrNull { s -> s.id == chosen }?.title ?: "Episodes", episodes, { e -> nav.go(Screen.Details(e.id)) }, wide = true)

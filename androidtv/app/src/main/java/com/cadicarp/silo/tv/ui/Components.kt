@@ -1,8 +1,12 @@
 package com.cadicarp.silo.tv.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,8 +18,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +29,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -126,11 +133,14 @@ fun formatLength(seconds: Double?): String {
 fun PosterCard(item: Item, shape: Shape, onClick: () -> Unit, modifier: Modifier = Modifier, fill: Boolean = false, timeLeft: Boolean = false) {
     val backdrop = shape == Shape.Wide && item.type != "episode" && item.hasBackdrop
     val px = if (shape == Shape.Wide) 480 else 300
+    var focused by remember { mutableStateOf(false) }
     Column(if (fill) modifier.fillMaxWidth() else modifier.width(shape.width)) {
         Card(
             onClick = onClick,
-            modifier = Modifier.fillMaxWidth().aspectRatio(shape.ratio),
+            modifier = Modifier.fillMaxWidth().aspectRatio(shape.ratio).onFocusChanged { focused = it.isFocused },
             shape = CardDefaults.shape(RoundedCornerShape(8.dp)),
+            // Grows only a little, so the picked card never covers its own title.
+            scale = CardDefaults.scale(focusedScale = 1.05f),
             border = CardDefaults.border(focusedBorder = Border(BorderStroke(3.dp, Accent), shape = RoundedCornerShape(8.dp))),
             colors = CardDefaults.colors(containerColor = Panel),
         ) {
@@ -157,11 +167,57 @@ fun PosterCard(item: Item, shape: Shape, onClick: () -> Unit, modifier: Modifier
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(item.title, color = TextColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(10.dp))
+        // A long title scrolls by while its card is picked.
+        Text(
+            item.title, color = if (focused) Color.White else TextColor, fontSize = 13.sp, fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1, overflow = if (focused) TextOverflow.Clip else TextOverflow.Ellipsis,
+            modifier = if (focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier,
+        )
         val left = (item.duration ?: 0.0) - (item.position ?: 0.0)
         val sub = listOfNotNull(subtitleOf(item).ifEmpty { null }, if (timeLeft && item.progress > 0f && left >= 60) "${formatLength(left)} left" else null).joinToString("  ·  ")
         if (sub.isNotEmpty()) Text(sub, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Keeps the picked card a third of the way along its row, as TV rows do. */
+@OptIn(ExperimentalFoundationApi::class)
+private val RowSpec = object : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+        if (size >= containerSize) offset else offset - (containerSize * 0.3f).coerceAtMost(containerSize - size)
+}
+
+/**
+ * For whole pages: nothing moves while the picked thing and the lines under it are in view, so the menu stays on screen
+ * at the top of Home. Otherwise it is brought to the upper part of the screen.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private val PageSpec = object : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val below = containerSize * 0.12f // room for a card's title and details
+        if (offset >= containerSize * 0.06f && offset + size + below <= containerSize) return 0f
+        return offset - (containerSize * 0.38f).coerceAtMost((containerSize - size - below).coerceAtLeast(0f))
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun PageScroll(content: @Composable () -> Unit) = CompositionLocalProvider(LocalBringIntoViewSpec provides PageSpec, content = content)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun RowScroll(content: @Composable () -> Unit) = CompositionLocalProvider(LocalBringIntoViewSpec provides RowSpec, content = content)
+
+/** A row of buttons that scrolls sideways. The room at both ends keeps a picked button, which grows, from being cut off. */
+@Composable
+fun ButtonRow(modifier: Modifier = Modifier, spacing: Dp = 12.dp, content: LazyListScope.() -> Unit) {
+    RowScroll {
+        LazyRow(
+            modifier = modifier.offset(x = (-10).dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(spacing),
+            content = content,
+        )
     }
 }
 
@@ -173,13 +229,15 @@ fun ItemRow(title: String, items: List<Item>, onClick: (Item) -> Unit, wide: Boo
         Text(title, color = TextColor, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 48.dp, bottom = 10.dp))
         // Coming into a row lands on its first card (or the one last focused), not whichever is nearest.
         val first = remember { FocusRequester() }
-        LazyRow(
-            modifier = Modifier.focusRestorer(first),
-            contentPadding = PaddingValues(horizontal = 48.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            itemsIndexed(items, key = { _, it -> it.id }) { i, item ->
-                PosterCard(item, shapeFor(item, wide), onClick = { onClick(item) }, modifier = if (i == 0) Modifier.focusRequester(first) else Modifier, timeLeft = timeLeft)
+        RowScroll {
+            LazyRow(
+                modifier = Modifier.focusRestorer(first),
+                contentPadding = PaddingValues(horizontal = 48.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                itemsIndexed(items, key = { _, it -> it.id }) { i, item ->
+                    PosterCard(item, shapeFor(item, wide), onClick = { onClick(item) }, modifier = if (i == 0) Modifier.focusRequester(first) else Modifier, timeLeft = timeLeft)
+                }
             }
         }
     }

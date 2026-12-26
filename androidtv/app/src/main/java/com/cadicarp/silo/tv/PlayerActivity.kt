@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.text.format.DateFormat
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -102,6 +103,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.ceil
@@ -149,6 +151,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** Episodes that started on their own with nobody touching the remote. After three, ask before playing more. */
     private var unattended = 0
+    private val clock = mutableStateOf("")
     private val waitNext = mutableStateOf<Item?>(null)
     private val panel = mutableStateOf<String?>(null) // "episodes" | "subtitles"
     private var episodesButton: View? = null
@@ -477,6 +480,10 @@ class PlayerActivity : ComponentActivity() {
         if (music.value || error.value != null) return
         val pos = player.currentPosition / 1000.0
         val dur = player.duration.takeIf { d -> d > 0 }?.div(1000.0) ?: it.duration ?: 0.0
+        // The time now and when this will be over, at the current speed.
+        val time = DateFormat.getTimeFormat(this)
+        val left = (dur - pos) / player.playbackParameters.speed.coerceAtLeast(0.1f)
+        clock.value = time.format(Date()) + if (left > 60) "  ·  Ends at ${time.format(Date(System.currentTimeMillis() + (left * 1000).toLong()))}" else ""
         skip.value = chapters.firstOrNull { c -> c.skip != null && pos >= c.start && pos < c.end - 2 }
         val n = it.next
         if (it.type == "episode" && n != null && !upNextDismissed && dur > 60 && player.playbackState != Player.STATE_ENDED) {
@@ -628,12 +635,15 @@ class PlayerActivity : ComponentActivity() {
 
             if (controls.value && !music.value && title.value.isNotEmpty()) {
                 Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))) {
-                    Text(title.value, color = TextColor, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 48.dp, vertical = 24.dp))
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 24.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Text(title.value, color = TextColor, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(clock.value, color = TextColor.copy(alpha = 0.8f), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+                    }
                 }
             }
             val s = skip.value
             if (s != null && !controls.value) {
-                Pill(if (s.skip == "recap") "Skip recap" else "Skip intro", "OK", Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 48.dp))
+                Pill(when (s.skip) { "recap" -> "Skip recap"; "sponsor" -> "Skip sponsor"; else -> "Skip intro" }, "OK", Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 48.dp))
             }
             val waiting = waitNext.value
             val n = waiting ?: upNext.value

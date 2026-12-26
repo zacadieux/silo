@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -60,7 +59,7 @@ fun OnResume(block: suspend () -> Unit) {
 fun NavBar(nav: Nav, libraries: List<Library>, current: String, firstFocus: FocusRequester? = null) {
     TopRow {
         Text("Silo", color = Accent, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 16.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+        ButtonRow(Modifier.weight(1f), spacing = 10.dp) {
             item {
                 SiloButton("Home", { if (current != "home") nav.reset(Screen.Home) }, if (firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier, primary = current == "home")
             }
@@ -117,7 +116,7 @@ fun HomeScreen(nav: Nav) {
                     if (hero == null || runCatching { heroFocus.requestFocus() }.isFailure) runCatching { navFocus.requestFocus() }
                 }
             }
-            LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
+            PageScroll { LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
                 item { NavBar(nav, LibraryCache.libraries, "home", navFocus) }
                 if (hero != null) item { Hero(hero, heroFocus, onPlay = { play(context, hero) }, onMore = { open(nav, hero) }) }
                 item { ItemRow("Continue watching", h.resume, { open(nav, it) }, wide = true, timeLeft = true) }
@@ -129,7 +128,7 @@ fun HomeScreen(nav: Nav) {
                     Text("Nothing here yet. Add a library on the server's Dashboard, then it shows up here.", color = Muted, fontSize = 16.sp, modifier = Modifier.padding(48.dp))
                 }
                 item { Spacer(Modifier.height(40.dp)) }
-            }
+            } }
         }
     }
 }

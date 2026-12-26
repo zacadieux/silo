@@ -758,6 +758,11 @@ route('GET', '/api/items/:id', ({ params, user }) => {
   out.library = (() => { const l = q('SELECT id, name, type FROM libraries WHERE id = ?').get(item.library_id); return l && { ...l }; })();
   if (!PLAYABLE.has(item.type)) {
     const rows = q(`SELECT * FROM items WHERE parent_id = ?${ratingSql(user)} ORDER BY ${childOrder(item.type)}`).all(item.id);
+    // YouTube channels read like a feed: newest first.
+    if (item.type === 'series' || item.type === 'season') {
+      const show = item.type === 'series' ? item : q('SELECT genres FROM items WHERE id = ?').get(item.parent_id);
+      if (show?.genres === 'YouTube') rows.reverse();
+    }
     out.children = serializeMany(rows, user);
     // Episode lists on TVs show each plot.
     if (item.type === 'season') rows.forEach((r, i) => { out.children[i].overview = r.overview || null; });
@@ -1262,21 +1267,20 @@ route('GET', '/api/search', ({ url, user }) => {
   // "amelie" finds Amélie, "lord rings" The Lord of the Rings, "beatles yesterday" the song.
   const plain = likeText(fold(term) || term.toLowerCase());
   const terms = plain.split(' ').filter(Boolean).slice(0, 8);
-  const inTitle = terms.map(() => L('t.names')).join(' AND ');
+  const inTitle = terms.map(() => L('names')).join(' AND ');
   const wordArgs = terms.map((w) => `%${w}%`);
   // Then movies and shows by cast, genre or description (2+ letters), and albums by genre.
   const deep = term.length >= 2;
-  // The simplified names are worked out once per item, which keeps this quick with 100,000 songs.
-  const rows = q(`WITH t AS MATERIALIZED (SELECT id AS tid, fold(title || ' ' || COALESCE(artist, '')) AS names FROM items
-                    WHERE type IN ('movie','series','episode','artist','album','track')${libSql(user)})
-                  SELECT items.*, CASE WHEN ${inTitle} THEN 'title'
-                    WHEN ${L("fold(COALESCE(people, ''))")} THEN 'cast' WHEN ${L('genres')} THEN 'genre' ELSE 'plot' END AS matched
-                  FROM t JOIN items ON items.id = t.tid WHERE ((${inTitle})${deep ? ` OR (type IN ('movie','series') AND (${L("fold(COALESCE(people, ''))")} OR ${L('genres')} OR ${L('overview')}))
-                       OR (type = 'album' AND ${L('genres')})` : ''})
+  const inCast = L("fold(COALESCE(people, ''))");
+  const rows = q(`WITH hit AS (SELECT id FROM items WHERE type IN ('movie','series','episode','artist','album','track')${libSql(user)} AND ${inTitle}
+                    ${deep ? `UNION SELECT id FROM items WHERE type IN ('movie','series')${libSql(user)} AND (${inCast} OR ${L('genres')} OR ${L('overview')})
+                    UNION SELECT id FROM items WHERE type = 'album'${libSql(user)} AND ${L('genres')}` : ''})
+                  SELECT items.*, CASE WHEN ${inTitle} THEN 'title' WHEN ${inCast} THEN 'cast' WHEN ${L('genres')} THEN 'genre' ELSE 'plot' END AS matched
+                  FROM hit JOIN items ON items.id = hit.id
                   ORDER BY CASE matched WHEN 'title' THEN 0 WHEN 'cast' THEN 1 WHEN 'genre' THEN 2 ELSE 3 END,
                            CASE WHEN ${L('fold(title)')} THEN 0 WHEN ${L('fold(title)')} THEN 1 ELSE 2 END,
                            CASE type WHEN 'movie' THEN 0 WHEN 'series' THEN 0 WHEN 'artist' THEN 1 WHEN 'album' THEN 2 ELSE 3 END, sort_title
-                  LIMIT 120`).all(...wordArgs, `%${plain}%`, like, ...wordArgs, ...(deep ? [`%${plain}%`, like, like, like] : []), `${plain}%`, `%${plain}%`);
+                  LIMIT 120`).all(...wordArgs, ...(deep ? [`%${plain}%`, like, like, like] : []), ...wordArgs, `%${plain}%`, like, `${plain}%`, `%${plain}%`);
   const out = decorateMany(rows, user);
   rows.forEach((r, i) => { out[i].matched = r.matched; });
   return { results: out };

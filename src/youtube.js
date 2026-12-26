@@ -9,6 +9,7 @@
 // yt-dlp: SILO_YTDLP if set, otherwise Silo downloads the official build into <data>/bin and keeps it up
 // to date (YouTube changes often). Silo's own Node.js is given to yt-dlp as its JavaScript runtime.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { config } from './config.js';
@@ -140,6 +141,8 @@ export async function run(args, { timeout = 3 * 3600_000, onLine, onStart } = {}
   return new Promise((resolve, reject) => {
     const p = spawn(bin, [...(args[0] === '-U' ? [] : baseArgs()), ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
     onStart?.(p);
+    // Downloads give way to whatever is playing.
+    try { os.setPriority(p.pid, 10); } catch {}
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => stop(p), timeout);

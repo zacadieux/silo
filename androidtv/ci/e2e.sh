@@ -123,6 +123,7 @@ wait_for "Latest in" 30
 sleep 4
 shot home
 check "home has the movies row" "Latest in Movies"
+check_shot "the menu is on screen when Home opens" "Settings"
 
 # ---- No screensaver while something plays (but it may start when nothing does)
 api_id() { curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/search?q=$1" | python3 -c "import sys,json;print([r for r in json.load(sys.stdin)['results'] if r['type']=='$2'][0]['id'])"; }
@@ -143,7 +144,8 @@ leave_player
 for id in $(api_id Mandelbrot movie) $(api_id Color%20Bars episode) $(api_id Game%20of%20Life episode); do   # leave no trace for the checks below
   curl -s -X POST -H 'content-type: application/json' -H "authorization: Bearer $TOKEN" -d '{"played":false}' "$SERVER/api/items/$id/played" > /dev/null
 done
-case "$GITHUB_REF_NAME" in claude/awake*) echo "only the screensaver checks on this branch; failed: $FAILS"; exit 0;; esac
+case "$GITHUB_REF_NAME" in claude/awake*) # a quick run of the screensaver checks alone
+    echo "only the screensaver checks on this branch; failed: $FAILS"; exit 0;; esac
 adb shell am start -n $PKG/.MainActivity; sleep 4
 home
 
@@ -167,6 +169,7 @@ shot movie-after-skip
 key KEYCODE_DPAD_UP
 sleep 0.5
 shot movie-controls
+check_shot "the controls say when the movie ends" "Ends at"
 # Right while watching: scrub on the seek bar, with a thumbnail from the server's BIF file above it.
 sleep 5
 adb shell input keyevent KEYCODE_DPAD_RIGHT; sleep 0.3; adb shell input keyevent KEYCODE_DPAD_RIGHT; sleep 0.3
