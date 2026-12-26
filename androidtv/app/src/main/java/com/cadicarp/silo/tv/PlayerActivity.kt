@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -182,7 +183,6 @@ class PlayerActivity : ComponentActivity() {
             useController = true
             setShowSubtitleButton(true)
             controllerShowTimeoutMs = 5_000
-            keepScreenOn = true
             setShutterBackgroundColor(AndroidColor.TRANSPARENT)
             setBackgroundColor(AndroidColor.TRANSPARENT)
             setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> controls.value = v == View.VISIBLE })
@@ -204,6 +204,7 @@ class PlayerActivity : ComponentActivity() {
         // Lets Google Assistant ("pause"), the TV's own remote over HDMI-CEC and media keys control playback.
         mediaSession = runCatching { MediaSession.Builder(this, player).setId(session).build() }.getOrNull()
         setContent { SiloTheme { PlayerUi() } }
+        stayAwake()
 
         // Opened from Google TV's Continue watching row (silo://play/<id>) or from inside the app.
         val id = intent.data?.takeIf { it.scheme == "silo" }?.lastPathSegment?.toLongOrNull() ?: intent.getLongExtra(EXTRA_ID, 0)
@@ -212,6 +213,7 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             while (true) {
                 delay(500)
+                stayAwake()
                 tick()
             }
         }
@@ -265,7 +267,6 @@ class PlayerActivity : ComponentActivity() {
         shiftJob?.cancel()
         subShift.doubleValue = 0.0
         view.useController = true
-        view.keepScreenOn = true
         try {
             val it: Item = App.api.get("/api/items/$id")
             item = it
@@ -458,6 +459,17 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * No screensaver while the player is open, except when it waits for an answer ("Are you still watching?") or shows an
+     * error. Set on the window itself, and checked twice a second, so nothing in the interface can switch it off.
+     */
+    private fun stayAwake() {
+        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        val want = waitNext.value == null && error.value == null
+        if ((window.attributes.flags and flag != 0) == want) return
+        if (want) window.addFlags(flag) else window.clearFlags(flag)
+    }
+
     // ---------- Skip intro, Up next, progress ----------
 
     private fun tick() {
@@ -526,7 +538,6 @@ class PlayerActivity : ComponentActivity() {
         waitNext.value = n
         view.hideController()
         view.useController = false
-        view.keepScreenOn = false
     }
 
     private fun playNext(next: Item, alreadyReported: Boolean = false) {

@@ -18,7 +18,7 @@ android {
         minSdk = 23
         targetSdk = 35
         versionCode = (System.getenv("SILO_VERSION_CODE") ?: "1").toInt()
-        versionName = "1.1.0"
+        versionName = "1.1.1"
     }
 
     signingConfigs {
