@@ -165,7 +165,13 @@ For servers set up from a hosting panel or a script, these variables do the firs
 
 ### YouTube channels
 
-Dashboard › **YouTube** › *Add channel*: paste a channel's address or @handle. Silo downloads its newest videos (5 by default) into a TV library, one show per channel with a season per year, and checks every channel every 6 hours for new uploads. When newer videos arrive, the oldest ones that someone has watched are deleted to make room; unwatched videos are never deleted. Videos are saved as H.264/AAC MP4 up to 1080p when YouTube offers it, so every Silo app plays them directly, with the thumbnail, description, chapters and English subtitles.
+Dashboard › **YouTube** › *Add channels*: type a channel's name and pick it from the results, or paste any YouTube link (the channel, one of its videos, a playlist). *Add many at once* takes a list of links or the `subscriptions.csv` from [Google Takeout](https://takeout.google.com).
+
+Silo downloads each channel's newest videos (5 by default) into a TV library, one show per channel with a season per year, and looks for new uploads every 6 hours. When newer videos arrive, the oldest ones that someone has watched are deleted to make room; unwatched videos are never deleted. Videos are saved as H.264/AAC MP4 up to 1080p when YouTube offers it, so every Silo app plays them directly, with the thumbnail, description, chapters and English subtitles.
+
+Each channel has its own settings: how many videos to keep, quality (480p to 4K), a shortest length, words that titles must or must not have, finished live streams, and marking sponsor segments for a *Skip sponsor* button (from [SponsorBlock](https://sponsor.ajay.app)). *Videos* lists what a channel has: download an older one, retry one that failed, or delete one. Shorts and members-only videos are left out.
+
+**YouTube asks to sign in ("prove it isn't a bot").** YouTube sometimes does this to servers. It usually stops after some hours. If it doesn't, export your YouTube cookies from a browser as a `cookies.txt` file (see [yt-dlp's instructions](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies)) and save it as `youtube-cookies.txt` in Silo's data folder. That file signs in as you, so treat it like a password; a spare Google account is safer, because YouTube may restrict accounts used this way.
 
 Silo uses [yt-dlp](https://github.com/yt-dlp/yt-dlp): it downloads the official build into `<data>/bin` the first time it's needed and updates it daily (YouTube changes often), and gives it Silo's own Node.js as the JavaScript runtime yt-dlp needs for YouTube.
 
@@ -173,6 +179,7 @@ Silo uses [yt-dlp](https://github.com/yt-dlp/yt-dlp): it downloads the official 
 | --- | --- | --- |
 | `SILO_YOUTUBE_DIR` | `<data>/youtube` | Folder for the "YouTube" library Silo creates. With Docker, set it to `/media/youtube` and uncomment the `YOUTUBE_DIR` line in the stack file: the media drives are mounted read-only, so downloads need a folder of their own |
 | `SILO_YOUTUBE_HOURS` | `6` | How often each channel is checked |
+| `SILO_YOUTUBE_COOKIES` | `<data>/youtube-cookies.txt` | Cookies for YouTube, only needed when it asks the server to sign in |
 | `SILO_YTDLP` | | Use this yt-dlp instead of Silo's own copy |
 | `SILO_BACKUP` | `1` | Set to `0` to turn off daily backups |
 | `SILO_BACKUP_KEEP` | `7` | How many daily backups to keep |

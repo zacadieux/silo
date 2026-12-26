@@ -29,11 +29,11 @@ function channelCard(c, st) {
   return `<div class="panel yt-card" data-id="${c.id}">
     <div class="yt-top">${face(c.name, c.hasArt ? `/api/youtube/${c.id}/image` : null)}
       <div class="yt-id"><b>${c.seriesId ? `<a href="#/item/${c.seriesId}">${esc(c.name)}</a>` : esc(c.name)}</b>
-        <span class="small muted">${plural(c.videos, 'video')}${c.size ? ` · ${size(c.size)}` : ''} · checked ${ago(c.lastChecked)}</span></div>
+        <span class="small muted">${c.lastChecked || c.videos ? `${plural(c.videos, 'video')}${c.size ? ` · ${size(c.size)}` : ''}` : 'New'}${c.lastChecked ? ` · checked ${ago(c.lastChecked)}` : ''}</span></div>
       <a class="btn sm ghost" href="${esc(c.url)}" target="_blank" rel="noopener" title="Open on YouTube" aria-label="Open ${esc(c.name)} on YouTube">↗</a></div>
     <div class="small muted yt-sum">${esc(summary(c))}</div>
     ${what ? `<div class="small yt-now"><div>${what}${busy && st.progress != null ? ` · ${Math.round(st.progress)}%` : ''}${busy && c.waiting > 1 ? ` · ${c.waiting - 1} more after this` : ''}</div>
-      <div class="meter ${busy && st.progress == null ? 'wait' : ''}"><i style="width:${busy && st.progress != null ? st.progress.toFixed(1) : 0}%"></i></div></div>` : ''}
+      ${busy ? `<div class="meter ${st.progress == null ? 'wait' : ''}"><i style="width:${(st.progress || 0).toFixed(1)}%"></i></div>` : ''}</div>` : ''}
     ${!busy && c.lastError ? `<div class="small yt-err">${esc(c.lastError)}</div>` : ''}
     <div class="row yt-acts"><button class="btn sm" data-a="videos">Videos</button><button class="btn sm" data-a="edit">Settings</button>
       <button class="btn sm" data-a="check" ${busy || c.queued ? 'disabled' : ''}>Check now</button><span class="spacer"></span><button class="btn sm danger ghost" data-a="remove">Remove</button></div></div>`;
@@ -46,13 +46,13 @@ export async function youtubeTab(el, ctx) {
   const refresh = () => youtubeTab(el, ctx).catch(() => {});
   const drives = data.channels.length ? (data.disks || []).map((d) => {
     const low = d.free < Math.max(d.minFree, Math.min(10e9, d.total * 0.05));
-    return `<div class="yt-drive ${low ? 'low' : ''}" title="${esc(d.path)}"><div class="small">${size(d.free)} free of ${size(d.total)} · YouTube uses ${size(d.used)}</div>
+    return `<div class="yt-drive ${low ? 'low' : ''}" title="${esc(d.path)}"><div class="small">${size(d.free)} free of ${size(d.total)}${d.used ? ` · YouTube uses ${size(d.used)}` : ''}</div>
       <div class="meter"><i style="width:${Math.min(100, ((d.total - d.free) / d.total) * 100).toFixed(1)}%"></i></div>
       ${low ? `<div class="small">Running low. Downloads pause below ${size(d.minFree)} free: keep fewer videos, or watch some so Silo can remove them.</div>` : ''}</div>`;
   }).join('') : '';
   const filter = $('[data-r="filter"]', el)?.value || '';
   const typing = document.activeElement?.dataset?.r === 'filter';
-  el.innerHTML = `<div class="row yt-bar"><button class="btn primary" data-a="add">+ Add channels</button>
+  el.innerHTML = `<div class="row yt-bar" ${data.channels.length ? '' : 'hidden'}><button class="btn primary" data-a="add">+ Add channels</button>
       ${data.channels.length ? '<button class="btn" data-a="checkall">Check all now</button>' : ''}
       ${data.channels.length > 8 ? `<input type="search" data-r="filter" placeholder="Filter ${data.channels.length} channels" aria-label="Filter channels" value="${esc(filter)}">` : ''}
       <span class="spacer"></span>${drives}</div>

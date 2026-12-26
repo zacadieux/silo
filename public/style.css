@@ -431,7 +431,7 @@ a.chip:hover { background: #ffffff26; color: #fff; }
 .modal.wide { max-width: 680px; }
 .yt-bar { margin-bottom: 18px; }
 .yt-bar input[type=search] { width: 220px; }
-.yt-drive { width: 250px; color: var(--muted); display: grid; gap: 6px; }
+.yt-drive { width: 290px; color: var(--muted); display: grid; gap: 6px; }
 .yt-drive .meter { height: 5px; }
 .yt-drive.low { color: var(--danger); } .yt-drive.low .meter i { background: var(--danger); }
 .yt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
@@ -473,4 +473,4 @@ a.chip:hover { background: #ffffff26; color: #fff; }
 .yt-vids > div > div { min-width: 0; }
 .yt-vids > div:not(.have) > div > div:first-child { color: #b9b9bd; }
 .yt-vids .btn { flex: none; }
-@media (max-width: 480px) { .yt-grid { grid-template-columns: 1fr; } .yt-drive { width: 100%; } }
+@media (max-width: 480px) { .yt-grid { grid-template-columns: 1fr; } .yt-drive { width: 100%; } .yt-acts .spacer { display: none; } .yt-acts .btn { padding: 6px 9px; } }
