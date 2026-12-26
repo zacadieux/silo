@@ -321,7 +321,7 @@ sleep 3
 home
 menu "Settings"
 shot settings
-key KEYCODE_DPAD_DOWN
+key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN
 move_to KEYCODE_DPAD_RIGHT "Subtitles:"
 key KEYCODE_DPAD_CENTER
 sleep 2
