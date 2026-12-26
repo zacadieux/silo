@@ -1,5 +1,6 @@
 #!/bin/bash
 # End-to-end check on an Android TV emulator: install the APK, connect to a local Silo server, sign in with a
+#
 # TV code, then browse and play a movie, an episode (Skip intro, Up next) and an album, using only remote keys.
 # Saves a screenshot and the on-screen text after each step into $OUT ("*" marks what has focus).
 #   e2e.sh <apk> <out dir> <server url as seen from the emulator> <server url from this machine> <user> <password>
