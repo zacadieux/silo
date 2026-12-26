@@ -1,1 +1,1 @@
-Opens faster and scrolls more smoothly.
+New look: bigger titles, clearer artwork, and it's always plain which button is picked.

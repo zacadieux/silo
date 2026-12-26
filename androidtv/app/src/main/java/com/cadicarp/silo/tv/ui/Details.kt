@@ -120,17 +120,17 @@ private fun Header(it: Item, nav: Nav, onPlay: (Boolean) -> Unit, onChange: (Str
             model = App.api.imageUrl(it.id, 400, version = it.artv),
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.width(if (wide) 256.dp else if (square) 170.dp else 150.dp)
-                .height(if (wide) 144.dp else if (square) 170.dp else 225.dp).clip(RoundedCornerShape(8.dp)),
+            modifier = Modifier.width(if (wide) 256.dp else if (square) 180.dp else 164.dp)
+                .height(if (wide) 144.dp else if (square) 180.dp else 246.dp).clip(RoundedCornerShape(6.dp)),
         )
         Spacer(Modifier.width(28.dp))
         Column(Modifier.weight(1f)) {
             if (it.type == "episode" && it.seriesTitle != null) {
-                Text("${it.seriesTitle}  ·  ${it.episodeCode}", color = Accent, fontSize = 16.sp)
+                Text(metaLine(listOf(it.seriesTitle, it.episodeCode)), color = Accent, fontSize = 16.sp)
             } else if (it.type == "album" && it.artist != null) {
                 Text(it.artist, color = Accent, fontSize = 16.sp)
             }
-            Text(it.title, color = TextColor, fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Title(it.title, if (it.title.length > 26) 32.sp else 44.sp, maxLines = 2)
             Spacer(Modifier.height(6.dp))
             val parts = buildList {
                 it.year?.let { y -> add(y.toString()) }
@@ -141,10 +141,10 @@ private fun Header(it: Item, nav: Nav, onPlay: (Boolean) -> Unit, onChange: (Str
                 it.genres?.let(::add)
                 if (it.height != null && it.height >= 2000) add("4K") else if (it.height != null && it.height >= 1000) add("HD")
             }
-            if (parts.isNotEmpty()) Text(parts.joinToString("  ·  "), color = Muted, fontSize = 13.sp)
+            if (parts.isNotEmpty()) Text(metaLine(parts), color = TextColor.copy(alpha = 0.8f), fontSize = 14.sp)
             it.overview?.let { o ->
                 Spacer(Modifier.height(12.dp))
-                Text(o, color = TextColor.copy(alpha = 0.88f), fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(560.dp))
+                Text(o, color = TextColor.copy(alpha = 0.88f), fontSize = 15.sp, lineHeight = 21.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(560.dp))
             }
             Spacer(Modifier.height(20.dp))
             ButtonRow(state = buttons) {

@@ -49,6 +49,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -56,6 +58,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
@@ -63,11 +66,13 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
+import androidx.tv.material3.LocalTextStyle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import androidx.tv.material3.darkColorScheme
 import coil3.compose.AsyncImage
 import com.cadicarp.silo.tv.App
+import com.cadicarp.silo.tv.R
 import com.cadicarp.silo.tv.data.Item
 
 val Accent = Color(0xFFF2A93B)
@@ -75,6 +80,16 @@ val Bg = Color(0xFF121316)
 val Panel = Color(0xFF1B1D22)
 val Muted = Color(0xFF9A9CA3)
 val TextColor = Color(0xFFECEAE6)
+
+/** Condensed, heavy letters like a cinema marquee's, for titles only. The same face as on the web. */
+val Marquee = FontFamily(Font(R.font.marquee, FontWeight.Bold))
+
+@Composable
+fun Title(text: String, size: TextUnit, modifier: Modifier = Modifier, maxLines: Int = 1) =
+    Text(text, color = TextColor, fontSize = size, lineHeight = size * 1.04f, fontFamily = Marquee, fontWeight = FontWeight.Bold, maxLines = maxLines, overflow = TextOverflow.Ellipsis, modifier = modifier)
+
+/** Year, length, rating and so on, set apart by space. */
+fun metaLine(parts: List<String?>): String = parts.filterNot { it.isNullOrEmpty() }.joinToString("\u2003")
 
 @Composable
 fun SiloTheme(content: @Composable () -> Unit) {
@@ -88,8 +103,9 @@ fun SiloTheme(content: @Composable () -> Unit) {
             onBackground = TextColor,
             secondary = Accent,
         ),
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(LocalTextStyle provides TextStyle(), content = content)
+    }
 }
 
 /** Card shapes: posters for movies and shows, wide for episodes and Continue watching, square for music. */
@@ -140,10 +156,10 @@ fun PosterCard(item: Item, shape: Shape, onClick: () -> Unit, modifier: Modifier
         Card(
             onClick = onClick,
             modifier = Modifier.fillMaxWidth().aspectRatio(shape.ratio).onFocusChanged { focused = it.isFocused },
-            shape = CardDefaults.shape(RoundedCornerShape(8.dp)),
+            shape = CardDefaults.shape(RoundedCornerShape(6.dp)),
             // Grows only a little, so the picked card never covers its own title.
             scale = CardDefaults.scale(focusedScale = 1.05f),
-            border = CardDefaults.border(focusedBorder = Border(BorderStroke(3.dp, Accent), shape = RoundedCornerShape(8.dp))),
+            border = CardDefaults.border(focusedBorder = Border(BorderStroke(3.dp, Accent), shape = RoundedCornerShape(6.dp))),
             colors = CardDefaults.colors(containerColor = Panel),
         ) {
             Box(Modifier.fillMaxSize()) {
@@ -172,13 +188,13 @@ fun PosterCard(item: Item, shape: Shape, onClick: () -> Unit, modifier: Modifier
         Spacer(Modifier.height(10.dp))
         // A long title scrolls by while its card is picked.
         Text(
-            item.title, color = if (focused) Color.White else TextColor, fontSize = 13.sp, fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
+            item.title, color = if (focused) Color.White else TextColor, fontSize = 14.sp, fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1, overflow = if (focused) TextOverflow.Clip else TextOverflow.Ellipsis,
             modifier = if (focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier,
         )
         val left = (item.duration ?: 0.0) - (item.position ?: 0.0)
         val sub = listOfNotNull(subtitleOf(item).ifEmpty { null }, if (timeLeft && item.progress > 0f && left >= 60) "${formatLength(left)} left" else null).joinToString("  ·  ")
-        if (sub.isNotEmpty()) Text(sub, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (sub.isNotEmpty()) Text(sub, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -229,7 +245,7 @@ fun ButtonRow(modifier: Modifier = Modifier, spacing: Dp = 12.dp, state: LazyLis
 fun ItemRow(title: String, items: List<Item>, onClick: (Item) -> Unit, wide: Boolean = false, timeLeft: Boolean = false) {
     if (items.isEmpty()) return
     Column(Modifier.padding(bottom = 18.dp)) {
-        Text(title, color = TextColor, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 48.dp, bottom = 10.dp))
+        Title(title, 21.sp, Modifier.padding(start = 48.dp, bottom = 10.dp))
         // Coming into a row lands on its first card (or the one last focused), not whichever is nearest.
         val first = remember { FocusRequester() }
         RowScroll {
@@ -246,19 +262,36 @@ fun ItemRow(title: String, items: List<Item>, onClick: (Item) -> Unit, wide: Boo
     }
 }
 
+/** A page in the menu. Plain until it is picked, so the only filled shape on screen is what the remote is on. */
+@Composable
+fun NavButton(text: String, current: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Button(
+        onClick = onClick,
+        modifier = modifier,
+        colors = ButtonDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = if (current) Accent else TextColor.copy(alpha = 0.78f),
+            focusedContainerColor = TextColor,
+            focusedContentColor = Color(0xFF1B1D22),
+        ),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+    ) { Text(text, fontSize = 15.sp, letterSpacing = 0.sp, fontWeight = if (current) FontWeight.Bold else FontWeight.Medium) }
+}
+
+/** The main button of a page is amber: tinted at rest, filled when picked. */
 @Composable
 fun SiloButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, primary: Boolean = false) {
     Button(
         onClick = onClick,
         modifier = modifier,
         colors = ButtonDefaults.colors(
-            containerColor = if (primary) Accent.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.08f),
-            contentColor = if (primary) Color(0xFF1B1D22) else TextColor,
+            containerColor = if (primary) Accent.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.1f),
+            contentColor = if (primary) Accent else TextColor,
             focusedContainerColor = if (primary) Accent else TextColor,
             focusedContentColor = Color(0xFF1B1D22),
         ),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-    ) { Text(text, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+    ) { Text(text, fontSize = 14.sp, letterSpacing = 0.sp, fontWeight = FontWeight.SemiBold) }
 }
 
 /** A text box that works with a remote: focus it and press OK to bring up the on-screen keyboard. */
@@ -309,8 +342,8 @@ fun Backdrop(url: String?, modifier: Modifier = Modifier) {
     if (url == null) return
     Box(modifier.fillMaxSize()) {
         AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Bg, Bg.copy(alpha = 0.85f), Bg.copy(alpha = 0.2f)))))
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Bg.copy(alpha = 0.6f), Bg))))
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Bg.copy(alpha = 0.94f), 0.34f to Bg.copy(alpha = 0.72f), 0.72f to Color.Transparent)))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Bg.copy(alpha = 0.5f), 0.16f to Color.Transparent, 0.36f to Bg.copy(alpha = 0.12f), 0.7f to Bg.copy(alpha = 0.93f), 1f to Bg)))
     }
 }
 

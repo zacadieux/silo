@@ -25,7 +25,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,17 +58,17 @@ fun OnResume(block: suspend () -> Unit) {
 @Composable
 fun NavBar(nav: Nav, libraries: List<Library>, current: String, firstFocus: FocusRequester? = null) {
     TopRow {
-        Text("Silo", color = Accent, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 16.dp))
-        ButtonRow(Modifier.weight(1f), spacing = 10.dp) {
+        Title("Silo", 26.sp, Modifier.padding(end = 10.dp))
+        ButtonRow(Modifier.weight(1f), spacing = 4.dp) {
             item {
-                SiloButton("Home", { if (current != "home") nav.reset(Screen.Home) }, if (firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier, primary = current == "home")
+                NavButton("Home", current == "home", { if (current != "home") nav.reset(Screen.Home) }, if (firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
             }
             items(libraries, key = { it.id }) { lib ->
-                SiloButton(lib.name, { nav.go(Screen.LibraryView(lib)) }, primary = current == "lib${lib.id}")
+                NavButton(lib.name, current == "lib${lib.id}", { nav.go(Screen.LibraryView(lib)) })
             }
-            item { SiloButton("Search", { nav.go(Screen.Search) }, primary = current == "search") }
-            item { SiloButton("Settings", { nav.go(Screen.Settings) }, primary = current == "settings") }
-            if (Updater.available != null && current != "settings") item { SiloButton("⬆  Update", { nav.go(Screen.Settings) }) }
+            item { NavButton("Search", current == "search", { nav.go(Screen.Search) }) }
+            item { NavButton("Settings", current == "settings", { nav.go(Screen.Settings) }) }
+            if (Updater.available != null && current != "settings") item { SiloButton("Update", { nav.go(Screen.Settings) }, primary = true) }
         }
     }
 }
@@ -138,14 +137,14 @@ fun HomeScreen(nav: Nav) {
 
 @Composable
 private fun Hero(item: Item, focus: FocusRequester, onPlay: () -> Unit, onMore: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(start = 48.dp, top = 18.dp, bottom = 24.dp, end = 48.dp)) {
-        Text(item.title, color = TextColor, fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column(Modifier.fillMaxWidth().padding(start = 48.dp, top = 34.dp, bottom = 26.dp, end = 48.dp)) {
+        Title(item.title, if (item.title.length > 26) 36.sp else 50.sp, Modifier.fillMaxWidth(0.8f))
         Spacer(Modifier.height(6.dp))
-        val meta = listOfNotNull(item.year?.toString(), formatLength(item.duration).ifEmpty { null }, item.contentRating, item.genres).joinToString("  ·  ")
-        if (meta.isNotEmpty()) Text(meta, color = Muted, fontSize = 13.sp)
+        val meta = metaLine(listOf(item.year?.toString(), formatLength(item.duration), item.contentRating, item.genres))
+        if (meta.isNotEmpty()) Text(meta, color = TextColor.copy(alpha = 0.8f), fontSize = 14.sp)
         item.overview?.let {
             Spacer(Modifier.height(10.dp))
-            Text(it, color = TextColor.copy(alpha = 0.85f), fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(520.dp))
+            Text(it, color = TextColor.copy(alpha = 0.85f), fontSize = 15.sp, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(520.dp))
         }
         Spacer(Modifier.height(18.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

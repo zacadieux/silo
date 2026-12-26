@@ -321,7 +321,7 @@ function updatesPanel(u) {
   } else {
     body = `<p style="margin:0">Silo ${esc(u.current)} is up to date.</p>`;
   }
-  return `<div class="panel" style="max-width:640px;margin-bottom:18px" id="updates"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Updates</h3>
+  return `<div class="panel" id="updates"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Updates</h3>
       <button class="btn sm" data-upd="check" ${u.checking || u.installing ? 'disabled' : ''}>Check now</button></div>
     <div style="margin-top:10px">${body}</div>
     <div class="muted small" style="margin-top:10px">${when}${u.checkError ? ` · <span style="color:var(--danger)">Couldn't check: ${esc(u.checkError)}</span>` : ''}${u.error ? ` · <span style="color:var(--danger)">${esc(u.error)}</span>` : ''}</div></div>`;
@@ -399,25 +399,25 @@ function wireBackups(size) {
 async function settingsTab(el) {
   const [s, sys, cache, upd, bk] = await Promise.all([api('/api/settings'), api('/api/system'), api('/api/cache'), api('/api/update'), api('/api/backups')]);
   const mb = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b >= 1048576 ? `${Math.round(b / 1048576)} MB` : `${Math.max(0, Math.round(b / 1024))} KB`);
-  el.innerHTML = `${updatesPanel(upd)}<div class="panel" style="max-width:640px;margin-bottom:18px"><form id="tmdb">
+  el.innerHTML = `<div class="panels">${updatesPanel(upd)}<div class="panel"><form id="tmdb">
       <h3 style="margin-top:0">Artwork and details from the web</h3>
       <p class="muted small">Artwork and .nfo files next to your videos always come first. For titles without them, Silo looks up posters, plots and episode names. The best source is TMDB: add a free <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener" style="color:var(--accent)">TMDB API key</a> (two minutes) for the most posters and backdrops.</p>
       <label class="row small" style="gap:8px;margin:0 0 14px;flex-wrap:nowrap"><input type="checkbox" name="free" ${s.freeSources ? 'checked' : ''}><span>Also use TVmaze (shows) and Wikipedia (movies). They need no key. <span class="muted">Only titles are sent. With this off and no key, Silo stays offline.</span></span></label>
       <label class="field">TMDB API key or read access token<input type="password" name="key" placeholder="${s.tmdbKeySet ? '•••••••• (saved)' : 'Paste key'}" autocomplete="off"></label>
       ${s.tmdbFromEnv ? '<p class="muted small">A key is set through the TMDB_API_KEY environment variable.</p>' : ''}
       <div class="row"><button class="btn primary">Save</button>${s.tmdbKeySet ? '<button type="button" class="btn danger" data-clear>Remove key</button>' : ''}</div></form></div>
-    <div class="panel" style="max-width:640px;margin-bottom:18px"><form id="lang">
+    <div class="panel"><form id="lang">
       <h3 style="margin-top:0">Household language</h3>
       <p class="muted small">The language everyone here speaks. When a video's audio is in another language, Silo turns on subtitles in this one (unless a profile chose otherwise under Account › Playback).</p>
       <div class="row"><select name="language">${LANGUAGES.map(([c, n]) => `<option value="${c}" ${c === s.language ? 'selected' : ''}>${n}</option>`).join('')}</select><button class="btn primary">Save</button></div></form></div>
-    <div class="panel" style="max-width:640px;margin-bottom:18px" id="backups">${backupsPanel(bk, mb)}</div>
-    <div class="panel" style="max-width:640px;margin-bottom:18px"><h3 style="margin-top:0">Storage</h3>
+    <div class="panel" id="backups">${backupsPanel(bk, mb)}</div>
+    <div class="panel"><h3 style="margin-top:0">Storage</h3>
       <p class="muted small">Thumbnails, seek previews and converted subtitles are made on demand and kept in the config folder. When they pass ${mb(cache.limit)} (<code>SILO_CACHE_MAX_MB</code>), the least recently used are removed. Clearing is always safe; they're rebuilt when needed.</p>
       <div class="meter"><i style="width:${Math.min(100, (cache.total / cache.limit) * 100).toFixed(1)}%"></i></div>
       <div class="muted small" style="margin:6px 0 12px">${mb(cache.total)} of ${mb(cache.limit)} used</div>
       <table class="list"><tbody>${cache.kinds.map((k) => `<tr><td>${esc(k.label)}</td><td class="muted">${k.files.toLocaleString()} files</td><td>${mb(k.bytes)}</td>
         <td style="text-align:right"><button class="btn sm" data-clearcache="${k.kind}" ${k.files ? '' : 'disabled'}>Clear</button></td></tr>`).join('')}</tbody></table></div>
-    <div class="panel" style="max-width:640px"><h3 style="margin-top:0">Server</h3>
+    <div class="panel"><h3 style="margin-top:0">Server</h3>
       <table class="list"><tbody>
         <tr><td class="muted">Active transcodes</td><td>${sys.transcodes.active} of ${sys.transcodes.max} max</td></tr>
         <tr><td class="muted">Video encoder</td><td>${esc(s.videoEncoder)}</td></tr>
@@ -426,7 +426,7 @@ async function settingsTab(el) {
         <tr><td class="muted">Media root</td><td>${esc(s.mediaRoot)}</td></tr>
         <tr><td class="muted">Data folder</td><td>${esc(s.dataDir)}</td></tr>
         <tr><td class="muted">Items</td><td>${esc(Object.entries(sys.items).map(([k, v]) => `${v} ${k}`).join(', ') || 'none')}</td></tr>
-      </tbody></table></div>`;
+      </tbody></table></div></div>`;
   wireUpdates(el, () => settingsTab(el));
   wireBackups(mb);
   $('#lang').onsubmit = async (e) => {
