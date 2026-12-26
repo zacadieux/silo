@@ -160,6 +160,7 @@ async function librariesTab(el, ctx) {
   const lowLine = low.map((d) => `<div class="panel" style="margin-bottom:16px;border-color:var(--danger);color:var(--danger)">Low disk space: ${(d.free / 1e9).toFixed(1)} GB free of ${(d.total / 1e9).toFixed(0)} GB on the drive with ${esc(d.path)}</div>`).join('');
   const lk = health.lookup || {};
   const lookLine = lk.running ? `<div class="panel" style="margin-bottom:16px">Finding artwork and details${lk.library ? ` for <b>${esc(lk.library)}</b>` : ''}… ${lk.done} of ${lk.total}${lk.found ? ` · ${lk.found} found` : ''}</div>`
+    : lk.paused ? `<div class="panel muted" style="margin-bottom:16px">Artwork lookup is taking a break. ${esc(lk.paused)}</div>`
     : lk.lastError ? `<div class="panel" style="margin-bottom:16px;color:var(--danger)">Online lookup: ${esc(lk.lastError)}</div>` : '';
   el.innerHTML = `${scanLine}${lookLine}${lowLine}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add library</button><button class="btn" data-a="scanall" ${libs.length ? '' : 'disabled'}>↻ Scan all</button></div>
     ${libs.length ? `<table class="list"><thead><tr><th>Name</th><th>Type</th><th>Folders</th><th>Items</th><th>Last scan</th><th></th></tr></thead><tbody>

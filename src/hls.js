@@ -1,10 +1,10 @@
 // Adaptive streaming (HLS) with on-demand transcoding.
 //
 // The server publishes a master playlist with one variant per quality (1080p, 720p, ...). Each variant
-// playlist lists fixed 6-second segments covering the whole file, so the player can seek anywhere.
+// playlist lists fixed 3-second segments covering the whole file, so the player can seek anywhere.
 // When a segment is requested, a single ffmpeg job per playback session encodes forward from that point
 // into a temp folder. Asking for a different quality or jumping far ahead restarts the job there.
-// Keyframes are forced every 6 s so segment boundaries always match the playlists, and timestamps are
+// Keyframes are forced every 3 s so segment boundaries always match the playlists, and timestamps are
 // offset so restarted jobs line up on the same timeline.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,8 +13,8 @@ import { config } from './config.js';
 import { toneMap } from './hdr.js';
 import { active, encoderArgs, HEIGHT_RATE, streamsOf } from './stream.js';
 
-const SEG = 6;
-const AHEAD = 12; // segments ffmpeg may run ahead of the player before it's paused
+const SEG = 3; // short, because playback and every jump wait for one whole segment to be converted
+const AHEAD = 24; // segments ffmpeg may run ahead of the player before it's paused
 const IDLE_MS = 90_000;
 const LADDER = [2160, 1440, 1080, 720, 480, 360];
 const jobs = new Map(); // session key -> job
@@ -152,7 +152,7 @@ function startJob(key, item, height, audio, burn, startSeg) {
       if (!m) continue;
       const n = Number(m[1]);
       if (n > job.produced) job.produced = n;
-      if (n < job.wanted - 10) fs.rm(path.join(dir, f), { force: true }, () => {});
+      if (n < job.wanted - 20) fs.rm(path.join(dir, f), { force: true }, () => {});
     }
     if (!job.exited) {
       if (!job.paused && job.produced - job.wanted > AHEAD) { job.proc.kill('SIGSTOP'); job.paused = true; }
@@ -175,7 +175,7 @@ export async function getSegment(sessionKey, item, height, audio, burn, n, maxTr
   if (!allowed.has(height)) throw Object.assign(new Error('Unknown quality'), { status: 404 });
   let job = jobs.get(sessionKey);
   const reusable = job && !job.dead && job.itemId === item.id && job.height === height && job.audio === audio && job.burn === burn && n >= job.start
-    && (segmentReady(job, n) || (!job.exited && n > job.produced && n <= Math.max(job.produced, job.wanted) + 4));
+    && (segmentReady(job, n) || (!job.exited && n > job.produced && n <= Math.max(job.produced, job.wanted) + 8));
   if (!reusable) {
     if (!job && active.size >= maxTranscodes) throw Object.assign(new Error('Too many transcodes running'), { status: 503 });
     job = startJob(sessionKey, item, height, audio, burn, n);
@@ -188,7 +188,7 @@ export async function getSegment(sessionKey, item, height, audio, burn, n, maxTr
     if (job.dead) throw Object.assign(new Error('Stream was replaced'), { status: 410 });
     if (job.exited) throw Object.assign(new Error('Transcoder stopped'), { status: 500 });
     if (Date.now() > deadline) throw Object.assign(new Error('Timed out waiting for video'), { status: 504 });
-    await new Promise((r) => setTimeout(r, 150));
+    await new Promise((r) => setTimeout(r, 40));
   }
   job.wanted = n;
   return path.join(job.dir, `${n}.ts`);

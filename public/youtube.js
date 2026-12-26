@@ -52,7 +52,8 @@ export async function youtubeTab(el, ctx) {
   }).join('') : '';
   const filter = $('[data-r="filter"]', el)?.value || '';
   const typing = document.activeElement?.dataset?.r === 'filter';
-  el.innerHTML = `<div class="row yt-bar" ${data.channels.length ? '' : 'hidden'}><button class="btn primary" data-a="add">+ Add channels</button>
+  const pause = st.paused ? `<div class="panel" style="margin-bottom:16px"><b>YouTube downloads are taking a break</b><div class="muted small" style="margin-top:4px">${esc(st.paused)} Waiting it out keeps YouTube from locking this server out for longer.</div></div>` : '';
+  el.innerHTML = `${pause}<div class="row yt-bar" ${data.channels.length ? '' : 'hidden'}><button class="btn primary" data-a="add">+ Add channels</button>
       ${data.channels.length ? '<button class="btn" data-a="checkall">Check all now</button>' : ''}
       ${data.channels.length > 8 ? `<input type="search" data-r="filter" placeholder="Filter ${data.channels.length} channels" aria-label="Filter channels" value="${esc(filter)}">` : ''}
       <span class="spacer"></span>${drives}</div>
@@ -91,7 +92,7 @@ export async function youtubeTab(el, ctx) {
     if ($('.modal')) timer = setTimeout(again, 1500); // not under an open dialog, but carry on after it
     else refresh();
   };
-  if (st.running || st.queued) timer = setTimeout(again, 2500);
+  if (st.running || st.queued) timer = setTimeout(again, st.paused ? 30_000 : 2500);
 }
 
 function removeDialog(c, ctx, refresh) {

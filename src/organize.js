@@ -49,11 +49,16 @@ function groups(lib) {
   const parent = new Map();
   const find = (x) => { while (parent.get(x) !== x) x = parent.get(x); return x; };
   const byKey = new Map();
+  // The database picks out what is there more than once, so only those rows are looked at. (`names` is the folded title.)
   const rows = lib.type === 'movies'
-    ? q("SELECT id, title, year, path, size, duration, bitrate, width, height, video_codec, match, dup_keep, dup_prefer FROM items WHERE library_id = ? AND type = 'movie'").all(lib.id)
+    ? q(`WITH m AS (SELECT id, names, COALESCE(year, 0) AS y, match FROM items WHERE library_id = ?1 AND type = 'movie')
+         SELECT id, title, year, path, size, duration, bitrate, width, height, video_codec, match, dup_keep, dup_prefer FROM items WHERE id IN (
+           SELECT m.id FROM m JOIN (SELECT names, y FROM m GROUP BY names, y HAVING COUNT(*) > 1) d ON d.names = m.names AND d.y = m.y
+           UNION SELECT m.id FROM m JOIN (SELECT match FROM m WHERE match IS NOT NULL GROUP BY match HAVING COUNT(*) > 1) d ON d.match = m.match)`).all(lib.id)
     : q(`SELECT e.id, e.title, e.parent_id, e.index_number, e.parent_index, e.path, e.size, e.duration, e.bitrate, e.width, e.height, e.video_codec, e.dup_keep, e.dup_prefer, s.title AS show
-         FROM items e JOIN items se ON se.id = e.parent_id JOIN items s ON s.id = se.parent_id
-         WHERE e.library_id = ? AND e.type = 'episode' AND e.index_number IS NOT NULL AND COALESCE(s.genres, '') != 'YouTube'`).all(lib.id);
+         FROM (SELECT parent_id AS pid, index_number AS n FROM items WHERE library_id = ? AND type = 'episode' AND index_number IS NOT NULL GROUP BY parent_id, index_number HAVING COUNT(*) > 1) d
+         JOIN items e ON e.parent_id = d.pid AND e.index_number = d.n AND e.type = 'episode' JOIN items se ON se.id = e.parent_id JOIN items s ON s.id = se.parent_id
+         WHERE COALESCE(s.genres, '') != 'YouTube'`).all(lib.id);
   for (const r of rows) {
     parent.set(r.id, r.id);
     const keys = lib.type === 'movies' ? [`t:${fold(r.title)}|${r.year || ''}`, r.match && `m:${r.match}`] : [`e:${r.parent_id}|${r.index_number}`];
@@ -201,7 +206,6 @@ export function planOrder(show, files, list) {
   return plan.filter((p) => p.to).map((p) => ({ id: p.f.id, from: p.from, to: p.to, why: p.why, sure: p.sure, title: p.title }));
 }
 
-const seriesOf = (lib) => q("SELECT * FROM items WHERE library_id = ? AND type = 'series' AND COALESCE(genres, '') != 'YouTube'").all(lib.id);
 const episodesOf = (id) => q("SELECT e.* FROM items s JOIN items e ON e.parent_id = s.id WHERE s.parent_id = ? AND e.type = 'episode' AND e.path IS NOT NULL").all(id);
 const imagesFrom = (p) => /[\\/]images[\\/](tmdb|tvmaze)-/.test(p || '');
 
@@ -284,15 +288,26 @@ export function repairTitles() {
 }
 
 /** After a scan: orders the shows whose episode lists are known, then hides duplicates. */
-export function tidyLibrary(lib) {
+export async function tidyLibrary(lib) {
   if (lib.type === 'music') return;
   repairTitles();
   let moved = 0;
-  if (lib.type === 'tv') for (const show of seriesOf(lib)) moved += orderShow(show);
+  if (lib.type === 'tv') {
+    // Without a saved episode list there is nothing to compare with, and nothing to undo without earlier fixes.
+    const shows = q(`SELECT * FROM items s WHERE library_id = ? AND type = 'series' AND COALESCE(genres, '') != 'YouTube'
+                     AND (match IN (SELECT match FROM online_episodes) OR EXISTS (SELECT 1 FROM items se JOIN items e ON e.parent_id = se.id AND e.renumber IS NOT NULL WHERE se.parent_id = s.id))`).all(lib.id);
+    for (const show of shows) {
+      moved += orderShow(show);
+      await breath(); // let playback and pages in between shows
+    }
+  }
   const hidden = hideDuplicates(lib);
   if (moved) console.log(`[tidy] ${lib.name}: ${moved} episodes put in order`);
   return { moved, hidden };
 }
+
+/** Lets waiting requests go first. */
+export const breath = () => new Promise((r) => setImmediate(r));
 
 export function orderReport() {
   return q(`SELECT e.id, e.path, e.renumber, s.title AS show FROM items e JOIN items se ON se.id = e.parent_id JOIN items s ON s.id = se.parent_id

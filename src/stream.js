@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
@@ -209,10 +210,12 @@ function runFfmpeg(req, res, args, type, label) {
 
 function ffmpegToFile(args, out) {
   return new Promise((resolve, reject) => {
-    execFile(config.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...args, out], { timeout: 300_000 }, (err, _o, stderr) => {
+    const p = execFile(config.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...args, out], { timeout: 300_000 }, (err, _o, stderr) => {
       if (err) { fs.rmSync(out, { force: true }); return reject(new Error(stderr || err.message)); }
       resolve(out);
     });
+    // Pictures and subtitles give way to video that is being converted for someone.
+    if (p.pid) try { os.setPriority(p.pid, 5); } catch {}
   });
 }
 
@@ -275,7 +278,7 @@ async function resized(src, width) {
   const out = path.join(cacheDir('img'), `${hashName(src, st.mtimeMs, width)}.jpg`);
   if (fs.existsSync(out)) { touch(out); return out; }
   try {
-    return await once(out, () => imageJob(() => ffmpegToFile(['-i', src, '-vf', `scale='min(${width},iw)':-2`, '-frames:v', '1', '-q:v', '3'], out)));
+    return await once(out, () => imageJob(() => ffmpegToFile(['-threads', '1', '-filter_threads', '1', '-i', src, '-threads', '1', '-vf', `scale='min(${width},iw)':-2`, '-frames:v', '1', '-q:v', '3'], out)));
   } catch {
     return src;
   }
@@ -350,4 +353,24 @@ export async function imageFor(item, type, width) {
   const src = await resolveImage(item, type);
   if (!src) return null;
   return resized(src, width ? Math.min(Math.max(Number(width) || 0, 64), 1920) : 0);
+}
+
+/**
+ * Makes the pictures for what was added last, right after a scan, so Home and the top of a library appear at once instead
+ * of being made while someone waits. One at a time, and not while a video is being converted.
+ */
+let warming = false;
+export async function warmImages(libraryId) {
+  if (warming) return;
+  warming = true;
+  try {
+    // The sizes the browser and the TV app ask for.
+    for (const [types, widths] of [[['movie', 'series', 'album'], [320, 300]], [['episode'], [480]]]) {
+      const rows = q(`SELECT * FROM items WHERE library_id = ? AND type IN (SELECT value FROM json_each(?)) AND dup_of IS NULL ORDER BY added_at DESC LIMIT 60`).all(libraryId, JSON.stringify(types));
+      for (const item of rows) for (const w of widths) {
+        if (active.size) return;
+        await imageFor(item, 'poster', w).catch(() => null);
+      }
+    }
+  } finally { warming = false; }
 }

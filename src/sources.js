@@ -7,35 +7,13 @@
 // TMDB needs a free key and knows the most. TVmaze (shows) and Wikipedia (movies) need none.
 import { getSetting } from './db.js';
 import { config } from './config.js';
+import { politeJson } from './polite.js';
 
 export const tmdbKey = () => getSetting('tmdb_key') || config.tmdbKey || '';
 /** TVmaze and Wikipedia are used unless an admin turned them off. */
 export const freeSources = () => (getSetting('free_sources') ?? process.env.SILO_FREE_SOURCES ?? '1') !== '0';
 
-const AGENT = 'Silo media server (https://github.com/zacadieux/silo)';
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export const tuning = { gap: { 'api.tvmaze.com': 550, 'en.wikipedia.org': 250 }, retry: 2000 }; // ms between calls, as each service asks
-const next = new Map(); // host -> when it may be called again
-
-/** GET with each service's own pace, and patience when it says "too many requests". */
-export async function get(url, { headers = {}, tries = 3 } = {}) {
-  const u = new URL(url);
-  const gap = tuning.gap[u.host];
-  if (gap) {
-    const at = Math.max(Date.now(), next.get(u.host) || 0);
-    next.set(u.host, at + gap);
-    if (at > Date.now()) await sleep(at - Date.now());
-  }
-  const res = await fetch(u, { headers: { 'user-agent': AGENT, accept: 'application/json', ...headers }, signal: AbortSignal.timeout(15_000) });
-  if ((res.status === 429 || res.status >= 500) && tries > 1) {
-    await res.body?.cancel?.();
-    await sleep(Math.min(30_000, (Number(res.headers.get('retry-after')) || 0) * 1000 || tuning.retry));
-    return get(url, { headers, tries: tries - 1 });
-  }
-  if (!res.ok) throw Object.assign(new Error(`${u.host} answered ${res.status}`), { status: res.status });
-  return res.json();
-}
-
+const get = politeJson;
 const yearOf = (d) => (/^\d{4}/.test(d || '') ? Number(d.slice(0, 4)) : null);
 const names = (l) => l.filter(Boolean).slice(0, 15).join(', ') || null;
 const plain = (html) => String(html || '').replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&nbsp;/g, ' ').trim();
@@ -50,7 +28,8 @@ export async function tmdb(pathname, params = {}, key = tmdbKey()) {
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
   // v4 read access tokens are long JWTs; v3 keys are 32 hex chars.
   if (key.length <= 40) url.searchParams.set('api_key', key);
-  return get(url, { headers: key.length > 40 ? { authorization: `Bearer ${key}` } : {} });
+  // Whether a key works is asked anew each time.
+  return get(url, { headers: key.length > 40 ? { authorization: `Bearer ${key}` } : {}, remember: pathname !== '/configuration' });
 }
 
 const TMDB = {

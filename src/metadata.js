@@ -5,8 +5,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { q } from './db.js';
 import { config } from './config.js';
+import { polite } from './polite.js';
 import { alike } from './alike.js';
-import { orderShow, hideDuplicates, saveList, savedList } from './organize.js';
+import { orderShow, hideDuplicates, saveList, savedList, breath } from './organize.js';
 import { sourcesFor, sourceById, tmdbKey } from './sources.js';
 
 export { tmdbKey };
@@ -15,7 +16,9 @@ const RETRY = 14 * 86_400_000; // titles that weren't found are tried again afte
 const imagesDir = path.join(config.dataDir, 'images');
 
 /** What the Dashboard shows while titles are looked up. */
-export const lookupState = { running: false, library: null, done: 0, total: 0, found: 0, queue: [], lastError: null };
+export const lookupState = { running: false, library: null, done: 0, total: 0, found: 0, queue: [], lastError: null, paused: null, pausedUntil: 0 };
+/** Changed by tests. again: a title someone asks for again isn't looked up more than once an hour. */
+export const tuning = { margin: 60_000, again: 3600_000 };
 
 async function download(url, name) {
   if (!url) return null;
@@ -24,14 +27,17 @@ async function download(url, name) {
   const dest = path.join(imagesDir, `${name}-${crypto.createHash('sha1').update(url).digest('hex').slice(0, 8)}${ext}`);
   if (fs.existsSync(dest)) return dest;
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(30_000), headers: { 'user-agent': 'Silo media server (https://github.com/zacadieux/silo)' } });
+    const res = await polite(url, { timeout: 30_000 });
     if (!res.ok || !/^image\//.test(res.headers.get('content-type') || 'image/')) return null;
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length < 500) return null;
     fs.writeFileSync(`${dest}.part`, buf);
     fs.renameSync(`${dest}.part`, dest);
     return dest;
-  } catch { return null; }
+  } catch (e) {
+    if (e.code === 'RESTING') throw e; // not "there is no picture": this title is done later
+    return null;
+  }
 }
 
 /** May a lookup replace this picture? Not one from the person's own folders, unless it's gone. */
@@ -73,7 +79,11 @@ async function findMatch(item) {
       // The year in a file name is sometimes off by one, and sources filter strictly.
       if (!hit && item.year && src.id !== 'tvmaze') hit = bestMatch(item.title, item.year, await src.search(item.type, item.title));
       if (hit) return { src, id: hit.id };
-    } catch (e) { error = e; }
+    } catch (e) {
+      // Wait for the better source instead of settling for a lesser one while it takes a break.
+      if (e.code === 'RESTING') throw e;
+      error = e;
+    }
   }
   if (error) throw error; // a source was unreachable: not the same as "not found", so it's tried again next time
   return null;
@@ -166,13 +176,14 @@ export async function searchMatches(item, title, year) {
 export async function artworkOptions(item) {
   const top = item.type === 'season' ? q('SELECT * FROM items WHERE id = ?').get(item.parent_id) : item;
   const kind = top.type;
+  let paused = null;
   const entries = [];
   const [source, id] = String(top.match || (top.tmdb_id > 0 ? `tmdb:${top.tmdb_id}` : '')).split(':');
   if (sourceById(source)?.ready()) entries.push([sourceById(source), id]);
   // Other sources often have more pictures: use them when they clearly have the same title.
   for (const src of sourcesFor(kind)) {
     if (src.id === source) continue;
-    try { const hit = bestMatch(top.title, top.year, await src.search(kind, top.title, top.year)); if (hit) entries.push([src, hit.id]); } catch {}
+    try { const hit = bestMatch(top.title, top.year, await src.search(kind, top.title, top.year)); if (hit) entries.push([src, hit.id]); } catch (e) { if (e.code === 'RESTING') paused = e; }
   }
   const out = { poster: [], backdrop: [], match: null };
   for (const [src, entry] of entries) {
@@ -180,8 +191,9 @@ export async function artworkOptions(item) {
       const r = await src.images(kind, entry, item.type === 'season' ? item.index_number : undefined);
       for (const t of ['poster', 'backdrop']) out[t].push(...r[t].slice(0, 40).map((o) => ({ ...o, source: src.name })));
       if (src.id === source) { const d = await src.details(kind, entry); out.match = { source: src.name, title: d.title, year: d.year }; }
-    } catch (e) { console.warn(`[artwork] ${top.title}: ${e.message}`); }
+    } catch (e) { if (e.code === 'RESTING') paused = e; console.warn(`[artwork] ${top.title}: ${e.message}`); }
   }
+  if (paused && !out.poster.length && !out.backdrop.length) throw paused;
   return out;
 }
 
@@ -195,7 +207,7 @@ function wanted(lib, asked) {
   // A YouTube channel isn't a TV show: its name would match something unrelated.
   return q(`SELECT * FROM items WHERE library_id = ? AND type = ? AND COALESCE(genres, '') != 'YouTube'
             AND (tmdb_id IS NULL OR ((poster IS NULL OR (match IS NULL AND overview IS NULL)${nameless}) AND COALESCE(lookup_at, 0) < ?)) ORDER BY added_at DESC`)
-    .all(lib.id, type, asked ? Date.now() : Date.now() - RETRY);
+    .all(lib.id, type, Date.now() - (asked ? tuning.again : RETRY));
 }
 
 async function lookupLibrary(lib, asked) {
@@ -204,14 +216,16 @@ async function lookupLibrary(lib, asked) {
   const items = wanted(lib, asked);
   Object.assign(lookupState, { library: lib.name, done: 0, total: items.length, found: 0 });
   let failures = 0;
+  let resting = null; // a service that wants to be left alone for a while: stop, and go on after that
   const work = items.slice();
   await Promise.all(Array.from({ length: 3 }, async () => {
-    while (work.length && failures < 6) {
+    while (work.length && failures < 6 && !resting) {
       const item = work.shift();
       try {
         if (await lookupItem(item)) lookupState.found++;
         failures = 0;
       } catch (e) {
+        if (e.code === 'RESTING') { resting = e; return; }
         failures++; // several in a row: the internet or the service is down. The next scan goes on from here.
         lookupState.lastError = e.status === 401 ? 'TMDB doesn\'t accept the API key. Check it in Settings.' : `${item.title}: ${e.message}`;
         console.warn(`[metadata] ${item.title}: ${e.message}`);
@@ -219,7 +233,7 @@ async function lookupLibrary(lib, asked) {
       lookupState.done++;
     }
   }));
-  if (type === 'series') {
+  if (type === 'series' && !resting) {
     // What the real order is: a new list for new matches, and for older ones when episodes were added or two weeks passed.
     for (const s of q("SELECT * FROM items WHERE library_id = ? AND type = 'series' AND (match IS NOT NULL OR tmdb_id > 0) AND COALESCE(genres, '') != 'YouTube'").all(lib.id)) {
       const match = s.match || `tmdb:${s.tmdb_id}`;
@@ -229,20 +243,38 @@ async function lookupLibrary(lib, asked) {
       const saved = savedList(match);
       const fresh = q('SELECT 1 FROM items se JOIN items e ON e.parent_id = se.id WHERE se.parent_id = ? AND e.added_at > ? LIMIT 1').get(s.id, saved?.at || 0);
       if (src?.ready() && (!saved || Date.now() - saved.at > RETRY || (fresh && Date.now() - saved.at > 3600_000))) {
-        try { saveList(match, await src.episodes(id)); } catch (e) { console.warn(`[metadata] ${s.title}: ${e.message}`); }
+        try { saveList(match, await src.episodes(id)); } catch (e) {
+          if (e.code === 'RESTING') { resting = e; break; }
+          console.warn(`[metadata] ${s.title}: ${e.message}`);
+        }
       }
       orderShow({ ...s, match });
+      await breath();
     }
     // Names, plots and pictures for new, moved and still nameless episodes of shows that are already matched.
     for (const s of q(`SELECT DISTINCT s.id, s.match, s.tmdb_id FROM items s JOIN items se ON se.parent_id = s.id JOIN items e ON e.parent_id = se.id
-                       WHERE s.library_id = ? AND s.type = 'series' AND (s.match IS NOT NULL OR s.tmdb_id > 0) AND (e.tmdb_id IS NULL OR (e.${NAMELESS} AND COALESCE(e.lookup_at, 0) < ?))`).all(lib.id, asked ? Date.now() : Date.now() - RETRY)) {
+                       WHERE s.library_id = ? AND s.type = 'series' AND (s.match IS NOT NULL OR s.tmdb_id > 0) AND (e.tmdb_id IS NULL OR (e.${NAMELESS} AND COALESCE(e.lookup_at, 0) < ?))`).all(lib.id, Date.now() - (asked ? tuning.again : RETRY))) {
+      if (resting) break;
       const [source, id] = (s.match || `tmdb:${s.tmdb_id}`).split(':');
       const src = sourceById(source);
-      if (src?.ready()) try { await applySeasons(s.id, src, id); } catch (e) { console.warn(`[metadata] ${e.message}`); }
+      if (src?.ready()) try { await applySeasons(s.id, src, id); } catch (e) { if (e.code === 'RESTING') resting = e; else console.warn(`[metadata] ${e.message}`); }
     }
   }
   hideDuplicates(lib); // the same film under two names is only known after matching
   if (items.length) console.log(`[metadata] ${lib.name}: looked up ${items.length}, found ${lookupState.found}`);
+  if (resting) later(lib.id, asked, resting);
+}
+
+/** Goes on with a library when the service may be asked again (a few minutes extra, so nobody rushes back in). */
+const waiting = new Map(); // library id -> { asked, timer }
+function later(id, asked, e) {
+  clearTimeout(waiting.get(id)?.timer);
+  asked ||= waiting.get(id)?.asked || false;
+  const at = e.until + tuning.margin;
+  const timer = setTimeout(() => { waiting.delete(id); queueLookup([id], asked); }, Math.min(at - Date.now(), 2 ** 31 - 1));
+  timer.unref();
+  waiting.set(id, { asked, timer });
+  Object.assign(lookupState, { paused: e.message, pausedUntil: at });
 }
 
 /** Looks libraries up in the background, one at a time. `asked`: someone pressed the button, so don't wait for the retry date. */
@@ -256,7 +288,7 @@ export function queueLookup(ids, asked = false) {
 
 async function run() {
   lookupState.running = true;
-  lookupState.lastError = null;
+  Object.assign(lookupState, { lastError: null, paused: null, pausedUntil: 0 });
   while (lookupState.queue.length) {
     const { id, asked } = lookupState.queue.shift();
     const lib = q('SELECT * FROM libraries WHERE id = ?').get(id);

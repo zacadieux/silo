@@ -33,6 +33,7 @@ if (args.includes('-J')) {
 const id = target.split('v=')[1];
 const up = [state, ...(state.others || [])].flatMap((c) => [...(c.uploads || []), ...(c.streams || [])]).find((u) => u.id === id);
 if (args.includes('--sponsorblock-mark') && state.sponsorDown) fail('Postprocessing: Unable to communicate with SponsorBlock API: timed out');
+if (args.includes('--write-subs') && state.subsBlocked) fail("Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests");
 if (!up || up.fail) fail(`[youtube] ${id}: ${typeof up?.fail === 'string' ? up.fail : 'Video unavailable'}`);
 const out = opt('-o');
 const file = (ext) => out.replace('%(ext)s', ext);
