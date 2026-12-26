@@ -1,10 +1,11 @@
 // Admin dashboard: libraries, users, settings.
 import { $, esc, api, toast, modal, LANGUAGES } from './util.js';
+import { youtubeTab } from './youtube.js';
 
 const TYPES = { movies: 'Movies', tv: 'TV shows', music: 'Music' };
 let pollTimer = null;
 
-function ago(ts) {
+export function ago(ts) {
   if (!ts) return 'never';
   const s = (Date.now() - ts) / 1000;
   if (s < 60) return 'just now';
@@ -158,7 +159,12 @@ async function librariesTab(el, ctx) {
   };
   clearTimeout(pollTimer);
   if (scan.running || scan.queue.length) {
-    pollTimer = setTimeout(() => { if (location.hash.startsWith('#/admin') && !$('.modal')) librariesTab(el, ctx).then(ctx.onLibrariesChanged); }, 2000);
+    const again = () => {
+      if (!el.isConnected) return;
+      if ($('.modal')) pollTimer = setTimeout(again, 1000); // not under an open dialog, but carry on after it
+      else librariesTab(el, ctx).then(ctx.onLibrariesChanged).catch(() => {});
+    };
+    pollTimer = setTimeout(again, 2000);
   }
 }
 
@@ -416,97 +422,6 @@ async function activityTab(el) {
     }).join('')}</div>`;
   clearTimeout(activityTimer);
   activityTimer = setTimeout(() => { if (location.hash.includes('tab=activity')) activityTab(el).catch(() => {}); }, 5000);
-}
-
-async function youtubeTab(el, ctx) {
-  const [data, libs] = await Promise.all([api('/api/youtube'), api('/api/libraries')]);
-  const tvLibs = libs.filter((l) => l.type === 'tv');
-  const st = data.state;
-  const status = st.running
-    ? `<div class="panel" style="margin-bottom:16px">Checking <b>${esc(st.channel || '…')}</b>${st.video ? ` · downloading “${esc(st.video)}”${st.progress != null ? ` ${Math.round(st.progress)}%` : ''}` : ''}${st.queued ? ` · ${st.queued} more queued` : ''}</div>` : '';
-  const gb = (b) => (b < 1e9 ? `${Math.round(b / 1e6)} MB` : `${(b / 1e9).toFixed(b < 10e9 ? 1 : 0)} GB`);
-  const disks = data.channels.length ? (data.disks || []).map((d) => {
-    const low = d.free < Math.max(d.minFree, Math.min(10e9, d.total * 0.05));
-    const usedPct = Math.min(100, ((d.total - d.free) / d.total) * 100);
-    return `<div class="panel" style="margin-bottom:16px${low ? ';border-color:var(--danger)' : ''}">
-      <div class="row" style="justify-content:space-between"><b>Drive space</b><span class="muted small">${esc(d.path)}</span></div>
-      <div class="meter" style="margin:8px 0 6px"><i style="width:${usedPct.toFixed(1)}%${low ? ';background:var(--danger)' : ''}"></i></div>
-      <div class="small ${low ? '' : 'muted'}" ${low ? 'style="color:var(--danger)"' : ''}>${gb(d.free)} free of ${gb(d.total)} · YouTube videos use ${gb(d.used)}${low ? ` · Running low: downloads pause below ${gb(d.minFree)} free. Lower “keep”, or watch some videos so they can be removed.` : ''}</div></div>`;
-  }).join('') : '';
-  const recent = data.recent?.length ? `<h3 style="margin:22px 0 8px">New downloads</h3><table class="list"><tbody>${data.recent.map((r) => `<tr>
-      <td>${r.itemId ? `<a href="#/item/${r.itemId}"><b>${esc(r.title)}</b></a>` : `<b>${esc(r.title)}</b>`}</td><td class="small muted">${esc(r.channel)}</td><td class="small muted">${ago(r.at)}</td></tr>`).join('')}</tbody></table>` : '';
-  el.innerHTML = `${status}${disks}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add channel</button><button class="btn" data-a="checkall" ${data.channels.length ? '' : 'disabled'}>↻ Check all now</button></div>
-    ${data.channels.length ? `<table class="list"><thead><tr><th>Channel</th><th>Library</th><th>Keep</th><th>Videos</th><th>Last check</th><th></th></tr></thead><tbody>
-      ${data.channels.map((c) => `<tr><td><a href="${esc(c.url)}" target="_blank" rel="noopener"><b>${esc(c.name)}</b></a>${c.lastError ? `<div class="small" style="color:var(--danger)">${esc(c.lastError)}</div>` : ''}</td>
-        <td class="small">${esc(c.libraryName || '')}</td>
-        <td><input type="number" min="1" max="200" value="${c.keep}" data-keep="${c.id}" style="width:64px" title="Newest videos to keep. Older ones are deleted once watched."></td>
-        <td class="small">${c.videos}${c.removed ? ` <span class="muted">(${c.removed} watched &amp; removed)</span>` : ''}</td>
-        <td class="small">${c.checking ? 'checking…' : c.queued ? 'queued' : ago(c.lastChecked)}</td>
-        <td style="white-space:nowrap"><button class="btn sm" data-check="${c.id}">Check now</button> <button class="btn sm danger" data-del="${c.id}">Remove</button></td></tr>`).join('')}
-      </tbody></table>` : '<div class="empty">Add a YouTube channel and Silo downloads its newest videos as a show, then keeps it up to date.</div>'}
-    ${recent}
-    <p class="muted small" style="margin-top:14px">Silo checks every channel every few hours and downloads new uploads (up to 1080p) with yt-dlp. Each channel keeps its newest videos; when newer ones arrive, the oldest ones that have been watched are deleted. Unwatched videos are never deleted.</p>`;
-  const refresh = () => youtubeTab(el, ctx);
-  el.onchange = async (e) => {
-    const id = e.target.dataset.keep;
-    if (!id) return;
-    try { await api(`/api/youtube/${id}`, { method: 'PUT', body: { keep: Number(e.target.value) } }); toast('Saved'); } catch (err) { toast(err.message, true); }
-  };
-  el.onclick = async (e) => {
-    const t = e.target.closest('button');
-    if (!t) return;
-    try {
-      if (t.dataset.a === 'checkall') { await api('/api/youtube/check', { method: 'POST' }); toast('Checking channels…'); refresh(); }
-      if (t.dataset.check) { await api(`/api/youtube/${t.dataset.check}/check`, { method: 'POST' }); toast('Checking…'); refresh(); }
-      if (t.dataset.del) {
-        const c = data.channels.find((x) => x.id === Number(t.dataset.del));
-        const m = modal(`<h3>Remove “${esc(c.name)}”?</h3><p class="muted">Silo stops checking this channel.</p>
-          <label class="row small" style="gap:8px;margin:10px 0"><input type="checkbox" data-r="files"> Also delete the ${c.videos} video${c.videos === 1 ? '' : 's'} Silo downloaded</label>
-          <div class="row"><span class="spacer"></span><button class="btn" data-x="no">Cancel</button><button class="btn primary" data-x="yes">Remove</button></div>`);
-        m.el.onclick = async (ev) => {
-          const x = ev.target.dataset.x;
-          if (x === 'no') m.close();
-          if (x === 'yes') {
-            await api(`/api/youtube/${c.id}${$('[data-r="files"]', m.el).checked ? '?files=1' : ''}`, { method: 'DELETE' });
-            m.close(); ctx.onLibrariesChanged(); refresh();
-          }
-        };
-      }
-      if (t.dataset.a === 'add') {
-        const m = modal(`<h3>Add a YouTube channel</h3><form>
-          <label class="field">Channel<input type="text" name="url" placeholder="@channel or https://www.youtube.com/@channel" required></label>
-          <label class="field">Keep the newest<input type="number" name="keep" value="5" min="1" max="200" style="width:90px"> <span class="small muted">videos (watched ones are replaced by new uploads)</span></label>
-          <label class="field">Library<select name="lib">
-            ${tvLibs.map((l) => `<option value="${l.id}" ${/youtube/i.test(l.name) ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}
-            <option value="" ${tvLibs.some((l) => /youtube/i.test(l.name)) ? '' : 'selected'}>New “YouTube” library (${esc(data.folder)})</option></select></label>
-          <p class="muted small" data-r="msg"></p>
-          <div class="row" style="margin-top:16px"><span class="spacer"></span><button type="button" class="btn" data-x="cancel">Cancel</button><button class="btn primary">Add</button></div></form>`);
-        const form = $('form', m.el);
-        $('[data-x="cancel"]', m.el).onclick = () => m.close();
-        form.onsubmit = async (ev) => {
-          ev.preventDefault();
-          const btn = $('button.primary', form);
-          btn.disabled = true;
-          $('[data-r="msg"]', m.el).textContent = 'Looking up the channel…';
-          try {
-            const r = await api('/api/youtube', { method: 'POST', body: { url: form.url.value.trim(), keep: Number(form.keep.value) || 5, libraryId: Number(form.lib.value) || null } });
-            m.close();
-            toast(`${r.name} added. Downloading its newest videos…`);
-            ctx.onLibrariesChanged();
-            refresh();
-          } catch (err) {
-            btn.disabled = false;
-            $('[data-r="msg"]', m.el).textContent = err.message;
-          }
-        };
-        form.url.focus();
-      }
-    } catch (err) { toast(err.message, true); }
-  };
-  clearTimeout(pollTimer);
-  if (st.running || st.queued) {
-    pollTimer = setTimeout(() => { if (location.hash.includes('tab=youtube') && !$('.modal') && document.activeElement?.type !== 'number') refresh(); }, 3000);
-  }
 }
 
 export async function adminView(params, ctx) {

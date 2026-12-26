@@ -5,7 +5,7 @@ import { config } from './config.js';
 
 const cache = new Map(); // `${id}:${mtime}` -> chapters
 
-export const SKIPPABLE = /^(intro|opening|op|opening credits|title sequence|recap|previously(?: on.*)?|cold open)$/i;
+export const SKIPPABLE = /^(intro|opening|op|opening credits|title sequence|recap|previously(?: on.*)?|cold open|sponsor)$/i; // "Sponsor": marked by Silo's YouTube downloads
 
 const CREDITS = /^(?:(?:end|ending|closing) credits|credits|ending|ed|outro)$/i;
 
@@ -19,7 +19,7 @@ export function chaptersFor(item) {
       try {
         list = (JSON.parse(stdout).chapters || []).map((c, i) => {
           const title = String(c.tags?.title || '').trim();
-          return { start: Number(c.start_time), end: Number(c.end_time), title: title || `Chapter ${i + 1}`, skip: SKIPPABLE.test(title) ? (/recap|previously/i.test(title) ? 'recap' : 'intro') : null, credits: CREDITS.test(title) };
+          return { start: Number(c.start_time), end: Number(c.end_time), title: title || `Chapter ${i + 1}`, skip: SKIPPABLE.test(title) ? (/recap|previously/i.test(title) ? 'recap' : /sponsor/i.test(title) ? 'sponsor' : 'intro') : null, credits: CREDITS.test(title) };
         }).filter((c) => Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start);
       } catch { /* no chapters */ }
       if (err) list = [];

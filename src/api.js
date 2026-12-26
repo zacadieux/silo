@@ -18,7 +18,7 @@ import {
 } from './stream.js';
 import { config } from './config.js';
 import { trickplayFor } from './trickplay.js';
-import { youtubeState, youtubeDir, channelsOut, addChannel, removeChannel, queueYouTube, trimChannel, clampKeep, recentDownloads, youtubeDisks } from './youtube.js';
+import { youtubeState, youtubeDir, channelsOut, addChannel, removeChannel, updateChannel, queueYouTube, recentDownloads, youtubeDisks, lookup, channelVideos, videoAction } from './youtube.js';
 import { diskSpace, isLow } from './disk.js';
 import { listBackups, backupFile, makeBackup, backupState, backupsEnabled, backupKeep, writeCopy } from './backup.js';
 import { currentVersion, updateStatus, checkForUpdate, startInstall } from './updater.js';
@@ -616,24 +616,40 @@ route('GET', '/api/youtube', () => ({
   channels: channelsOut(),
   recent: recentDownloads(12),
   disks: youtubeDisks(),
-  state: { running: youtubeState.running, channel: youtubeState.channel, video: youtubeState.video, progress: youtubeState.progress, queued: youtubeState.queue.length },
+  state: { running: youtubeState.running, channelId: youtubeState.channelId, channel: youtubeState.channel, video: youtubeState.video, progress: youtubeState.progress, queued: youtubeState.queue.length },
   folder: youtubeDir,
 }), { admin: true });
+// For the Add dialog: words → matching channels; any YouTube link → that channel with its newest videos.
+route('GET', '/api/youtube/lookup', async ({ url }) => {
+  try { return await lookup(url.searchParams.get('q')); } catch (e) { throw httpError(400, e.message); }
+}, { admin: true });
+const channelOptions = (b) => ({ keep: b.keep, maxHeight: b.maxHeight, streams: b.streams, sponsors: b.sponsors, minMinutes: b.minMinutes, onlyWords: b.onlyWords, skipWords: b.skipWords });
 route('POST', '/api/youtube', async ({ body }) => {
   try {
-    const ch = await addChannel({ url: body.url, libraryId: body.libraryId || null, keep: body.keep });
+    const ch = await addChannel({ url: body.url, known: body.known, libraryId: body.libraryId || null, ...channelOptions(body) });
     refreshWatchers();
-    return { ok: true, id: ch.id, name: ch.name };
+    return { ok: true, id: ch.id, name: ch.name, libraryId: ch.library_id };
   } catch (e) {
     throw httpError(400, e.message);
   }
 }, { admin: true });
 route('PUT', '/api/youtube/:id', ({ params, body }) => {
-  const ch = q('SELECT * FROM youtube_channels WHERE id = ?').get(Number(params.id));
+  if (!updateChannel(Number(params.id), channelOptions(body))) throw httpError(404, 'Channel not found');
+  return { ok: true };
+}, { admin: true });
+route('GET', '/api/youtube/:id/image', ({ params, req, res }) => {
+  const ch = q('SELECT folder FROM youtube_channels WHERE id = ?').get(Number(params.id));
   if (!ch) throw httpError(404, 'Channel not found');
-  const height = [480, 720, 1080, 1440, 2160].includes(Number(body.maxHeight)) ? Number(body.maxHeight) : ch.max_height;
-  q('UPDATE youtube_channels SET keep = ?, max_height = ? WHERE id = ?').run(body.keep != null ? clampKeep(body.keep) : ch.keep, height, ch.id);
-  if (trimChannel({ ...ch, keep: body.keep != null ? clampKeep(body.keep) : ch.keep })) queueScan([ch.library_id]);
+  sendFile(req, res, path.join(ch.folder, 'poster.jpg'), { cache: 'private, max-age=86400' });
+}, { admin: true });
+route('GET', '/api/youtube/:id/videos', async ({ params, url }) => {
+  let r;
+  try { r = await channelVideos(Number(params.id), Number(url.searchParams.get('older')) || 0); } catch (e) { throw httpError(400, e.message); }
+  if (!r) throw httpError(404, 'Channel not found');
+  return r;
+}, { admin: true });
+route('POST', '/api/youtube/:id/videos/:video', ({ params, body }) => {
+  if (!videoAction(Number(params.id), params.video, body.action)) throw httpError(404, 'Video not found');
   return { ok: true };
 }, { admin: true });
 route('POST', '/api/youtube/check', () => { queueYouTube(q('SELECT id FROM youtube_channels').all().map((r) => r.id)); return { ok: true }; }, { admin: true });

@@ -41,6 +41,17 @@ test('channel addresses', () => {
   assert.equal(yt.channelUrl('UCaaaaaaaaaaaaaaaaaaaaaa'), 'https://www.youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa');
   assert.throws(() => yt.channelUrl('https://vimeo.com/x'));
   assert.throws(() => yt.channelUrl('https://www.youtube.com/watch?v=abc'));
+  assert.equal(yt.parseInput('https://youtu.be/dQw4w9WgXcQ?t=3').url, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  assert.equal(yt.parseInput('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLabcdefghijk').kind, 'video');
+  assert.equal(yt.parseInput('youtube.com/shorts/dQw4w9WgXcQ').kind, 'video');
+  assert.equal(yt.parseInput('https://www.youtube.com/playlist?list=PLabcdefghijk').kind, 'playlist');
+  assert.equal(yt.parseInput('m.youtube.com/@Some.One/streams').url, 'https://www.youtube.com/@Some.One');
+  assert.deepEqual(yt.parseInput(' this old house '), { kind: 'search', text: 'this old house' });
+  assert.equal(yt.parseInput('A.J. / Tools').kind, 'search');
+  assert.throws(() => yt.parseInput('https://vimeo.com/123'), /YouTube link/);
+  assert.throws(() => yt.parseInput('vimeo.com/123'), /YouTube link/);
+  assert.throws(() => yt.parseInput('https://notyoutube.com/@x'), /YouTube link/);
+  assert.throws(() => yt.parseInput('  '));
   assert.equal(yt.safeName('a/b: c?'), 'a b c');
 });
 
@@ -153,5 +164,159 @@ test('adding the same channel twice is refused; removing can delete its files', 
   const ch = q('SELECT * FROM youtube_channels').get();
   yt.removeChannel(ch.id, true);
   assert.equal(q('SELECT COUNT(*) AS n FROM youtube_channels').get().n, 0);
+  assert.ok(!fs.existsSync(ch.folder));
+});
+
+const row = (id) => q('SELECT status, attempts, error FROM youtube_videos WHERE video_id = ?').get(id);
+const fresh = (more = {}) => {
+  for (const k of Object.keys(state)) if (!['channel', 'channelId'].includes(k)) delete state[k];
+  Object.assign(state, { uploads: uploads(1, 15) }, more);
+  save();
+};
+const get = (id) => q('SELECT * FROM youtube_channels WHERE id = ?').get(id);
+
+test('finding a channel: by name, by a video or playlist link', async () => {
+  fresh({ found: [{ channel_id: 'UCyyyyyyyyyyyyyyyyyyyyyy', channel: 'This Old House', uploader_id: '@thisoldhouse', channel_follower_count: 2500000, description: 'Homes', channel_is_verified: true,
+    thumbnails: [{ url: '//yt3.ggpht.com/small', width: 88, height: 88 }, { url: '//yt3.ggpht.com/big', width: 176, height: 176 }] }, { id: 'a video', title: 'not a channel' }] });
+  const r = await yt.lookup('old house');
+  assert.equal(r.channels.length, 1);
+  assert.deepEqual([r.channels[0].name, r.channels[0].handle, r.channels[0].avatar, r.channels[0].added], ['This Old House', '@thisoldhouse', 'https://yt3.ggpht.com/big', false]);
+  for (const link of ['https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'https://www.youtube.com/playlist?list=PLabcdefghijk']) {
+    const c = (await yt.lookup(link)).channel;
+    assert.equal(c.channelId, state.channelId);
+    assert.equal(c.name, 'Test: Channel');
+    assert.equal(c.videos.length, 6);
+    assert.equal(c.subscribers, 1234567);
+  }
+});
+
+test('filters leave videos out, and do not use up the first downloads', async () => {
+  fresh();
+  state.uploads[0].title = 'LIVE: giveaway';
+  state.uploads[1].duration = 45;
+  state.uploads[2].availability = 'subscriber_only';
+  save();
+  const ch = await yt.addChannel({ url: '@test', keep: 3, minMinutes: 2, skipWords: 'live:, trailer', maxHeight: 720, check: false });
+  await yt.checkChannel(ch.id);
+  assert.deepEqual(files(ch).map((f) => f.video_id), ['vid00000010', 'vid00000011', 'vid00000012']);
+  assert.match(row('vid00000015').error, /live:/);
+  assert.match(row('vid00000014').error, /Shorter than 2 min/);
+  assert.equal(row('vid00000013'), undefined, 'members-only: not noted, so it downloads if it opens up');
+  assert.match(fs.readFileSync(process.env.FAKE_YT_STATE + '.log', 'utf8'), /height<=720/);
+
+  // Any of them can still be fetched by hand, and deleted again.
+  assert.ok(yt.videoAction(ch.id, 'vid00000014', 'get'));
+  await yt.checkChannel(ch.id);
+  assert.equal(row('vid00000014').status, 'downloaded');
+  const list = (await yt.channelVideos(ch.id)).videos;
+  assert.equal(list[0].id, 'vid00000014');
+  assert.ok(list[0].size > 0);
+  const file = files(ch).at(-1).file;
+  yt.videoAction(ch.id, 'vid00000014', 'delete');
+  assert.equal(row('vid00000014').status, 'removed');
+  assert.ok(!fs.existsSync(file));
+
+  // Changing settings keeps the ones that weren't given.
+  const now = yt.updateChannel(ch.id, { onlyWords: 'Roof ,  deck' });
+  assert.deepEqual([now.keep, now.max_height, now.min_seconds, now.only_words, now.skip_words], [3, 720, 120, 'Roof, deck', 'live:, trailer']);
+  assert.equal(yt.leftOut(now, { title: 'A new DECK' }), null);
+  assert.ok(yt.leftOut(now, { title: 'A new door' }));
+  yt.removeChannel(ch.id, true);
+});
+
+test('older videos can be listed and downloaded', async () => {
+  fresh({ uploads: uploads(1, 60) });
+  const ch = await yt.addChannel({ url: '@test', keep: 2, check: false });
+  await yt.checkChannel(ch.id);
+  assert.equal((await yt.channelVideos(ch.id)).videos.length, 15);
+  state.uploads = [...uploads(61, 61), ...state.uploads];
+  save();
+  const r = await yt.channelVideos(ch.id, 50);
+  assert.equal(r.videos.length, 49);
+  assert.equal(r.more, true);
+  assert.equal(row('vid00000061'), undefined, 'a new upload is left for the next check');
+  yt.videoAction(ch.id, 'vid00000020', 'get');
+  await yt.checkChannel(ch.id);
+  assert.equal(row('vid00000020').status, 'downloaded');
+  assert.equal(row('vid00000061').status, 'downloaded');
+  yt.removeChannel(ch.id, true);
+});
+
+test('live streams: on request, or when a channel has nothing else', async () => {
+  const day = (n) => 1_790_000_000 + n * 86_400;
+  fresh({ uploads: uploads(1, 4).map((v, i) => ({ ...v, at: day(10 - i * 2) })), streams: [{ id: 'strm0000001', title: 'Stream', date: '20260301', at: day(9) }, { id: 'strm0000002', title: 'On now', live: 'is_live', at: day(11) }] });
+  const a = await yt.addChannel({ url: '@test', keep: 2, streams: true, check: false });
+  await yt.checkChannel(a.id);
+  assert.deepEqual(files(a).map((f) => f.video_id).sort(), ['strm0000001', 'vid00000004']);
+  yt.removeChannel(a.id, true);
+  state.noVideos = true;
+  save();
+  const b = await yt.addChannel({ url: '@test', check: false });
+  assert.equal(get(b.id).streams, 1);
+  await yt.checkChannel(b.id);
+  assert.deepEqual(files(b).map((f) => f.video_id), ['strm0000001']);
+  yt.removeChannel(b.id, true);
+  delete state.streams;
+  save();
+  await assert.rejects(yt.addChannel({ url: '@test', check: false }), /no videos or live streams/);
+});
+
+test('failures: for good, not yet, and when YouTube blocks the server', async () => {
+  fresh();
+  state.uploads[0].fail = 'Join this channel to get access to members-only content';
+  state.uploads[1].fail = 'Premieres in 5 hours';
+  save();
+  const ch = await yt.addChannel({ url: '@test', keep: 3, check: false });
+  let r = await yt.checkChannel(ch.id);
+  assert.equal(r.error, null);
+  assert.deepEqual([row('vid00000015').status, row('vid00000014').status, row('vid00000014').attempts, row('vid00000013').status], ['skipped', 'failed', 0, 'downloaded']);
+  state.uploads = [...uploads(16, 18), ...state.uploads];
+  for (const u of state.uploads.slice(0, 3)) u.fail = "Sign in to confirm you're not a bot. Use --cookies";
+  save();
+  r = await yt.checkChannel(ch.id);
+  assert.match(r.error, /prove it isn't a bot/);
+  assert.deepEqual([16, 17, 18].map((n) => row(`vid000000${n}`).attempts), [0, 0, 0]);
+  for (const u of state.uploads) delete u.fail;
+  save();
+  await yt.checkChannel(ch.id);
+  assert.equal(row('vid00000018').status, 'downloaded');
+  yt.removeChannel(ch.id, true);
+});
+
+test('sponsor segments are optional and never stop a download', async () => {
+  fresh({ sponsorDown: true });
+  const ch = await yt.addChannel({ url: '@test', keep: 1, sponsors: true, check: false });
+  assert.equal((await yt.checkChannel(ch.id)).error, null);
+  assert.equal(files(ch).length, 1);
+  assert.match(fs.readFileSync(process.env.FAKE_YT_STATE + '.log', 'utf8'), /--sponsorblock-chapter-title Sponsor/);
+  yt.removeChannel(ch.id, true);
+});
+
+test('adding many: known names need no lookup, same names get their own folders', async () => {
+  fresh({ others: [{ channelId: 'UCaaaaaaaaaaaaaaaaaaaaaa', channel: 'Tools', uploads: uploads(101, 103) }, { channelId: 'UCbbbbbbbbbbbbbbbbbbbbbb', channel: 'Tools', uploads: uploads(201, 203) }] });
+  const lines = () => fs.readFileSync(process.env.FAKE_YT_STATE + '.log', 'utf8').split('\n').length;
+  const before = lines();
+  const a = await yt.addChannel({ known: { channelId: 'UCaaaaaaaaaaaaaaaaaaaaaa', name: 'Tools' }, keep: 1, check: false });
+  const b = await yt.addChannel({ known: { channelId: 'UCbbbbbbbbbbbbbbbbbbbbbb', name: 'Tools' }, keep: 1, check: false });
+  assert.equal(lines(), before);
+  assert.notEqual(a.folder, b.folder);
+  await assert.rejects(yt.addChannel({ known: { channelId: 'UCaaaaaaaaaaaaaaaaaaaaaa', name: 'Other' }, check: false }), /already added/);
+  await yt.checkChannel(b.id);
+  assert.deepEqual(files(b).map((f) => f.video_id), ['vid00000203']);
+  assert.match(fs.readFileSync(path.join(b.folder, 'tvshow.nfo'), 'utf8'), /A channel about tests/);
+  yt.removeChannel(a.id, true);
+  yt.removeChannel(b.id, true);
+});
+
+test('removing a channel stops its download', async () => {
+  fresh({ slow: 20_000 });
+  const ch = await yt.addChannel({ url: '@test', keep: 2, check: false });
+  const t = Date.now();
+  const checking = yt.checkChannel(ch.id);
+  while (yt.youtubeState.progress == null) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(Math.round(yt.youtubeState.progress), 38);
+  yt.removeChannel(ch.id, true);
+  await checking;
+  assert.ok(Date.now() - t < 10_000);
   assert.ok(!fs.existsSync(ch.folder));
 });

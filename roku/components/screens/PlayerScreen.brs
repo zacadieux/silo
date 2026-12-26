@@ -233,6 +233,8 @@ sub onPosition()
         m.skipChapter = ch
         if ch.skip = "recap"
             m.skipText.text = "Press UP to skip recap"
+        else if ch.skip = "sponsor"
+            m.skipText.text = "Press UP to skip sponsor"
         else if ch.skip = "next"
             m.skipText.text = "Press UP for next episode"
         else

@@ -152,7 +152,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     const c = chapterAt(p);
     const btn = r('skip');
     const show = c?.skip && c.end - p > 2;
-    if (show) btn.textContent = c.skip === 'recap' ? 'Skip recap ⏭' : 'Skip intro ⏭';
+    if (show) btn.textContent = `Skip ${['recap', 'sponsor'].includes(c.skip) ? c.skip : 'intro'} ⏭`;
     btn.hidden = !show;
     btn.dataset.to = show ? String(c.end) : '';
   }
