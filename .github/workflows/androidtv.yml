@@ -66,9 +66,20 @@ jobs:
           name: silo-googletv
           path: ${{ runner.temp }}/silo-googletv.apk
 
-      # A stable download link for installing on a TV with the Downloader app.
+      - name: Which key signed it
+        run: |
+          cert=$(keytool -printcert -jarfile "$RUNNER_TEMP/silo-googletv.apk")
+          sha=$(echo "$cert" | grep -m1 'SHA256:' | sed 's/.*SHA256: *//')
+          if echo "$cert" | grep -q 'CN=Android Debug'; then
+            echo "::warning title=Temporary key::Signed with a throwaway key: it can't be installed over an older version. Check the SILO_KEYSTORE_B64 secret."
+          else
+            echo "::notice title=Release key::Signed with your permanent key, SHA-256 $sha"
+          fi
+
+      # A stable download link for installing on a TV with the Downloader app. Only from main, whether pushed or
+      # started with "Run workflow", so work on other branches never replaces it.
       - name: Publish test build
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

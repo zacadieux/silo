@@ -12,7 +12,7 @@ An Android TV / Google TV app for Silo, written in Kotlin with Compose for TV an
 
 ## Installing a test build
 
-Every push that changes `androidtv/` builds an APK and publishes it as the **androidtv-latest** pre-release:
+Every push to main that changes `androidtv/` (or *Run workflow* on the Actions page) builds an APK and publishes it as the **androidtv-latest** pre-release:
 
 `https://github.com/zacadieux/silo/releases/download/androidtv-latest/silo-googletv.apk`
 
