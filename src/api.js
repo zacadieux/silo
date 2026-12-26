@@ -135,7 +135,7 @@ function serialize(item, user, { detail = false, ctx = null } = {}) {
       // The other files of the same movie or episode, best first.
       if (item.type === 'movie' || item.type === 'episode') {
         const main = item.dup_of || item.id;
-        const copies = q('SELECT id, path, size, height, video_codec, dup_of FROM items WHERE id = ? OR dup_of = ? ORDER BY dup_of IS NOT NULL, height DESC, size DESC').all(main, main);
+        const copies = q('SELECT id, path, size, height, video_codec, dup_of FROM items WHERE id = ? OR (dup_of IS NOT NULL AND dup_of = ?) ORDER BY dup_of IS NOT NULL, height DESC, size DESC').all(main, main);
         if (copies.length > 1) out.copies = copies.map((c) => ({ id: c.id, file: path.basename(c.path), size: c.size, height: c.height, codec: c.video_codec, hidden: c.dup_of !== null }));
         if (item.renumber) out.renumber = JSON.parse(item.renumber);
       }
@@ -795,11 +795,8 @@ route('GET', '/api/items/:id/similar', ({ params, url, user }) => {
   const item = getItem(params.id, user);
   if (item.type !== 'movie' && item.type !== 'series') return { items: [] };
   const limit = Math.min(Math.max(1, Number(url.searchParams.get('limit')) || 16), 40);
-  const rows = q(`SELECT id, genres, people, year, rating, collection,
-                    COALESCE((SELECT p.played FROM progress p WHERE p.item_id = items.id AND p.user_id = ?), 0) AS played
-                  FROM items WHERE type = ?${libSql(user)}`).all(user.id, item.type);
-  const uses = new Map();
-  for (const r of rows) { r.g = new Set(words(r.genres)); for (const g of r.g) uses.set(g, (uses.get(g) || 0) + 1); }
+  const { rows, uses } = tastes(item.type);
+  const played = new Set(q('SELECT item_id FROM progress WHERE user_id = ? AND played = 1').all(user.id).map((r) => r.item_id));
   const genres = new Set(words(item.genres));
   const cast = new Set(words(item.people));
   const scored = [];
@@ -807,17 +804,37 @@ route('GET', '/api/items/:id/similar', ({ params, url, user }) => {
     if (r.id === item.id) continue;
     let score = 0;
     for (const g of genres) if (r.g.has(g)) score += 1 + Math.log(rows.length / uses.get(g));
-    if (cast.size) for (const p of words(r.people)) if (cast.has(p)) score += 1.5;
+    if (cast.size) for (const p of r.p) if (cast.has(p)) score += 1.5;
     if (item.collection && r.collection === item.collection) score += 6;
     if (!score) continue;
     if (item.year && r.year) score += Math.max(0, 1 - Math.abs(item.year - r.year) / 20);
-    score += (r.rating || 0) / 20 - (r.played ? 0.75 : 0);
+    score += (r.rating || 0) / 20 - (played.has(r.id) ? 0.75 : 0);
     scored.push([score, r.id]);
   }
-  const ids = scored.sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, limit).map((s) => s[1]);
-  const byId = new Map(q('SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(ids)).map((r) => [r.id, r]));
-  return { items: serializeMany(ids.map((id) => byId.get(id)).filter(Boolean), user) };
+  scored.sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+  // The list above knows every title; what this person may see is checked here, best first.
+  const out = [];
+  for (let i = 0; i < scored.length && out.length < limit; i += 100) {
+    const part = scored.slice(i, i + 100).map((s) => s[1]);
+    const ok = new Map(q(`SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))${libSql(user)}`).all(JSON.stringify(part)).map((r) => [r.id, r]));
+    for (const id of part) if (ok.has(id) && out.length < limit) out.push(ok.get(id));
+  }
+  return { items: serializeMany(out, user) };
 });
+
+/** Genres and cast of every movie or show, split into words once and kept for a few minutes ("More like this" compares with all). */
+const tasteCache = new Map();
+function tastes(type) {
+  const hit = tasteCache.get(type);
+  if (hit && Date.now() - hit.at < 300_000) return hit;
+  const rows = q('SELECT id, genres, people, year, rating, collection FROM items WHERE type = ? AND dup_of IS NULL').all(type)
+    .map((r) => ({ id: r.id, year: r.year, rating: r.rating, collection: r.collection, g: new Set(words(r.genres)), p: words(r.people) }));
+  const uses = new Map();
+  for (const r of rows) for (const g of r.g) uses.set(g, (uses.get(g) || 0) + 1);
+  const made = { at: Date.now(), rows, uses };
+  tasteCache.set(type, made);
+  return made;
+}
 
 route('GET', '/api/items/:id/tracks', ({ params, user }) => {
   const item = getItem(params.id, user);
@@ -953,7 +970,8 @@ route('GET', '/api/items/:id/image', async ({ user, params, url, req, res }) => 
   const item = getItem(params.id, user);
   const file = await imageFor(item, url.searchParams.get('type') === 'backdrop' ? 'backdrop' : 'poster', url.searchParams.get('w'));
   if (!file) { res.writeHead(404, { 'Cache-Control': 'private, max-age=600' }); res.end(); return; }
-  sendFile(req, res, file, { cache: 'private, max-age=86400' });
+  // Shown at once from the browser's own copy, and refreshed behind the scenes once that is a day old.
+  sendFile(req, res, file, { cache: 'private, max-age=86400, stale-while-revalidate=2592000' });
 });
 
 route('GET', '/api/items/:id/preview', async ({ user, params, url, req, res }) => {
@@ -1313,15 +1331,19 @@ route('GET', '/api/search', ({ url, user }) => {
   // Then movies and shows by cast, genre or description (2+ letters), and albums by genre.
   const deep = term.length >= 2;
   const inCast = L("fold(COALESCE(people, ''))");
-  const rows = q(`WITH hit AS (SELECT id FROM items WHERE type IN ('movie','series','episode','artist','album','track')${libSql(user)} AND ${inTitle}
-                    ${deep ? `UNION SELECT id FROM items WHERE type IN ('movie','series')${libSql(user)} AND (${inCast} OR ${L('genres')} OR ${L('overview')})
-                    UNION SELECT id FROM items WHERE type = 'album'${libSql(user)} AND ${L('genres')}` : ''})
-                  SELECT items.*, CASE WHEN ${inTitle} THEN 'title' WHEN ${inCast} THEN 'cast' WHEN ${L('genres')} THEN 'genre' ELSE 'plot' END AS matched
-                  FROM hit JOIN items ON items.id = hit.id
-                  ORDER BY CASE matched WHEN 'title' THEN 0 WHEN 'cast' THEN 1 WHEN 'genre' THEN 2 ELSE 3 END,
-                           CASE WHEN ${L('fold(title)')} THEN 0 WHEN ${L('fold(title)')} THEN 1 ELSE 2 END,
-                           CASE type WHEN 'movie' THEN 0 WHEN 'series' THEN 0 WHEN 'artist' THEN 1 WHEN 'album' THEN 2 ELSE 3 END, sort_title
-                  LIMIT 120`).all(...wordArgs, ...(deep ? [`%${plain}%`, like, like, like] : []), ...wordArgs, `%${plain}%`, like, `${plain}%`, `%${plain}%`);
+  // Only ids and what they are ranked by are sorted; the full rows are fetched for the ones that are shown. `names` starts
+  // with the title, so it also tells which titles begin with the words.
+  const shown = libSql(user);
+  const ranked = q(`WITH hit AS (SELECT id, 0 AS m, names, type FROM items WHERE type IN ('movie','series','episode','artist','album','track')${shown} AND ${inTitle}
+                      ${deep ? `UNION ALL SELECT id, CASE WHEN ${inCast} THEN 1 WHEN ${L('genres')} THEN 2 ELSE 3 END, names, type FROM items
+                        WHERE type IN ('movie','series')${shown} AND NOT (${inTitle}) AND (${inCast} OR ${L('genres')} OR ${L('overview')})
+                      UNION ALL SELECT id, 2, names, type FROM items WHERE type = 'album'${shown} AND ${L('genres')} AND NOT (${inTitle})` : ''}),
+                    best AS (SELECT id, m, CASE WHEN ${L('names')} THEN 0 WHEN ${L('names')} THEN 1 ELSE 2 END AS s,
+                      CASE type WHEN 'movie' THEN 0 WHEN 'series' THEN 0 WHEN 'artist' THEN 1 WHEN 'album' THEN 2 ELSE 3 END AS k, names FROM hit)
+                    SELECT id, m FROM best ORDER BY m, s, k, names LIMIT 120`)
+    .all(...wordArgs, ...(deep ? [`%${plain}%`, like, ...wordArgs, `%${plain}%`, like, like, like, ...wordArgs] : []), `${plain}%`, `%${plain}%`);
+  const full = new Map(q('SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(ranked.map((r) => r.id))).map((r) => [r.id, r]));
+  const rows = ranked.map((r) => ({ ...full.get(r.id), matched: ['title', 'cast', 'genre', 'plot'][r.m] }));
   const out = decorateMany(rows, user);
   rows.forEach((r, i) => { out[i].matched = r.matched; });
   return { results: out };
@@ -1481,7 +1503,7 @@ route('PUT', '/api/settings', async ({ body }) => {
   for (const [k, setting] of [['autoDuplicates', 'auto_duplicates'], ['autoOrder', 'auto_order']]) {
     if (body[k] === undefined) continue;
     setSetting(setting, body[k] ? '1' : '0');
-    for (const lib of q('SELECT * FROM libraries').all()) tidyLibrary(lib);
+    for (const lib of q('SELECT * FROM libraries').all()) await tidyLibrary(lib);
   }
   if (body.freeSources !== undefined) {
     setSetting('free_sources', body.freeSources ? '1' : '0');

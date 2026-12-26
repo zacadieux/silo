@@ -86,7 +86,7 @@ test('episodes are placed by their title, date or running number', () => {
   assert.deepEqual(readName('/tv/Show/Show S01E02 - A Title.mkv', 'Show'), { from: { s: 1, e: 2 }, title: 'A Title', absolute: null, date: null });
 });
 
-test('fixes are applied to the library, stay after scans, and can be undone', () => {
+test('fixes are applied to the library, stay after scans, and can be undone', async () => {
   const show = add({ library_id: 2, type: 'series', title: 'Firefly', key: 'series:/tv/firefly', match: 'tvmaze:180' });
   const s1 = add({ library_id: 2, type: 'season', title: 'Season 1', key: 'season:series:/tv/firefly:1', parent_id: show, index_number: 1 });
   const ep = (e, name, o = {}) => add({ library_id: 2, type: 'episode', parent_id: s1, parent_index: 1, index_number: e, title: name || `Episode ${e}`, file_title: name, sort_title: `0001-0000${e}`,
@@ -94,14 +94,14 @@ test('fixes are applied to the library, stay after scans, and can be undone', ()
   const a = ep(1, 'Bushwhacked');
   const b = ep(2, 'The Train Job');
   const c = ep(5, 'Jaynestown');
-  tidyLibrary(tv);
+  await tidyLibrary(tv);
   assert.equal(row(a).index_number, 1, 'nothing happens before the real order is known');
   saveList('tvmaze:180', LIST);
-  assert.deepEqual(tidyLibrary(tv), { moved: 3, hidden: 0 });
+  assert.deepEqual(await tidyLibrary(tv), { moved: 3, hidden: 0 });
   assert.deepEqual([a, b, c].map((id) => [row(id).parent_index, row(id).index_number]), [[1, 2], [1, 1], [2, 1]]);
   assert.deepEqual([row(a).title, row(a).tmdb_id, row(a).sort_title], ['Bushwhacked', null, '0001-00002']);
   assert.deepEqual([row(row(c).parent_id).title, row(row(c).parent_id).parent_id], ['Season 2', show]);
-  assert.deepEqual(tidyLibrary(tv), { moved: 0, hidden: 0 }, 'stable');
+  assert.deepEqual(await tidyLibrary(tv), { moved: 0, hidden: 0 }, 'stable');
 
   q('UPDATE items SET parent_id = ?, parent_index = 1, index_number = 1 WHERE id = ?').run(s1, a); // the file changed and was read again
   assert.equal(orderShow(row(show)), 1);
@@ -110,13 +110,13 @@ test('fixes are applied to the library, stay after scans, and can be undone', ()
   decide(row(c), 'undo');
   assert.deepEqual([row(c).parent_index, row(c).index_number, row(c).parent_id], [1, 5, s1]);
   assert.equal(q("SELECT COUNT(*) AS n FROM items WHERE type = 'season' AND parent_id = ?").get(show).n, 1, 'the empty season goes');
-  tidyLibrary(tv);
+  await tidyLibrary(tv);
   assert.equal(row(c).index_number, 5, 'an undone fix stays undone');
   decide(row(c), 'apply');
   assert.equal(row(c).parent_index, 2);
 
   setSetting('auto_order', '0');
-  tidyLibrary(tv);
+  await tidyLibrary(tv);
   assert.deepEqual([row(a).index_number, row(b).index_number, row(c).parent_index], [1, 2, 2], 'off: only what someone applied stays');
   setSetting('auto_order', '1');
 
@@ -124,6 +124,6 @@ test('fixes are applied to the library, stay after scans, and can be undone', ()
   const d = ep(6, 'Unknown Story');
   const e = ep(6, 'Another Tale');
   const twin = ep(6, 'Unknown Story', { height: 480 });
-  tidyLibrary(tv);
+  await tidyLibrary(tv);
   assert.deepEqual([d, e, twin].map((id) => row(id).dup_of), [null, null, d]);
 });

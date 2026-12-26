@@ -7,7 +7,8 @@ import {
   parseMovie, parseEpisode, parseTitleYear, parseTrackFile, parseIndex, sortTitle, yearFrom, cleanTitle,
 } from './parse.js';
 import { queueLookup } from './metadata.js';
-import { tidyLibrary } from './organize.js';
+import { tidyLibrary, breath } from './organize.js';
+import { warmImages } from './stream.js';
 import { readNfo, nfoFields, clearNfoCache } from './nfo.js';
 import { cleanRating, ratingLevel } from './ratings.js';
 
@@ -348,11 +349,12 @@ export async function scanLibrary(libraryId) {
     scanProblems.set(lib.id, problems.slice(0, 200));
   });
   dirCache.clear();
-  refreshRatings(lib);
+  await refreshRatings(lib);
   console.log(`[scan] ${lib.name}: ${files.length} files, ${added} added, ${updated} updated, ${moved} moved, ${removed} removed, ${failed} failed`);
 
-  tidyLibrary(lib);
+  await tidyLibrary(lib);
   hooks.lookup(lib.id);
+  hooks.warm(lib.id);
   return { files: files.length, added, updated, moved, removed, failed, offline };
 }
 
@@ -360,36 +362,34 @@ export async function scanLibrary(libraryId) {
  * Age ratings for kids profiles: read from NFOs on every scan (cheap, NFOs are cached), so existing
  * libraries get them without re-probing media. Seasons and episodes take their show's rating.
  */
-export function refreshRatings(lib) {
+export async function refreshRatings(lib) {
   if (lib.type === 'music') return;
   const top = lib.type === 'movies' ? 'movie' : 'series';
+  // Only what changed is written: rewriting every title on every scan kept the disk and everyone's pages waiting.
+  const save = q('UPDATE items SET content_rating = ? WHERE id = ?');
+  let n = 0;
+  for (const it of q('SELECT id, path, content_rating, overrides FROM items WHERE library_id = ? AND type = ?').all(lib.id, top)) {
+    if (!it.path) continue;
+    if (++n % 25 === 0) await breath(); // reading .nfo files from a network drive takes a while
+    const base = path.basename(it.path, path.extname(it.path));
+    const candidates = top === 'movie' ? [path.join(path.dirname(it.path), `${base}.nfo`), path.join(path.dirname(it.path), 'movie.nfo')] : [path.join(it.path, 'tvshow.nfo')];
+    const rating = cleanRating(readNfo(candidates)?.contentRating);
+    if ((rating ?? null) !== it.content_rating && !it.overrides?.includes('"content_rating"')) save.run(rating, it.id);
+  }
   tx(() => {
-    for (const it of q('SELECT id, path, overrides FROM items WHERE library_id = ? AND type = ?').all(lib.id, top)) {
-      if (!it.path) continue;
-      let candidates;
-      if (top === 'movie') {
-        const dir = path.dirname(it.path);
-        const base = path.basename(it.path, path.extname(it.path));
-        candidates = [path.join(dir, `${base}.nfo`), path.join(dir, 'movie.nfo')];
-      } else candidates = [path.join(it.path, 'tvshow.nfo')];
-      const rating = cleanRating(readNfo(candidates)?.contentRating);
-      q('UPDATE items SET content_rating = ? WHERE id = ?').run(rating, it.id); // hand edits are re-applied by the trigger
+    for (const it of q('SELECT id, content_rating, rating_level FROM items WHERE library_id = ? AND type = ?').all(lib.id, top)) {
+      const level = ratingLevel(it.content_rating) ?? null;
+      if (level !== it.rating_level) q('UPDATE items SET rating_level = ? WHERE id = ?').run(level, it.id);
     }
-    for (const it of q('SELECT id, content_rating FROM items WHERE library_id = ? AND type = ?').all(lib.id, top)) {
-      q('UPDATE items SET rating_level = ? WHERE id = ?').run(ratingLevel(it.content_rating), it.id);
-    }
-    if (top === 'series') {
-      for (const t of ['season', 'episode']) {
-        q(`UPDATE items SET content_rating = (SELECT p.content_rating FROM items p WHERE p.id = items.parent_id),
-                            rating_level = (SELECT p.rating_level FROM items p WHERE p.id = items.parent_id)
-           WHERE library_id = ? AND type = ?`).run(lib.id, t);
-      }
+    if (top === 'series') for (const t of ['season', 'episode']) {
+      q(`UPDATE items SET content_rating = p.content_rating, rating_level = p.rating_level FROM items p
+         WHERE p.id = items.parent_id AND items.library_id = ? AND items.type = ? AND (items.content_rating IS NOT p.content_rating OR items.rating_level IS NOT p.rating_level)`).run(lib.id, t);
     }
   });
 }
 
 /** Online lookups run beside scans, so a slow service never holds up new files (replaceable in tests). */
-export const hooks = { lookup: (id) => queueLookup([id]) };
+export const hooks = { lookup: (id) => queueLookup([id]), warm: (id) => { warmImages(id).catch(() => {}); } };
 
 /** Queue scans so only one runs at a time. */
 export function queueScan(libraryIds) {

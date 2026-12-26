@@ -7,7 +7,7 @@ import { q } from './db.js';
 import { config } from './config.js';
 import { polite } from './polite.js';
 import { alike } from './alike.js';
-import { orderShow, hideDuplicates, saveList, savedList } from './organize.js';
+import { orderShow, hideDuplicates, saveList, savedList, breath } from './organize.js';
 import { sourcesFor, sourceById, tmdbKey } from './sources.js';
 
 export { tmdbKey };
@@ -249,6 +249,7 @@ async function lookupLibrary(lib, asked) {
         }
       }
       orderShow({ ...s, match });
+      await breath();
     }
     // Names, plots and pictures for new, moved and still nameless episodes of shows that are already matched.
     for (const s of q(`SELECT DISTINCT s.id, s.match, s.tmdb_id FROM items s JOIN items se ON se.parent_id = s.id JOIN items e ON e.parent_id = se.id

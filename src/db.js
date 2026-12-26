@@ -104,7 +104,9 @@ fs.mkdirSync(path.join(config.dataDir, 'images'), { recursive: true });
 
 export const db = new DatabaseSync(path.join(config.dataDir, 'silo.db'));
 db.function('fold', { deterministic: true }, fold);
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+// synchronous NORMAL is safe with WAL (a power cut can't damage the file) and saves a disk flush on every write. The
+// bigger cache and memory-mapped reads keep big libraries from being read from disk again and again.
+db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -32768; PRAGMA mmap_size = 268435456; PRAGMA temp_store = MEMORY;');
 db.exec(SCHEMA);
 
 // Migrations for databases created by older versions.
@@ -121,6 +123,9 @@ if (!itemCols.includes('lookup_at')) db.exec('ALTER TABLE items ADD COLUMN looku
 for (const [col, def] of [['dup_of', 'INTEGER'], ['dup_keep', 'INTEGER NOT NULL DEFAULT 0'], ['dup_prefer', 'INTEGER NOT NULL DEFAULT 0'], ['renumber', 'TEXT'], ['file_title', 'TEXT']]) {
   if (!itemCols.includes(col)) db.exec(`ALTER TABLE items ADD COLUMN ${col} ${def}`);
 }
+db.exec(`CREATE INDEX IF NOT EXISTS items_dup ON items(dup_of) WHERE dup_of IS NOT NULL;
+CREATE INDEX IF NOT EXISTS items_shown ON items(library_id, type) WHERE dup_of IS NULL;
+CREATE INDEX IF NOT EXISTS items_renumber ON items(parent_id) WHERE renumber IS NOT NULL;`);
 db.exec('CREATE TABLE IF NOT EXISTS online_episodes (match TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL)');
 if (!itemCols.includes('people')) db.exec('ALTER TABLE items ADD COLUMN people TEXT'); // cast, "Name, Name, …" (top billed first)
 // Profiles are users that belong to an account (parent_id). They have no password of their own.
