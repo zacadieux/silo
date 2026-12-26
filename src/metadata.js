@@ -5,7 +5,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { q } from './db.js';
 import { config } from './config.js';
-import { fold } from './fold.js';
+import { alike } from './alike.js';
+import { orderShow, hideDuplicates, saveList, savedList } from './organize.js';
 import { sourcesFor, sourceById, tmdbKey } from './sources.js';
 
 export { tmdbKey };
@@ -37,19 +38,6 @@ async function download(url, name) {
 const replaceable = (p) => !p || p.startsWith(imagesDir) || (!p.startsWith('embedded:') && !fs.existsSync(p));
 
 // ---------- which entry is it? ----------
-
-const key = (s) => fold(String(s || '').replace(/&/g, ' and ')).replace(/^(the|a|an) /, '');
-/** 0 to 1: how much two titles look alike. */
-function alike(a, b) {
-  const [x, y] = [key(a), key(b)];
-  if (!x || !y) return 0;
-  if (x === y) return 1;
-  const [s, l] = x.length < y.length ? [x, y] : [y, x];
-  if (l.startsWith(`${s} `)) return Math.max(0.6, s.length / l.length); // "Alien" / "Alien Directors Cut"
-  const [p, r] = [new Set(x.split(' ')), new Set(y.split(' '))];
-  const both = [...p].filter((w) => r.has(w)).length;
-  return (both / (p.size + r.size - both)) * 0.9;
-}
 
 /** The result that is this title, or null when none convincingly is: no picture is better than a wrong one. */
 export function bestMatch(title, year, results) {
@@ -114,6 +102,9 @@ async function apply(item, src, id, { blanks = false, chosen = false } = {}) {
   return d;
 }
 
+/** Has a name of its own? "Episode 5" is what Silo writes when neither the file nor its .nfo has a title. */
+const NAMELESS = "title GLOB 'Episode [0-9]*'";
+
 async function applySeasons(seriesId, src, id, chosen = false) {
   const seasons = q("SELECT * FROM items WHERE parent_id = ? AND type = 'season'").all(seriesId);
   const found = await src.seasons(id, seasons.map((s) => s.index_number));
@@ -125,11 +116,11 @@ async function applySeasons(seriesId, src, id, chosen = false) {
     for (const ep of q("SELECT * FROM items WHERE parent_id = ? AND type = 'episode'").all(season.id)) {
       const e = d?.episodes.get(ep.index_number);
       // 0: looked for and not there. A season the source doesn't have yet is asked for again.
-      if (!e) { if (d || chosen) q('UPDATE items SET tmdb_id = 0, poster = ? WHERE id = ?').run(old(ep), ep.id); continue; }
+      if (!e) { if (d || chosen) q('UPDATE items SET tmdb_id = 0, lookup_at = ?, poster = ? WHERE id = ?').run(Date.now(), old(ep), ep.id); continue; }
       const still = replaceable(ep.poster) ? await download(e.still, `${src.id}-t${id}-e${e.id}`) : null;
       const placeholder = /^Episode \d+$/.test(ep.title);
-      q(`UPDATE items SET title = ?, overview = COALESCE(NULLIF(?, ''), overview), year = COALESCE(year, ?), poster = ?, rating = COALESCE(?, rating), tmdb_id = ? WHERE id = ?`)
-        .run(placeholder && e.title ? e.title : ep.title, e.overview, e.year, still || old(ep), e.rating, e.id, ep.id);
+      q(`UPDATE items SET title = ?, overview = COALESCE(NULLIF(?, ''), overview), year = COALESCE(year, ?), poster = ?, rating = COALESCE(?, rating), tmdb_id = ?, lookup_at = ? WHERE id = ?`)
+        .run(placeholder && e.title ? e.title : ep.title, e.overview, e.year, still || old(ep), e.rating, e.id, Date.now(), ep.id);
     }
   }
 }
@@ -199,9 +190,11 @@ export async function artworkOptions(item) {
 /** Titles worth looking up: new ones, and ones still without a poster (after a while, or right away when asked). */
 function wanted(lib, asked) {
   const type = lib.type === 'movies' ? 'movie' : 'series';
+  // Shows with their own .nfo are looked up too when their episodes have no names.
+  const nameless = type === 'series' ? ` OR (match IS NULL AND EXISTS (SELECT 1 FROM items se JOIN items e ON e.parent_id = se.id WHERE se.parent_id = items.id AND e.${NAMELESS}))` : '';
   // A YouTube channel isn't a TV show: its name would match something unrelated.
   return q(`SELECT * FROM items WHERE library_id = ? AND type = ? AND COALESCE(genres, '') != 'YouTube'
-            AND (tmdb_id IS NULL OR ((poster IS NULL OR (match IS NULL AND overview IS NULL)) AND COALESCE(lookup_at, 0) < ?)) ORDER BY added_at DESC`)
+            AND (tmdb_id IS NULL OR ((poster IS NULL OR (match IS NULL AND overview IS NULL)${nameless}) AND COALESCE(lookup_at, 0) < ?)) ORDER BY added_at DESC`)
     .all(lib.id, type, asked ? Date.now() : Date.now() - RETRY);
 }
 
@@ -227,14 +220,28 @@ async function lookupLibrary(lib, asked) {
     }
   }));
   if (type === 'series') {
-    // New episodes of shows that are already matched.
+    // What the real order is: a new list for new matches, and for older ones when episodes were added or two weeks passed.
+    for (const s of q("SELECT * FROM items WHERE library_id = ? AND type = 'series' AND (match IS NOT NULL OR tmdb_id > 0) AND COALESCE(genres, '') != 'YouTube'").all(lib.id)) {
+      const match = s.match || `tmdb:${s.tmdb_id}`;
+      if (!s.match) q('UPDATE items SET match = ? WHERE id = ?').run(match, s.id);
+      const [source, id] = match.split(':');
+      const src = sourceById(source);
+      const saved = savedList(match);
+      const fresh = q('SELECT 1 FROM items se JOIN items e ON e.parent_id = se.id WHERE se.parent_id = ? AND e.added_at > ? LIMIT 1').get(s.id, saved?.at || 0);
+      if (src?.ready() && (!saved || Date.now() - saved.at > RETRY || (fresh && Date.now() - saved.at > 3600_000))) {
+        try { saveList(match, await src.episodes(id)); } catch (e) { console.warn(`[metadata] ${s.title}: ${e.message}`); }
+      }
+      orderShow({ ...s, match });
+    }
+    // Names, plots and pictures for new, moved and still nameless episodes of shows that are already matched.
     for (const s of q(`SELECT DISTINCT s.id, s.match, s.tmdb_id FROM items s JOIN items se ON se.parent_id = s.id JOIN items e ON e.parent_id = se.id
-                       WHERE s.library_id = ? AND s.type = 'series' AND (s.match IS NOT NULL OR s.tmdb_id > 0) AND e.tmdb_id IS NULL`).all(lib.id)) {
+                       WHERE s.library_id = ? AND s.type = 'series' AND (s.match IS NOT NULL OR s.tmdb_id > 0) AND (e.tmdb_id IS NULL OR (e.${NAMELESS} AND COALESCE(e.lookup_at, 0) < ?))`).all(lib.id, asked ? Date.now() : Date.now() - RETRY)) {
       const [source, id] = (s.match || `tmdb:${s.tmdb_id}`).split(':');
       const src = sourceById(source);
       if (src?.ready()) try { await applySeasons(s.id, src, id); } catch (e) { console.warn(`[metadata] ${e.message}`); }
     }
   }
+  hideDuplicates(lib); // the same film under two names is only known after matching
   if (items.length) console.log(`[metadata] ${lib.name}: looked up ${items.length}, found ${lookupState.found}`);
 }
 

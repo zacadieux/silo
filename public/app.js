@@ -431,6 +431,7 @@ async function itemView(id, live) {
   if (state.me.isAdmin && item.type !== 'track') more.push(`<button data-act="edit" title="Edit title, details and artwork">Edit details${item.edited?.length ? ' <span class="badge">edited</span>' : ''}</button>`);
   if (state.me.isAdmin && (item.type === 'movie' || item.type === 'series')) more.push('<button data-act="artwork">Artwork and match</button><button data-act="refresh" title="Look up metadata online">Refresh details</button>');
   if (state.me.isAdmin && item.type === 'season') more.push('<button data-act="artwork">Choose artwork</button>');
+  if (item.copies) more.push(...item.copies.filter((c) => c.id !== item.id).map((c) => `<a href="#/item/${c.id}">Other copy: ${c.height ? `${c.height}p` : esc(c.file)}${c.size ? ` · ${(c.size / 1e9).toFixed(1)} GB` : ''}</a>`));
   if (more.length) actions.push(`<details class="more"><summary class="btn" title="More" aria-label="More">⋯</summary><div class="panel">${more.join('')}</div></details>`);
 
   let body = '';
@@ -514,6 +515,7 @@ async function itemView(id, live) {
       }
       if (act === 'playlist') return addToPlaylistDialog([item.id], item.title);
       if (act === 'edit') return editDialog(item);
+      if (act === 'artwork') return artworkDialog(item, router);
       if (act === 'favorite') {
         item.favorite = await toggleFavorite(item);
         const b = e.target.closest('[data-act]');

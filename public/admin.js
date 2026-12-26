@@ -4,6 +4,7 @@ import { youtubeTab } from './youtube.js';
 
 const TYPES = { movies: 'Movies', tv: 'TV shows', music: 'Music' };
 let pollTimer = null;
+let openTidy = new Set();
 
 export function ago(ts) {
   if (!ts) return 'never';
@@ -103,8 +104,8 @@ function libraryForm(lib, settings, done) {
   };
 }
 
-/** Files the scan couldn't read and titles that exist more than once. Silo never deletes media, so it only points them out. */
-function healthPanel({ problems, duplicates, noArt = [], lookup = {} }) {
+/** Titles without a poster and files the scan couldn't read. */
+function healthPanel({ problems, noArt = [], lookup = {} }) {
   const gb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round((b || 0) / 1e6))} MB`);
   const path = (p) => `<code style="word-break:break-all">${esc(p)}</code>`;
   let out = '';
@@ -119,17 +120,39 @@ function healthPanel({ problems, duplicates, noArt = [], lookup = {} }) {
       <p class="muted small">Anything already in Silo is kept, and every scan tries again. A file that stays here is probably damaged or only partly copied; a lot at once usually means a problem with the drive.</p>
       <table class="list"><tbody>${problems.map((p) => `<tr><td class="small">${esc(p.library)}</td><td class="small">${path(p.file)}<div class="muted">${esc(p.error)}</div></td></tr>`).join('')}</tbody></table></details>`;
   }
-  if (duplicates.length) {
-    const extra = duplicates.reduce((a, d) => a + d.files.slice(1).reduce((x, f) => x + (f.size || 0), 0), 0);
-    out += `<details class="panel" style="margin-top:18px"><summary style="cursor:pointer"><b>${duplicates.length} title${duplicates.length === 1 ? '' : 's'} with more than one file</b> <span class="muted small">· about ${gb(extra)} in the smaller copies</span></summary>
-      <p class="muted small">These may be real duplicates, or different cuts. Silo doesn't delete media files; remove the ones you don't want yourself and it notices.</p>
-      ${duplicates.map((d) => `<div style="margin-top:12px"><b class="small">${esc(d.title)}</b>${d.files.map((f) => `<div class="small" style="margin-top:3px"><a href="#/item/${f.id}">${path(f.path)}</a> <span class="muted">${f.height ? `${f.height}p · ` : ''}${gb(f.size)}</span></div>`).join('')}</div>`).join('')}</details>`;
-  }
   return out;
 }
 
+/** Duplicates that are hidden and episodes that were put in order, each with a way back. */
+function tidyPanel({ duplicates = [], hidden = [], order = [], auto = {} }) {
+  const gb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round((b || 0) / 1e6))} MB`);
+  const mins = (d) => (d ? `${Math.round(d / 60)} min` : '');
+  const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  const base = (p) => p.split(/[\\/]/).pop();
+  const file = (f, note, acts) => `<div class="tidy-file"><div><a href="#/item/${f.id}" title="${esc(f.path)}">${esc(base(f.path))}</a> <span class="muted">${[f.height ? `${f.height}p` : '', gb(f.size), mins(f.duration)].filter(Boolean).join(' · ')}</span>${note ? ` <span class="badge">${note}</span>` : ''}</div><span>${acts}</span></div>`;
+  const act = (id, a, label) => `<button class="btn sm ghost" data-tidy="${a}" data-id="${id}">${label}</button>`;
+  const block = (title, sub, body, open) => `<details class="tidy" ${open ? 'open' : ''}><summary><b>${title}</b> <span class="muted small">${sub}</span></summary>${body}</details>`;
+  const code = (x) => (x.e === null ? 'no number' : `S${x.s}E${x.e}`);
+  const fixed = order.filter((o) => o.state === 'auto' || o.state === 'manual');
+  const unsure = order.filter((o) => o.state === 'suggested');
+  const off = order.filter((o) => o.state === 'off');
+  const move = (o, acts) => `<div class="tidy-file"><div><a href="#/item/${o.id}" title="${esc(o.path)}">${esc(o.show)}${o.title ? `: ${esc(o.title)}` : ''}</a> <span class="muted">${code(o.from)} → <b>${code(o.to)}</b> · by its ${esc(o.why)}</span></div><span>${acts}</span></div>`;
+  const saved = hidden.reduce((a, d) => a + d.hidden.reduce((x, f) => x + (f.size || 0), 0), 0);
+  const copies = hidden.reduce((a, d) => a + d.hidden.length, 0);
+  return `<div class="panel" style="margin-top:18px"><h3 style="margin:0 0 6px">Duplicates and episode order</h3>
+    <p class="muted small" style="margin-top:0">Silo only changes what it shows. Your files stay where they are, with their own names.</p>
+    <label class="yt-check"><input type="checkbox" data-auto="autoDuplicates" ${auto.duplicates ? 'checked' : ''}><span>Show the best file when a movie or episode is there more than once, and hide the others</span></label>
+    <label class="yt-check"><input type="checkbox" data-auto="autoOrder" ${auto.order ? 'checked' : ''}><span>Put episodes in order when their title or date shows that their number is wrong</span></label>
+    ${copies ? block(`${n(copies, 'duplicate')} hidden`, `${gb(saved)} on your drives`, hidden.map((d) => `<div class="tidy-title">${esc(d.title)}</div>${file(d.kept, 'shown', '')}${d.hidden.map((f) => file(f, '', act(f.id, 'prefer', 'Use this one') + act(f.id, 'show-both', 'Show both'))).join('')}`).join('')) : ''}
+    ${unsure.length ? block(`${n(unsure.length, 'episode')} may be out of order`, 'not certain enough to change by itself', unsure.map((o) => move(o, act(o.id, 'apply', 'Move it') + act(o.id, 'undo', 'Leave it'))).join(''), true) : ''}
+    ${fixed.length ? block(`${n(fixed.length, 'episode')} put in order`, '', fixed.map((o) => move(o, act(o.id, 'undo', 'Undo'))).join('')) : ''}
+    ${duplicates.length ? block(`${n(duplicates.length, 'title')} with more than one file, all shown`, '', duplicates.map((d) => `<div class="tidy-title">${esc(d.title)} <span class="muted small">${esc(d.why)}</span></div>${d.files.map((f) => file(f, '', f.keepBoth ? act(f.id, 'hide-again', 'Hide duplicates again') : '')).join('')}`).join('')) : ''}
+    ${off.length ? block(`${n(off.length, 'episode')} left as numbered`, 'your choice', off.map((o) => move(o, act(o.id, 'apply', 'Move it'))).join('')) : ''}
+    ${copies + order.length + duplicates.length ? '' : '<p class="muted small" style="margin-bottom:0">Nothing to tidy: no duplicates, and every episode is where it belongs.</p>'}</div>`;
+}
+
 async function librariesTab(el, ctx) {
-  const [libs, settings, scan, health] = await Promise.all([api('/api/libraries'), api('/api/settings'), api('/api/scan/status'), api('/api/health').catch(() => ({ problems: [], duplicates: [] }))]);
+  const [libs, settings, scan, health] = await Promise.all([api('/api/libraries'), api('/api/settings'), api('/api/scan/status'), api('/api/health').catch(() => ({ problems: [] }))]);
   const scanLine = scan.running
     ? `<div class="panel" style="margin-bottom:16px">Scanning <b>${esc(scan.libraryName)}</b>… ${scan.done} / ${scan.total} files${scan.queue.length ? ` · ${scan.queue.length} more queued` : ''}</div>`
     : scan.lastError ? `<div class="panel" style="margin-bottom:16px;color:var(--danger)">Last scan error: ${esc(scan.lastError)}</div>` : '';
@@ -145,12 +168,26 @@ async function librariesTab(el, ctx) {
         <td class="small">${esc(Object.entries(l.counts).map(([k, v]) => `${v} ${k}${v === 1 ? '' : k === 'series' ? '' : 's'}`).join(', ') || '—')}</td>
         <td class="small">${ago(l.lastScan)}</td>
         <td style="white-space:nowrap"><button class="btn sm" data-scan="${l.id}">Scan</button> <button class="btn sm" data-edit="${l.id}">Edit</button> <button class="btn sm danger" data-del="${l.id}">Delete</button></td></tr>`).join('')}
-      </tbody></table>` : '<div class="empty">Add a library and point it at a folder of movies, TV shows or music.</div>'}${scan.running ? '' : healthPanel(health)}`;
+      </tbody></table>` : '<div class="empty">Add a library and point it at a folder of movies, TV shows or music.</div>'}${scan.running ? '' : healthPanel(health) + (libs.some((l) => l.type !== 'music') ? tidyPanel(health) : '')}`;
+  // Folds that were open stay open after an action.
+  if (openTidy.size) for (const d of el.querySelectorAll('details.tidy')) if (openTidy.has($('b', d).textContent.replace(/\d+/g, ''))) d.open = true;
+  el.onchange = async (e) => {
+    const k = e.target.dataset.auto;
+    if (!k) return;
+    try { await api('/api/settings', { method: 'PUT', body: { [k]: e.target.checked } }); librariesTab(el, ctx); } catch (err) { toast(err.message, true); }
+  };
   el.onclick = async (e) => {
     const t = e.target.closest('button');
     if (!t) return;
     try {
       if (t.dataset.a === 'add') libraryForm(null, settings, () => { ctx.onLibrariesChanged(); librariesTab(el, ctx); });
+      if (t.dataset.tidy) {
+        t.disabled = true;
+        openTidy = new Set([...el.querySelectorAll('details.tidy[open] summary b')].map((b) => b.textContent.replace(/\d+/g, '')));
+        await api(`/api/items/${t.dataset.id}/tidy`, { method: 'POST', body: { action: t.dataset.tidy } });
+        await librariesTab(el, ctx);
+        return;
+      }
       if (t.dataset.a === 'lookup') { await api('/api/lookup', { method: 'POST' }); librariesTab(el, ctx); }
       if (t.dataset.a === 'scanall') { await api('/api/scan', { method: 'POST' }); toast('Scan started'); librariesTab(el, ctx); }
       if (t.dataset.scan) { await api(`/api/libraries/${t.dataset.scan}/scan`, { method: 'POST' }); toast('Scan started'); librariesTab(el, ctx); }

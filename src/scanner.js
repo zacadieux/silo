@@ -7,6 +7,7 @@ import {
   parseMovie, parseEpisode, parseTitleYear, parseTrackFile, parseIndex, sortTitle, yearFrom, cleanTitle,
 } from './parse.js';
 import { queueLookup } from './metadata.js';
+import { tidyLibrary } from './organize.js';
 import { readNfo, nfoFields, clearNfoCache } from './nfo.js';
 import { cleanRating, ratingLevel } from './ratings.js';
 
@@ -173,7 +174,7 @@ function addEpisode(lib, root, file, st, info) {
     index_number: ep.episode, parent_index: sn, year: yearFrom(info.tags.date),
     poster: findImage(path.dirname(file), [`${base}-thumb`, base]),
     ...fileFields(file, st, info),
-    ...epNfo, title: epTitle,
+    ...epNfo, title: epTitle, file_title: epNfo.title || ep.title || null,
   });
 }
 
@@ -350,6 +351,7 @@ export async function scanLibrary(libraryId) {
   refreshRatings(lib);
   console.log(`[scan] ${lib.name}: ${files.length} files, ${added} added, ${updated} updated, ${moved} moved, ${removed} removed, ${failed} failed`);
 
+  tidyLibrary(lib);
   hooks.lookup(lib.id);
   return { files: files.length, added, updated, moved, removed, failed, offline };
 }

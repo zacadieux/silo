@@ -130,6 +130,30 @@ test('own artwork and .nfo text stay; only gaps are filled', async () => {
   assert.match(r.poster, /tmdb-m949/);
 });
 
+test('episodes without a title in their name get one, also in shows with their own .nfo', async () => {
+  const show = add({ library_id: 2, type: 'series', title: 'Game of Thrones', year: 2011, tmdb_id: 0, overview: 'From my .nfo', poster: null });
+  const season = add({ library_id: 2, type: 'season', title: 'Season 1', parent_id: show, index_number: 1 });
+  const own = path.join(tmp, 'own.jpg');
+  fs.writeFileSync(own, 'x');
+  q('UPDATE items SET poster = ? WHERE id = ?').run(own, show);
+  const ep = (title, path_) => add({ library_id: 2, type: 'episode', title, parent_id: season, index_number: 1, parent_index: 1, path: path_, duration: 100 });
+  const bare = ep('Episode 1', '/tv/got/GoT S01E01.mkv');
+  meta.queueLookup([2]);
+  await idle();
+  assert.equal(row(bare).title, 'Winter Is Coming');
+  assert.deepEqual([row(show).overview, row(show).poster, row(show).match], ['From my .nfo', own, 'tvmaze:82']);
+  // The file changes and is read again: its name is back without a rescan of everything.
+  q("UPDATE items SET title = 'Episode 1', tmdb_id = NULL WHERE id = ?").run(bare);
+  meta.queueLookup([2]);
+  await idle();
+  assert.equal(row(bare).title, 'Winter Is Coming');
+  // A title in the file name stays.
+  const named = ep('My Cut', '/tv/got/GoT S01E01 - My Cut.mkv');
+  meta.queueLookup([2]);
+  await idle();
+  assert.equal(row(named).title, 'My Cut');
+});
+
 test('correcting a wrong match, and choosing artwork', async () => {
   const id = add({ type: 'movie', title: 'The Thing', year: 1982 });
   await meta.lookupItem(row(id));

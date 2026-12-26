@@ -2,6 +2,7 @@
 //   search(kind, title, year) -> [{ id, title, original, year, overview, thumb }]   kind: 'movie' | 'series'
 //   details(kind, id)         -> { title, year, overview, genres, rating, people, collection, poster, backdrop }
 //   images(kind, id, season)  -> { poster: [{ url, thumb, width, height, language }], backdrop: [...] }
+//   episodes(id)              -> [{ season, number, title, date }]   every episode, for checking the order
 //   seasons(id, numbers)      -> Map(number -> { id, overview, poster, episodes: Map(number -> { id, title, overview, year, rating, still }) })
 // TMDB needs a free key and knows the most. TVmaze (shows) and Wikipedia (movies) need none.
 import { getSetting } from './db.js';
@@ -97,6 +98,16 @@ const TMDB = {
     }
     return out;
   },
+  async episodes(id) {
+    const numbers = ((await tmdb(`/tv/${id}`)).seasons || []).map((s) => s.season_number);
+    const out = [];
+    for (let i = 0; i < numbers.length; i += 20) { // at most 20 extras a request
+      const part = numbers.slice(i, i + 20);
+      const d = await tmdb(`/tv/${id}`, { append_to_response: part.map((n) => `season/${n}`).join(',') });
+      for (const n of part) for (const e of d[`season/${n}`]?.episodes || []) out.push({ season: n, number: e.episode_number, title: e.name, date: e.air_date || null });
+    }
+    return out;
+  },
 };
 
 // ---------- TVmaze (shows; no key) ----------
@@ -137,6 +148,8 @@ const TVMAZE = {
     }]));
   },
 };
+
+TVMAZE.episodes = async (id) => (await maze(`/shows/${id}/episodes`)).filter((e) => e.number).map((e) => ({ season: e.season, number: e.number, title: e.name, date: e.airdate || null }));
 
 // ---------- Wikipedia (movies; no key) ----------
 // A film's article shows its poster. They are small, but better than a random frame of the film.

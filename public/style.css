@@ -505,3 +505,12 @@ details.more .panel > *:hover { background: #ffffff12; }
 .hit .tx { flex: 1; min-width: 0; } .hit .ov { color: #bdbdc0; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .noart { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 16px; margin-top: 12px; font-size: 14px; max-height: 320px; overflow: auto; }
 .noart a:hover { color: var(--accent-2); }
+
+/* ---------- duplicates and episode order ---------- */
+details.tidy { border-top: 1px solid var(--line); padding: 12px 0; } details.tidy:last-child { padding-bottom: 0; }
+details.tidy summary { cursor: pointer; }
+.tidy-title { margin-top: 12px; font-weight: 600; font-size: 14px; }
+.tidy-file { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 6px 0; font-size: 13px; border-bottom: 1px solid #ffffff08; }
+.tidy-file > div { min-width: 0; overflow-wrap: anywhere; } .tidy-file > span { flex: none; display: flex; gap: 6px; }
+.tidy-file a:hover { color: var(--accent-2); }
+@media (max-width: 600px) { .tidy-file { flex-direction: column; align-items: flex-start; } }

@@ -95,13 +95,30 @@ test('deleted files are still removed', { skip }, async () => {
   assert.equal((await scanLibrary(lib)).removed, 1);
 });
 
-test('two files of the same movie are listed as duplicates', { skip }, async () => {
+test('of two files of the same movie one is hidden, with its history kept', { skip }, async () => {
+  const first = q("SELECT id FROM items WHERE path LIKE '%Steady (2002)/%'").get().id;
+  await call(`/api/items/${first}/played`, { method: 'POST', body: { played: true } });
   clip(f('Steady 2', 'Steady (2002) 1080p.mkv'), 'green');
   await scanLibrary(lib);
-  const { duplicates } = (await call('/api/health')).data;
-  assert.equal(duplicates.length, 1);
-  assert.equal(duplicates[0].title, 'Steady (2002)');
-  assert.equal(duplicates[0].files.length, 2);
+  const { duplicates, hidden } = (await call('/api/health')).data;
+  assert.equal(duplicates.length, 0);
+  assert.equal(hidden.length, 1);
+  assert.equal(hidden[0].title, 'Steady (2002)');
+  assert.equal(hidden[0].hidden.length, 1);
+  const list = async () => (await call(`/api/libraries/${lib}/items?limit=50`)).data.items.filter((i) => i.title === 'Steady');
+  assert.equal((await list()).length, 1);
+  assert.equal((await list())[0].played, true, 'watched stays watched, whichever file is shown');
+  assert.equal((await call('/api/search?q=steady')).data.results.length, 1);
+  const it = (await call(`/api/items/${hidden[0].kept.id}`)).data;
+  assert.equal(it.copies.length, 2);
+
+  await call(`/api/items/${hidden[0].hidden[0].id}/tidy`, { method: 'POST', body: { action: 'show-both' } });
+  assert.equal((await list()).length, 2);
+  await scanLibrary(lib);
+  assert.equal((await list()).length, 2, 'a choice survives scans');
+  await call(`/api/items/${hidden[0].hidden[0].id}/tidy`, { method: 'POST', body: { action: 'prefer' } });
+  assert.deepEqual((await list()).map((i) => i.id), [hidden[0].hidden[0].id]);
+  await call(`/api/items/${hidden[0].kept.id}/tidy`, { method: 'POST', body: { action: 'show-both' } });
 });
 
 test('subtitles in an old encoding are readable, and a corrected file is picked up', { skip }, async () => {

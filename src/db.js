@@ -118,6 +118,11 @@ if (!itemCols.includes('rating_level')) db.exec('ALTER TABLE items ADD COLUMN ra
 if (!itemCols.includes('side_mtime')) db.exec('ALTER TABLE items ADD COLUMN side_mtime INTEGER'); // newest .nfo/artwork/subtitle next to the file
 if (!itemCols.includes('match')) db.exec('ALTER TABLE items ADD COLUMN match TEXT'); // online entry: "tmdb:603", "tvmaze:82", "wikipedia:12345"
 if (!itemCols.includes('lookup_at')) db.exec('ALTER TABLE items ADD COLUMN lookup_at INTEGER'); // when it was last looked up online
+// See organize.js: the better copy this file is hidden behind; someone's choices about copies; the place of a misnumbered episode.
+for (const [col, def] of [['dup_of', 'INTEGER'], ['dup_keep', 'INTEGER NOT NULL DEFAULT 0'], ['dup_prefer', 'INTEGER NOT NULL DEFAULT 0'], ['renumber', 'TEXT'], ['file_title', 'TEXT']]) {
+  if (!itemCols.includes(col)) db.exec(`ALTER TABLE items ADD COLUMN ${col} ${def}`);
+}
+db.exec('CREATE TABLE IF NOT EXISTS online_episodes (match TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL)');
 if (!itemCols.includes('people')) db.exec('ALTER TABLE items ADD COLUMN people TEXT'); // cast, "Name, Name, …" (top billed first)
 // Profiles are users that belong to an account (parent_id). They have no password of their own.
 for (const [col, def] of [['parent_id', 'INTEGER REFERENCES users(id) ON DELETE CASCADE'], ['display_name', 'TEXT'], ['avatar', 'TEXT'], ['color', 'TEXT'],
