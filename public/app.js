@@ -4,6 +4,7 @@ import { music } from './music.js';
 import { playlistsView, playlistView, addToPlaylistDialog } from './playlists.js';
 import { profilesView, avatarHtml } from './profiles.js';
 
+import { artworkDialog } from './artwork.js';
 import { $, esc, api, toast, fmtTime, img, state, LANGUAGES, modal } from './util.js';
 
 // ---------- helpers ----------
@@ -78,19 +79,30 @@ function setShell(show) {
   document.body.classList.toggle('bare', !show);
 }
 
-const LIB_ICON = { movies: '🎬', tv: '📺', music: '🎵' };
+/** Line icons for the menu (24×24, drawn in the text colour). */
+const icon = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ICONS = {
+  home: icon('<path d="M4 11.2 12 4l8 7.2V20h-5.5v-5.5h-5V20H4z"/>'),
+  playlists: icon('<path d="M4 6h16M4 11h16M4 16h8M16 14.5v5l4-2.5z"/>'),
+  favorites: icon('<path d="M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.3a4.2 4.2 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z"/>'),
+  history: icon('<path d="M4.5 8.5A8.3 8.3 0 1 1 3.7 12M4 4.5v4h4M12 7.5V12l3 2"/>'),
+  movies: icon('<path d="M4 5h16v14H4zM8 5v14M16 5v14M4 9.7h4M4 14.3h4M16 9.7h4M16 14.3h4"/>'),
+  tv: icon('<path d="M3.5 6h17v11h-17zM8.5 20.5h7"/>'),
+  music: icon('<path d="M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z"/>'),
+  dashboard: icon('<path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8v4.4M9 14.8v4.4"/>'),
+};
 
 function renderNav() {
   const r = location.hash || '#/';
   const link = (href, ico, label, extra = '') => `<a href="${href}" class="${r === href || (href !== '#/' && r.startsWith(href + '/')) || r.startsWith(href + '?') ? 'active' : ''}"><span class="ico">${ico}</span>${esc(label)}${extra}</a>`;
   $('#nav').innerHTML = [
-    link('#/', '⌂', 'Home'),
-    link('#/playlists', '♫', 'Playlists'),
-    link('#/favorites', '♥', 'Favorites'),
-    link('#/history', '⟲', 'History'),
+    link('#/', ICONS.home, 'Home'),
+    link('#/playlists', ICONS.playlists, 'Playlists'),
+    link('#/favorites', ICONS.favorites, 'Favorites'),
+    link('#/history', ICONS.history, 'History'),
     state.libraries.length ? '<div class="section">Libraries</div>' : '',
-    ...state.libraries.map((l) => link(`#/library/${l.id}`, LIB_ICON[l.type], l.name)),
-    state.me?.isAdmin ? '<div class="section">Server</div>' + link('#/admin', '⚙', 'Dashboard', state.update?.available ? ' <span class="nav-badge" title="An update is available">Update</span>' : '') : '',
+    ...state.libraries.map((l) => link(`#/library/${l.id}`, ICONS[l.type], l.name)),
+    state.me?.isAdmin ? '<div class="section">Server</div>' + link('#/admin', ICONS.dashboard, 'Dashboard', state.update?.available ? ' <span class="nav-badge" title="An update is available">Update</span>' : '') : '',
   ].join('');
   const me = state.me;
   document.body.classList.toggle('kid', !!me?.kid);
@@ -279,9 +291,9 @@ async function libraryView(id, params, live) {
   const base = () => Object.fromEntries(Object.entries({ type, sort, q: filter, genre, watched, collection }).filter(([, v]) => v));
   const qs = (o) => '?' + new URLSearchParams({ ...base(), ...o });
   const canWatch = lib.type !== 'music';
-  view().innerHTML = `<div class="row"><h1>${collection ? `<a href="#/library/${lib.id}?type=collection" class="muted" title="All collections">‹</a> ${esc(collection)}` : esc(lib.name)} <span class="lib-count" id="lib-count"></span></h1><span class="spacer"></span>
-      ${canWatch ? '<button class="btn" id="lib-surprise" title="Open something you haven’t watched, picked at random (follows the genre filter)">🎲 Surprise me</button>' : ''}
-      <input type="search" id="lib-filter" placeholder="Filter" value="${esc(filter)}" style="width:180px">
+  view().innerHTML = `<div class="row lib-bar"><h1>${collection ? `<a href="#/library/${lib.id}?type=collection" class="muted" title="All collections">‹</a> ${esc(collection)}` : esc(lib.name)} <span class="lib-count" id="lib-count"></span></h1><span class="spacer"></span>
+      ${canWatch ? '<button class="btn" id="lib-surprise" title="Open something you haven’t watched, picked at random (follows the genre filter)">Surprise me</button>' : ''}
+      <input type="search" id="lib-filter" placeholder="Filter" value="${esc(filter)}">
       ${genres.length ? `<select id="lib-genre"><option value="">All genres</option>${genres.map((g) => `<option value="${esc(g.name)}" ${g.name === genre ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>` : ''}
       ${`<select id="lib-watched">${[['', 'Any status'], ...(canWatch ? [['unwatched', 'Unwatched'], ['watched', 'Watched']] : []), ['favorites', '♥ Favorites']].map(([v, l]) => `<option value="${v}" ${v === watched ? 'selected' : ''}>${l}</option>`).join('')}</select>`}
       <select id="lib-sort">${[['title', 'A–Z'], ['added', 'Recently added'], ['year', 'Newest'], ['oldest', 'Oldest'], ['rating', 'Rating'], ['random', 'Random']]
@@ -414,9 +426,13 @@ async function itemView(id, live) {
     const watched = item.played || (item.childCount && !item.unplayed);
     actions.push(`<button class="btn" data-act="toggle-played">${watched ? 'Mark unwatched' : 'Mark watched'}</button>`);
   }
-  if (isVideo || item.type === 'track') actions.push(`<a class="btn ghost" href="/api/items/${item.id}/stream?download=1" download title="Download the original file">⤓ Download</a>`);
-  if (state.me.isAdmin && item.type !== 'track') actions.push(`<button class="btn ghost" data-act="edit" title="Edit title, details and artwork">✎ Edit${item.edited?.length ? ' <span class="badge">edited</span>' : ''}</button>`);
-  if (state.me.isAdmin && (item.type === 'movie' || item.type === 'series')) actions.push('<button class="btn ghost" data-act="refresh" title="Look up metadata online">↻ Refresh metadata</button>');
+  const more = [];
+  if (isVideo || item.type === 'track') more.push(`<a href="/api/items/${item.id}/stream?download=1" download title="Download the original file">Download</a>`);
+  if (state.me.isAdmin && item.type !== 'track') more.push(`<button data-act="edit" title="Edit title, details and artwork">Edit details${item.edited?.length ? ' <span class="badge">edited</span>' : ''}</button>`);
+  if (state.me.isAdmin && (item.type === 'movie' || item.type === 'series')) more.push('<button data-act="artwork">Artwork and match</button><button data-act="refresh" title="Look up metadata online">Refresh details</button>');
+  if (state.me.isAdmin && item.type === 'season') more.push('<button data-act="artwork">Choose artwork</button>');
+  if (item.copies) more.push(...item.copies.filter((c) => c.id !== item.id).map((c) => `<a href="#/item/${c.id}">Other copy: ${c.height ? `${c.height}p` : esc(c.file)}${c.size ? ` · ${(c.size / 1e9).toFixed(1)} GB` : ''}</a>`));
+  if (more.length) actions.push(`<details class="more"><summary class="btn" title="More" aria-label="More">⋯</summary><div class="panel">${more.join('')}</div></details>`);
 
   let body = '';
   // A show with one season lists its episodes right on the show page.
@@ -499,6 +515,7 @@ async function itemView(id, live) {
       }
       if (act === 'playlist') return addToPlaylistDialog([item.id], item.title);
       if (act === 'edit') return editDialog(item);
+      if (act === 'artwork') return artworkDialog(item, router);
       if (act === 'favorite') {
         item.favorite = await toggleFavorite(item);
         const b = e.target.closest('[data-act]');
@@ -508,7 +525,8 @@ async function itemView(id, live) {
       }
       if (act === 'refresh') {
         toast('Looking up metadata…');
-        await api(`/api/items/${item.id}/refresh`, { method: 'POST' });
+        const res = await api(`/api/items/${item.id}/refresh`, { method: 'POST' });
+        if (!res.found) { toast('Not found online. Pick it by hand under “Artwork and match”.', true); return; }
         router();
       }
     } catch (err) { toast(err.message, true); }
@@ -888,3 +906,10 @@ router();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
+
+// "More" menus close on a click anywhere else, after choosing something, and with Esc.
+document.addEventListener('click', (e) => { for (const d of document.querySelectorAll('details.more[open]')) if (!d.contains(e.target) || e.target.closest('.panel > *')) d.open = false; });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  for (const d of document.querySelectorAll('details.more[open]')) { d.open = false; d.querySelector('summary').focus(); }
+});

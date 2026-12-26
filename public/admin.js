@@ -1,10 +1,12 @@
 // Admin dashboard: libraries, users, settings.
 import { $, esc, api, toast, modal, LANGUAGES } from './util.js';
+import { youtubeTab } from './youtube.js';
 
 const TYPES = { movies: 'Movies', tv: 'TV shows', music: 'Music' };
 let pollTimer = null;
+let openTidy = new Set();
 
-function ago(ts) {
+export function ago(ts) {
   if (!ts) return 'never';
   const s = (Date.now() - ts) / 1000;
   if (s < 60) return 'just now';
@@ -102,45 +104,91 @@ function libraryForm(lib, settings, done) {
   };
 }
 
-/** Files the scan couldn't read and titles that exist more than once. Silo never deletes media, so it only points them out. */
-function healthPanel({ problems, duplicates }) {
+/** Titles without a poster and files the scan couldn't read. */
+function healthPanel({ problems, noArt = [], lookup = {} }) {
   const gb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round((b || 0) / 1e6))} MB`);
   const path = (p) => `<code style="word-break:break-all">${esc(p)}</code>`;
   let out = '';
+  if (noArt.length && !lookup.running) {
+    out += `<details class="panel" style="margin-top:18px"><summary style="cursor:pointer"><b>${noArt.length}${noArt.length === 500 ? '+' : ''} title${noArt.length === 1 ? '' : 's'} without a poster</b></summary>
+      <p class="muted small">${lookup.ready ? 'Silo couldn’t find these online, or hasn’t looked yet. Open one and choose “Artwork and match” to pick the right title by hand.' : 'Turn on online lookup in Settings and Silo finds posters for them.'}</p>
+      ${lookup.ready ? '<button class="btn sm" data-a="lookup">Look them up now</button>' : ''}
+      <div class="noart">${noArt.map((t) => `<a href="#/item/${t.id}">${esc(t.title)}${t.year ? ` <span class="muted">${t.year}</span>` : ''}</a>`).join('')}</div></details>`;
+  }
   if (problems.length) {
     out += `<details class="panel" style="margin-top:18px" ${problems.length <= 5 ? 'open' : ''}><summary style="cursor:pointer"><b>${problems.length} file${problems.length === 1 ? '' : 's'} or folder${problems.length === 1 ? '' : 's'} couldn't be read</b></summary>
       <p class="muted small">Anything already in Silo is kept, and every scan tries again. A file that stays here is probably damaged or only partly copied; a lot at once usually means a problem with the drive.</p>
       <table class="list"><tbody>${problems.map((p) => `<tr><td class="small">${esc(p.library)}</td><td class="small">${path(p.file)}<div class="muted">${esc(p.error)}</div></td></tr>`).join('')}</tbody></table></details>`;
   }
-  if (duplicates.length) {
-    const extra = duplicates.reduce((a, d) => a + d.files.slice(1).reduce((x, f) => x + (f.size || 0), 0), 0);
-    out += `<details class="panel" style="margin-top:18px"><summary style="cursor:pointer"><b>${duplicates.length} title${duplicates.length === 1 ? '' : 's'} with more than one file</b> <span class="muted small">· about ${gb(extra)} in the smaller copies</span></summary>
-      <p class="muted small">These may be real duplicates, or different cuts. Silo doesn't delete media files; remove the ones you don't want yourself and it notices.</p>
-      ${duplicates.map((d) => `<div style="margin-top:12px"><b class="small">${esc(d.title)}</b>${d.files.map((f) => `<div class="small" style="margin-top:3px"><a href="#/item/${f.id}">${path(f.path)}</a> <span class="muted">${f.height ? `${f.height}p · ` : ''}${gb(f.size)}</span></div>`).join('')}</div>`).join('')}</details>`;
-  }
   return out;
 }
 
+/** Duplicates that are hidden and episodes that were put in order, each with a way back. */
+function tidyPanel({ duplicates = [], hidden = [], order = [], auto = {} }) {
+  const gb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round((b || 0) / 1e6))} MB`);
+  const mins = (d) => (d ? `${Math.round(d / 60)} min` : '');
+  const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  const base = (p) => p.split(/[\\/]/).pop();
+  const file = (f, note, acts) => `<div class="tidy-file"><div><a href="#/item/${f.id}" title="${esc(f.path)}">${esc(base(f.path))}</a> <span class="muted">${[f.height ? `${f.height}p` : '', gb(f.size), mins(f.duration)].filter(Boolean).join(' · ')}</span>${note ? ` <span class="badge">${note}</span>` : ''}</div><span>${acts}</span></div>`;
+  const act = (id, a, label) => `<button class="btn sm ghost" data-tidy="${a}" data-id="${id}">${label}</button>`;
+  const block = (title, sub, body, open) => `<details class="tidy" ${open ? 'open' : ''}><summary><b>${title}</b> <span class="muted small">${sub}</span></summary>${body}</details>`;
+  const code = (x) => (x.e === null ? 'no number' : `S${x.s}E${x.e}`);
+  const fixed = order.filter((o) => o.state === 'auto' || o.state === 'manual');
+  const unsure = order.filter((o) => o.state === 'suggested');
+  const off = order.filter((o) => o.state === 'off');
+  const move = (o, acts) => `<div class="tidy-file"><div><a href="#/item/${o.id}" title="${esc(o.path)}">${esc(o.show)}${o.title ? `: ${esc(o.title)}` : ''}</a> <span class="muted">${code(o.from)} → <b>${code(o.to)}</b> · by its ${esc(o.why)}</span></div><span>${acts}</span></div>`;
+  const saved = hidden.reduce((a, d) => a + d.hidden.reduce((x, f) => x + (f.size || 0), 0), 0);
+  const copies = hidden.reduce((a, d) => a + d.hidden.length, 0);
+  return `<div class="panel" style="margin-top:18px"><h3 style="margin:0 0 6px">Duplicates and episode order</h3>
+    <p class="muted small" style="margin-top:0">Silo only changes what it shows. Your files stay where they are, with their own names.</p>
+    <label class="yt-check"><input type="checkbox" data-auto="autoDuplicates" ${auto.duplicates ? 'checked' : ''}><span>Show the best file when a movie or episode is there more than once, and hide the others</span></label>
+    <label class="yt-check"><input type="checkbox" data-auto="autoOrder" ${auto.order ? 'checked' : ''}><span>Put episodes in order when their title or date shows that their number is wrong</span></label>
+    ${copies ? block(`${n(copies, 'duplicate')} hidden`, `${gb(saved)} on your drives`, hidden.map((d) => `<div class="tidy-title">${esc(d.title)}</div>${file(d.kept, 'shown', '')}${d.hidden.map((f) => file(f, '', act(f.id, 'prefer', 'Use this one') + act(f.id, 'show-both', 'Show both'))).join('')}`).join('')) : ''}
+    ${unsure.length ? block(`${n(unsure.length, 'episode')} may be out of order`, 'not certain enough to change by itself', unsure.map((o) => move(o, act(o.id, 'apply', 'Move it') + act(o.id, 'undo', 'Leave it'))).join(''), true) : ''}
+    ${fixed.length ? block(`${n(fixed.length, 'episode')} put in order`, '', fixed.map((o) => move(o, act(o.id, 'undo', 'Undo'))).join('')) : ''}
+    ${duplicates.length ? block(`${n(duplicates.length, 'title')} with more than one file, all shown`, '', duplicates.map((d) => `<div class="tidy-title">${esc(d.title)} <span class="muted small">${esc(d.why)}</span></div>${d.files.map((f) => file(f, '', f.keepBoth ? act(f.id, 'hide-again', 'Hide duplicates again') : '')).join('')}`).join('')) : ''}
+    ${off.length ? block(`${n(off.length, 'episode')} left as numbered`, 'your choice', off.map((o) => move(o, act(o.id, 'apply', 'Move it'))).join('')) : ''}
+    ${copies + order.length + duplicates.length ? '' : '<p class="muted small" style="margin-bottom:0">Nothing to tidy: no duplicates, and every episode is where it belongs.</p>'}</div>`;
+}
+
 async function librariesTab(el, ctx) {
-  const [libs, settings, scan, health] = await Promise.all([api('/api/libraries'), api('/api/settings'), api('/api/scan/status'), api('/api/health').catch(() => ({ problems: [], duplicates: [] }))]);
+  const [libs, settings, scan, health] = await Promise.all([api('/api/libraries'), api('/api/settings'), api('/api/scan/status'), api('/api/health').catch(() => ({ problems: [] }))]);
   const scanLine = scan.running
     ? `<div class="panel" style="margin-bottom:16px">Scanning <b>${esc(scan.libraryName)}</b>… ${scan.done} / ${scan.total} files${scan.queue.length ? ` · ${scan.queue.length} more queued` : ''}</div>`
     : scan.lastError ? `<div class="panel" style="margin-bottom:16px;color:var(--danger)">Last scan error: ${esc(scan.lastError)}</div>` : '';
   const low = libs.flatMap((l) => l.lowSpace || []).filter((d, i, a) => a.findIndex((x) => x.total === d.total && x.free === d.free) === i);
   const lowLine = low.map((d) => `<div class="panel" style="margin-bottom:16px;border-color:var(--danger);color:var(--danger)">Low disk space: ${(d.free / 1e9).toFixed(1)} GB free of ${(d.total / 1e9).toFixed(0)} GB on the drive with ${esc(d.path)}</div>`).join('');
-  el.innerHTML = `${scanLine}${lowLine}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add library</button><button class="btn" data-a="scanall" ${libs.length ? '' : 'disabled'}>↻ Scan all</button></div>
+  const lk = health.lookup || {};
+  const lookLine = lk.running ? `<div class="panel" style="margin-bottom:16px">Finding artwork and details${lk.library ? ` for <b>${esc(lk.library)}</b>` : ''}… ${lk.done} of ${lk.total}${lk.found ? ` · ${lk.found} found` : ''}</div>`
+    : lk.lastError ? `<div class="panel" style="margin-bottom:16px;color:var(--danger)">Online lookup: ${esc(lk.lastError)}</div>` : '';
+  el.innerHTML = `${scanLine}${lookLine}${lowLine}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add library</button><button class="btn" data-a="scanall" ${libs.length ? '' : 'disabled'}>↻ Scan all</button></div>
     ${libs.length ? `<table class="list"><thead><tr><th>Name</th><th>Type</th><th>Folders</th><th>Items</th><th>Last scan</th><th></th></tr></thead><tbody>
       ${libs.map((l) => `<tr><td><a href="#/library/${l.id}"><b>${esc(l.name)}</b></a></td><td>${TYPES[l.type]}</td>
         <td class="small">${l.paths.map((p) => esc(p) + (l.offline.includes(p) ? ' <span class="badge" style="color:var(--danger)" title="Folder missing or empty at last scan. Items kept.">offline</span>' : '')).join('<br>')}</td>
         <td class="small">${esc(Object.entries(l.counts).map(([k, v]) => `${v} ${k}${v === 1 ? '' : k === 'series' ? '' : 's'}`).join(', ') || '—')}</td>
         <td class="small">${ago(l.lastScan)}</td>
         <td style="white-space:nowrap"><button class="btn sm" data-scan="${l.id}">Scan</button> <button class="btn sm" data-edit="${l.id}">Edit</button> <button class="btn sm danger" data-del="${l.id}">Delete</button></td></tr>`).join('')}
-      </tbody></table>` : '<div class="empty">Add a library and point it at a folder of movies, TV shows or music.</div>'}${scan.running ? '' : healthPanel(health)}`;
+      </tbody></table>` : '<div class="empty">Add a library and point it at a folder of movies, TV shows or music.</div>'}${scan.running ? '' : healthPanel(health) + (libs.some((l) => l.type !== 'music') ? tidyPanel(health) : '')}`;
+  // Folds that were open stay open after an action.
+  if (openTidy.size) for (const d of el.querySelectorAll('details.tidy')) if (openTidy.has($('b', d).textContent.replace(/\d+/g, ''))) d.open = true;
+  el.onchange = async (e) => {
+    const k = e.target.dataset.auto;
+    if (!k) return;
+    try { await api('/api/settings', { method: 'PUT', body: { [k]: e.target.checked } }); librariesTab(el, ctx); } catch (err) { toast(err.message, true); }
+  };
   el.onclick = async (e) => {
     const t = e.target.closest('button');
     if (!t) return;
     try {
       if (t.dataset.a === 'add') libraryForm(null, settings, () => { ctx.onLibrariesChanged(); librariesTab(el, ctx); });
+      if (t.dataset.tidy) {
+        t.disabled = true;
+        openTidy = new Set([...el.querySelectorAll('details.tidy[open] summary b')].map((b) => b.textContent.replace(/\d+/g, '')));
+        await api(`/api/items/${t.dataset.id}/tidy`, { method: 'POST', body: { action: t.dataset.tidy } });
+        await librariesTab(el, ctx);
+        return;
+      }
+      if (t.dataset.a === 'lookup') { await api('/api/lookup', { method: 'POST' }); librariesTab(el, ctx); }
       if (t.dataset.a === 'scanall') { await api('/api/scan', { method: 'POST' }); toast('Scan started'); librariesTab(el, ctx); }
       if (t.dataset.scan) { await api(`/api/libraries/${t.dataset.scan}/scan`, { method: 'POST' }); toast('Scan started'); librariesTab(el, ctx); }
       if (t.dataset.edit) libraryForm(libs.find((l) => l.id === Number(t.dataset.edit)), settings, () => { ctx.onLibrariesChanged(); librariesTab(el, ctx); });
@@ -157,8 +205,13 @@ async function librariesTab(el, ctx) {
     } catch (err) { toast(err.message, true); }
   };
   clearTimeout(pollTimer);
-  if (scan.running || scan.queue.length) {
-    pollTimer = setTimeout(() => { if (location.hash.startsWith('#/admin') && !$('.modal')) librariesTab(el, ctx).then(ctx.onLibrariesChanged); }, 2000);
+  if (scan.running || scan.queue.length || lk.running) {
+    const again = () => {
+      if (!el.isConnected) return;
+      if ($('.modal')) pollTimer = setTimeout(again, 1000); // not under an open dialog, but carry on after it
+      else librariesTab(el, ctx).then(ctx.onLibrariesChanged).catch(() => {});
+    };
+    pollTimer = setTimeout(again, 2000);
   }
 }
 
@@ -346,8 +399,9 @@ async function settingsTab(el) {
   const [s, sys, cache, upd, bk] = await Promise.all([api('/api/settings'), api('/api/system'), api('/api/cache'), api('/api/update'), api('/api/backups')]);
   const mb = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b >= 1048576 ? `${Math.round(b / 1048576)} MB` : `${Math.max(0, Math.round(b / 1024))} KB`);
   el.innerHTML = `${updatesPanel(upd)}<div class="panel" style="max-width:640px;margin-bottom:18px"><form id="tmdb">
-      <h3 style="margin-top:0">Online metadata (optional)</h3>
-      <p class="muted small">Silo works fully offline using file names, folder artwork and embedded tags. Add a free <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener" style="color:var(--accent)">TMDB API key</a> to also fetch posters, backdrops, plots, genres and episode titles for movies and TV.</p>
+      <h3 style="margin-top:0">Artwork and details from the web</h3>
+      <p class="muted small">Artwork and .nfo files next to your videos always come first. For titles without them, Silo looks up posters, plots and episode names. The best source is TMDB: add a free <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener" style="color:var(--accent)">TMDB API key</a> (two minutes) for the most posters and backdrops.</p>
+      <label class="row small" style="gap:8px;margin:0 0 14px;flex-wrap:nowrap"><input type="checkbox" name="free" ${s.freeSources ? 'checked' : ''}><span>Also use TVmaze (shows) and Wikipedia (movies). They need no key. <span class="muted">Only titles are sent. With this off and no key, Silo stays offline.</span></span></label>
       <label class="field">TMDB API key or read access token<input type="password" name="key" placeholder="${s.tmdbKeySet ? '•••••••• (saved)' : 'Paste key'}" autocomplete="off"></label>
       ${s.tmdbFromEnv ? '<p class="muted small">A key is set through the TMDB_API_KEY environment variable.</p>' : ''}
       <div class="row"><button class="btn primary">Save</button>${s.tmdbKeySet ? '<button type="button" class="btn danger" data-clear>Remove key</button>' : ''}</div></form></div>
@@ -382,9 +436,13 @@ async function settingsTab(el) {
     e.preventDefault();
     const key = e.target.key.value.trim();
     if (!key) return;
-    await api('/api/settings', { method: 'PUT', body: { tmdbKey: key } });
-    toast('Saved. Run a scan to fetch metadata.');
-    settingsTab(el);
+    const btn = $('button.primary', e.target);
+    btn.disabled = true;
+    try {
+      await api('/api/settings', { method: 'PUT', body: { tmdbKey: key } });
+      toast('The key works. Looking up your movies and shows…');
+      settingsTab(el);
+    } catch (err) { btn.disabled = false; toast(err.message, true); }
   };
   el.querySelectorAll('[data-clearcache]').forEach((b) => {
     b.onclick = async () => {
@@ -393,6 +451,9 @@ async function settingsTab(el) {
       settingsTab(el);
     };
   });
+  $('#tmdb').free.onchange = async (e) => {
+    try { await api('/api/settings', { method: 'PUT', body: { freeSources: e.target.checked } }); toast(e.target.checked ? 'On. Looking up titles without a poster…' : 'Off'); } catch (err) { e.target.checked = !e.target.checked; toast(err.message, true); }
+  };
   const c = $('[data-clear]', el);
   if (c) c.onclick = async () => { await api('/api/settings', { method: 'PUT', body: { tmdbKey: '' } }); settingsTab(el); };
 }
@@ -416,97 +477,6 @@ async function activityTab(el) {
     }).join('')}</div>`;
   clearTimeout(activityTimer);
   activityTimer = setTimeout(() => { if (location.hash.includes('tab=activity')) activityTab(el).catch(() => {}); }, 5000);
-}
-
-async function youtubeTab(el, ctx) {
-  const [data, libs] = await Promise.all([api('/api/youtube'), api('/api/libraries')]);
-  const tvLibs = libs.filter((l) => l.type === 'tv');
-  const st = data.state;
-  const status = st.running
-    ? `<div class="panel" style="margin-bottom:16px">Checking <b>${esc(st.channel || '…')}</b>${st.video ? ` · downloading “${esc(st.video)}”${st.progress != null ? ` ${Math.round(st.progress)}%` : ''}` : ''}${st.queued ? ` · ${st.queued} more queued` : ''}</div>` : '';
-  const gb = (b) => (b < 1e9 ? `${Math.round(b / 1e6)} MB` : `${(b / 1e9).toFixed(b < 10e9 ? 1 : 0)} GB`);
-  const disks = data.channels.length ? (data.disks || []).map((d) => {
-    const low = d.free < Math.max(d.minFree, Math.min(10e9, d.total * 0.05));
-    const usedPct = Math.min(100, ((d.total - d.free) / d.total) * 100);
-    return `<div class="panel" style="margin-bottom:16px${low ? ';border-color:var(--danger)' : ''}">
-      <div class="row" style="justify-content:space-between"><b>Drive space</b><span class="muted small">${esc(d.path)}</span></div>
-      <div class="meter" style="margin:8px 0 6px"><i style="width:${usedPct.toFixed(1)}%${low ? ';background:var(--danger)' : ''}"></i></div>
-      <div class="small ${low ? '' : 'muted'}" ${low ? 'style="color:var(--danger)"' : ''}>${gb(d.free)} free of ${gb(d.total)} · YouTube videos use ${gb(d.used)}${low ? ` · Running low: downloads pause below ${gb(d.minFree)} free. Lower “keep”, or watch some videos so they can be removed.` : ''}</div></div>`;
-  }).join('') : '';
-  const recent = data.recent?.length ? `<h3 style="margin:22px 0 8px">New downloads</h3><table class="list"><tbody>${data.recent.map((r) => `<tr>
-      <td>${r.itemId ? `<a href="#/item/${r.itemId}"><b>${esc(r.title)}</b></a>` : `<b>${esc(r.title)}</b>`}</td><td class="small muted">${esc(r.channel)}</td><td class="small muted">${ago(r.at)}</td></tr>`).join('')}</tbody></table>` : '';
-  el.innerHTML = `${status}${disks}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-a="add">+ Add channel</button><button class="btn" data-a="checkall" ${data.channels.length ? '' : 'disabled'}>↻ Check all now</button></div>
-    ${data.channels.length ? `<table class="list"><thead><tr><th>Channel</th><th>Library</th><th>Keep</th><th>Videos</th><th>Last check</th><th></th></tr></thead><tbody>
-      ${data.channels.map((c) => `<tr><td><a href="${esc(c.url)}" target="_blank" rel="noopener"><b>${esc(c.name)}</b></a>${c.lastError ? `<div class="small" style="color:var(--danger)">${esc(c.lastError)}</div>` : ''}</td>
-        <td class="small">${esc(c.libraryName || '')}</td>
-        <td><input type="number" min="1" max="200" value="${c.keep}" data-keep="${c.id}" style="width:64px" title="Newest videos to keep. Older ones are deleted once watched."></td>
-        <td class="small">${c.videos}${c.removed ? ` <span class="muted">(${c.removed} watched &amp; removed)</span>` : ''}</td>
-        <td class="small">${c.checking ? 'checking…' : c.queued ? 'queued' : ago(c.lastChecked)}</td>
-        <td style="white-space:nowrap"><button class="btn sm" data-check="${c.id}">Check now</button> <button class="btn sm danger" data-del="${c.id}">Remove</button></td></tr>`).join('')}
-      </tbody></table>` : '<div class="empty">Add a YouTube channel and Silo downloads its newest videos as a show, then keeps it up to date.</div>'}
-    ${recent}
-    <p class="muted small" style="margin-top:14px">Silo checks every channel every few hours and downloads new uploads (up to 1080p) with yt-dlp. Each channel keeps its newest videos; when newer ones arrive, the oldest ones that have been watched are deleted. Unwatched videos are never deleted.</p>`;
-  const refresh = () => youtubeTab(el, ctx);
-  el.onchange = async (e) => {
-    const id = e.target.dataset.keep;
-    if (!id) return;
-    try { await api(`/api/youtube/${id}`, { method: 'PUT', body: { keep: Number(e.target.value) } }); toast('Saved'); } catch (err) { toast(err.message, true); }
-  };
-  el.onclick = async (e) => {
-    const t = e.target.closest('button');
-    if (!t) return;
-    try {
-      if (t.dataset.a === 'checkall') { await api('/api/youtube/check', { method: 'POST' }); toast('Checking channels…'); refresh(); }
-      if (t.dataset.check) { await api(`/api/youtube/${t.dataset.check}/check`, { method: 'POST' }); toast('Checking…'); refresh(); }
-      if (t.dataset.del) {
-        const c = data.channels.find((x) => x.id === Number(t.dataset.del));
-        const m = modal(`<h3>Remove “${esc(c.name)}”?</h3><p class="muted">Silo stops checking this channel.</p>
-          <label class="row small" style="gap:8px;margin:10px 0"><input type="checkbox" data-r="files"> Also delete the ${c.videos} video${c.videos === 1 ? '' : 's'} Silo downloaded</label>
-          <div class="row"><span class="spacer"></span><button class="btn" data-x="no">Cancel</button><button class="btn primary" data-x="yes">Remove</button></div>`);
-        m.el.onclick = async (ev) => {
-          const x = ev.target.dataset.x;
-          if (x === 'no') m.close();
-          if (x === 'yes') {
-            await api(`/api/youtube/${c.id}${$('[data-r="files"]', m.el).checked ? '?files=1' : ''}`, { method: 'DELETE' });
-            m.close(); ctx.onLibrariesChanged(); refresh();
-          }
-        };
-      }
-      if (t.dataset.a === 'add') {
-        const m = modal(`<h3>Add a YouTube channel</h3><form>
-          <label class="field">Channel<input type="text" name="url" placeholder="@channel or https://www.youtube.com/@channel" required></label>
-          <label class="field">Keep the newest<input type="number" name="keep" value="5" min="1" max="200" style="width:90px"> <span class="small muted">videos (watched ones are replaced by new uploads)</span></label>
-          <label class="field">Library<select name="lib">
-            ${tvLibs.map((l) => `<option value="${l.id}" ${/youtube/i.test(l.name) ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}
-            <option value="" ${tvLibs.some((l) => /youtube/i.test(l.name)) ? '' : 'selected'}>New “YouTube” library (${esc(data.folder)})</option></select></label>
-          <p class="muted small" data-r="msg"></p>
-          <div class="row" style="margin-top:16px"><span class="spacer"></span><button type="button" class="btn" data-x="cancel">Cancel</button><button class="btn primary">Add</button></div></form>`);
-        const form = $('form', m.el);
-        $('[data-x="cancel"]', m.el).onclick = () => m.close();
-        form.onsubmit = async (ev) => {
-          ev.preventDefault();
-          const btn = $('button.primary', form);
-          btn.disabled = true;
-          $('[data-r="msg"]', m.el).textContent = 'Looking up the channel…';
-          try {
-            const r = await api('/api/youtube', { method: 'POST', body: { url: form.url.value.trim(), keep: Number(form.keep.value) || 5, libraryId: Number(form.lib.value) || null } });
-            m.close();
-            toast(`${r.name} added. Downloading its newest videos…`);
-            ctx.onLibrariesChanged();
-            refresh();
-          } catch (err) {
-            btn.disabled = false;
-            $('[data-r="msg"]', m.el).textContent = err.message;
-          }
-        };
-        form.url.focus();
-      }
-    } catch (err) { toast(err.message, true); }
-  };
-  clearTimeout(pollTimer);
-  if (st.running || st.queued) {
-    pollTimer = setTimeout(() => { if (location.hash.includes('tab=youtube') && !$('.modal') && document.activeElement?.type !== 'number') refresh(); }, 3000);
-  }
 }
 
 export async function adminView(params, ctx) {

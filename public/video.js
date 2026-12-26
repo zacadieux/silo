@@ -90,7 +90,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
           <button class="icon-btn" data-a="fwd" title="Forward 30s (→)">30 ⟳</button>
           <button class="icon-btn" data-a="mute" data-r="mutebtn" title="Mute (M)" aria-label="Mute">🔊</button>
           <input type="range" class="vol" data-r="vol" min="0" max="1" step="0.05" value="1" style="width:90px">
-          <span class="time" data-r="time">0:00 / ${fmtTime(item.duration)}</span>
+          <span class="time"><span data-r="time">0:00 / ${fmtTime(item.duration)}</span><span class="ends" data-r="ends"></span></span>
           <span class="spacer"></span>
           <select data-r="audio" title="Audio track" hidden></select>
           <select data-r="subs" title="Subtitles" hidden></select>
@@ -152,7 +152,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     const c = chapterAt(p);
     const btn = r('skip');
     const show = c?.skip && c.end - p > 2;
-    if (show) btn.textContent = c.skip === 'recap' ? 'Skip recap ⏭' : 'Skip intro ⏭';
+    if (show) btn.textContent = `Skip ${['recap', 'sponsor'].includes(c.skip) ? c.skip : 'intro'} ⏭`;
     btn.hidden = !show;
     btn.dataset.to = show ? String(c.end) : '';
   }
@@ -428,6 +428,10 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
       r('fill').style.width = `${pct}%`;
       r('knob').style.left = `${pct}%`;
       r('time').textContent = `${fmtTime(p)} / ${fmtTime(duration)}`;
+      // When it will be over, at the current speed.
+      const left = duration - p;
+      const ends = left > 60 ? `Ends at ${new Date(Date.now() + (left / (video.playbackRate || 1)) * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '';
+      if (r('ends').textContent !== ends) r('ends').textContent = ends;
       r('seek').setAttribute('aria-valuenow', String(Math.round(p)));
       r('seek').setAttribute('aria-valuetext', `${fmtTime(p)} of ${fmtTime(duration)}`);
     }

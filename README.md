@@ -3,7 +3,8 @@
 A self-hosted media server for your movies, TV shows and music. Point it at folders (including external hard drives), and it scans them, pulls artwork and details, and streams everything to any browser on your network: direct play when the browser can handle the file, and on-the-fly ffmpeg transcoding when it can't.
 
 - **Movies, TV and music libraries** with automatic scanning of local folders and drives
-- **Metadata** from `.nfo` files (written by Jellyfin, Kodi, tinyMediaManager, Radarr/Sonarr), file names, folder artwork (`poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`), embedded music tags and cover art, and optionally [TMDB](https://www.themoviedb.org/) for posters, plots, genres and episode titles
+- **Tidy libraries**: when a movie or episode is there as several files, the best one is shown and the others are hidden (other cuts and different lengths are not treated as duplicates); episodes whose title, date or running number doesn't fit their number are listed where they belong, checked against the online episode list. Files are never changed, moved or deleted, and everything can be undone in Dashboard › Libraries
+- **Artwork and details** from `.nfo` files (written by Jellyfin, Kodi, tinyMediaManager, Radarr/Sonarr), file names, folder artwork (`poster.jpg`, `folder.jpg`, `cover.jpg`, `fanart.jpg`), and embedded music tags and cover art. What's missing is looked up online: at [TMDB](https://www.themoviedb.org) with a free key, and without one at [TVmaze](https://www.tvmaze.com) (shows, CC BY-SA) and Wikipedia (movies). A title is only matched when its name and year fit; *⋯ › Artwork and match* on any title lets you pick another poster or the right movie. Ids in names (`{tmdb-949}`, `[imdbid-tt0113277]`) are used when present. Turn it all off in Dashboard › Settings
 - **Web player** with resume, seeking, subtitles (embedded text tracks, `.srt`/`.vtt`/`.ass` files next to the video, and Blu-ray/DVD picture subtitles drawn into the video), audio track choice, quality selection, drag-to-seek with previews, subtitle size and timing, an episode list, and a next-episode countdown (it asks if you're still watching after three in a row)
 - **Fix anything by hand**: admins can edit a title, year, plot, genres, rating or collection and upload (or link) their own poster and backdrop. Edits are kept through rescans and online lookups, and *Undo all edits* goes back to what the files say
 - **Renaming-safe:** rename or move files and they keep their watch history, favorites and playlists
@@ -137,6 +138,7 @@ All settings are environment variables:
 | `SILO_PORT` | `8096` | Port inside the container (map it with `ports:`) |
 | `SILO_DATA_DIR` | `/config` in Docker, `./data` otherwise | Database and caches |
 | `SILO_MEDIA_ROOT` | `/media` | Where the folder picker starts |
+| `SILO_FREE_SOURCES` | `1` | `0` turns off TVmaze and Wikipedia lookups (also a switch in Settings) |
 | `TMDB_API_KEY` | | TMDB v3 key or v4 read token. Can also be set in Dashboard > Settings |
 | `SILO_SCAN_INTERVAL_MINUTES` | `60` | Automatic rescans; `0` turns them off. Silo also scans 5 s after starting |
 | `SILO_MAX_TRANSCODES` | `4` | Concurrent ffmpeg streams |
@@ -165,7 +167,13 @@ For servers set up from a hosting panel or a script, these variables do the firs
 
 ### YouTube channels
 
-Dashboard › **YouTube** › *Add channel*: paste a channel's address or @handle. Silo downloads its newest videos (5 by default) into a TV library, one show per channel with a season per year, and checks every channel every 6 hours for new uploads. When newer videos arrive, the oldest ones that someone has watched are deleted to make room; unwatched videos are never deleted. Videos are saved as H.264/AAC MP4 up to 1080p when YouTube offers it, so every Silo app plays them directly, with the thumbnail, description, chapters and English subtitles.
+Dashboard › **YouTube** › *Add channels*: type a channel's name and pick it from the results, or paste any YouTube link (the channel, one of its videos, a playlist). *Add many at once* takes a list of links or the `subscriptions.csv` from [Google Takeout](https://takeout.google.com).
+
+Silo downloads each channel's newest videos (5 by default) into a TV library, one show per channel with a season per year, and looks for new uploads every 6 hours. When newer videos arrive, the oldest ones that someone has watched are deleted to make room; unwatched videos are never deleted. Videos are saved as H.264/AAC MP4 up to 1080p when YouTube offers it, so every Silo app plays them directly, with the thumbnail, description, chapters and English subtitles.
+
+Each channel has its own settings: how many videos to keep, quality (480p to 4K), a shortest length, words that titles must or must not have, finished live streams, and marking sponsor segments for a *Skip sponsor* button (from [SponsorBlock](https://sponsor.ajay.app)). *Videos* lists what a channel has: download an older one, retry one that failed, or delete one. Shorts and members-only videos are left out.
+
+**YouTube asks to sign in ("prove it isn't a bot").** YouTube sometimes does this to servers. It usually stops after some hours. If it doesn't, export your YouTube cookies from a browser as a `cookies.txt` file (see [yt-dlp's instructions](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies)) and save it as `youtube-cookies.txt` in Silo's data folder. That file signs in as you, so treat it like a password; a spare Google account is safer, because YouTube may restrict accounts used this way.
 
 Silo uses [yt-dlp](https://github.com/yt-dlp/yt-dlp): it downloads the official build into `<data>/bin` the first time it's needed and updates it daily (YouTube changes often), and gives it Silo's own Node.js as the JavaScript runtime yt-dlp needs for YouTube.
 
@@ -173,6 +181,7 @@ Silo uses [yt-dlp](https://github.com/yt-dlp/yt-dlp): it downloads the official 
 | --- | --- | --- |
 | `SILO_YOUTUBE_DIR` | `<data>/youtube` | Folder for the "YouTube" library Silo creates. With Docker, set it to `/media/youtube` and uncomment the `YOUTUBE_DIR` line in the stack file: the media drives are mounted read-only, so downloads need a folder of their own |
 | `SILO_YOUTUBE_HOURS` | `6` | How often each channel is checked |
+| `SILO_YOUTUBE_COOKIES` | `<data>/youtube-cookies.txt` | Cookies for YouTube, only needed when it asks the server to sign in |
 | `SILO_YTDLP` | | Use this yt-dlp instead of Silo's own copy |
 | `SILO_BACKUP` | `1` | Set to `0` to turn off daily backups |
 | `SILO_BACKUP_KEEP` | `7` | How many daily backups to keep |

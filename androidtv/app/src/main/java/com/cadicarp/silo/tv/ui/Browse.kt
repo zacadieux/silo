@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -41,6 +43,7 @@ import com.cadicarp.silo.tv.data.Genre
 import com.cadicarp.silo.tv.data.Me
 import com.cadicarp.silo.tv.data.Prefs
 import com.cadicarp.silo.tv.data.Tracks
+import com.cadicarp.silo.tv.data.Updater
 import com.cadicarp.silo.tv.data.WatchNext
 import com.cadicarp.silo.tv.data.Item
 import com.cadicarp.silo.tv.data.ItemsPage
@@ -191,18 +194,20 @@ fun SettingsScreen(nav: Nav) {
 
     Column(Modifier.fillMaxSize()) {
         NavBar(nav, LibraryCache.libraries, "settings")
-        Column(Modifier.padding(horizontal = 48.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 48.dp)) {
             Text("Settings", color = TextColor, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(18.dp))
             Line("Server", App.settings.server)
             Line("Signed in as", me?.let { (it.displayName ?: it.username) + if (it.isAdmin) " (admin)" else "" } ?: "")
             Line("App", "Silo for Google TV ${BuildConfig.VERSION_NAME}")
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(10.dp))
+            UpdateSection(first)
+            Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SiloButton(if (directPlay) "Direct play: On" else "Direct play: Off", {
                     directPlay = !directPlay
                     App.settings.directPlay = directPlay
-                }, Modifier.focusRequester(first))
+                })
                 if ((me?.profileCount ?: 0) > 1) SiloButton("Switch profile", { nav.go(Screen.Profiles) })
                 SiloButton("Sign out of this TV", {
                     scope.launch {
@@ -225,8 +230,34 @@ fun SettingsScreen(nav: Nav) {
                 color = Muted, fontSize = 14.sp, modifier = Modifier.width(620.dp),
             )
             if (note.isNotEmpty()) Text(note, color = Color(0xFFEF6A5B))
+            Spacer(Modifier.height(32.dp))
         }
     }
+}
+
+/** Looks for a newer version of this app, and installs it. */
+@Composable
+private fun UpdateSection(focus: FocusRequester) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val r = Updater.available
+    if (r != null) {
+        Text("Version ${r.versionName} is ready", color = Accent, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        if (r.notes.isNotBlank()) Text(r.notes.trim(), color = TextColor.copy(alpha = 0.88f), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp).width(620.dp))
+        Spacer(Modifier.height(10.dp))
+    }
+    val label = when (Updater.phase) {
+        Updater.Phase.Checking -> "Checking…"
+        Updater.Phase.Downloading -> "Downloading ${(Updater.progress * 100).toInt()}%"
+        Updater.Phase.Installing -> "Installing…"
+        Updater.Phase.Idle -> if (r != null) "Update now" else "Check for updates"
+    }
+    SiloButton(label, { if (r != null) Updater.install(context) else Updater.check(asked = true) }, Modifier.focusRequester(focus), primary = r != null)
+    val hint = when {
+        Updater.message.isNotEmpty() -> Updater.message
+        Updater.phase == Updater.Phase.Installing -> "If the TV asks, choose Update. Silo closes when it's done: open it again from the home screen."
+        else -> ""
+    }
+    if (hint.isNotEmpty()) Text(hint, color = Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp).width(620.dp))
 }
 
 @Composable

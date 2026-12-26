@@ -16,7 +16,9 @@ import com.cadicarp.silo.tv.data.Settings
 import com.cadicarp.silo.tv.data.WatchNext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** App-wide state: settings, the server connection and who is signed in. */
 object App {
@@ -26,6 +28,10 @@ object App {
 
     /** Work that should finish even when a screen closes (e.g. telling the server where playback stopped). */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** The last message about where playback is. Pages wait for it (briefly) before they reload. */
+    @Volatile var lastReport: Job? = null
+    suspend fun reported() { withTimeoutOrNull(2_000) { lastReport?.join() } }
 
     var me by mutableStateOf<Me?>(null)
 

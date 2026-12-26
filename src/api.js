@@ -12,18 +12,20 @@ import { lyricsFor } from './lyrics.js';
 import { chaptersFor } from './chapters.js';
 import { cacheStats, clearCache, CACHE_KINDS } from './cache.js';
 import { masterPlaylist, mediaPlaylist, getSegment, stopSession, hlsStats, burnIndex } from './hls.js';
-import { tmdbKey, refreshItem } from './metadata.js';
+import { tmdbKey, refreshItem, chooseMatch, searchMatches, artworkOptions, lookupState, queueLookup, relookup } from './metadata.js';
+import { sourcesFor, freeSources, tmdb } from './sources.js';
 import {
   sendFile, playbackInfo, keyframeBefore, canCopy, previewFrame, transcodeVideo, transcodeAudio, subtitleFile, imageFor, streamsOf, transcodeStats,
 } from './stream.js';
 import { config } from './config.js';
 import { trickplayFor } from './trickplay.js';
-import { youtubeState, youtubeDir, channelsOut, addChannel, removeChannel, queueYouTube, trimChannel, clampKeep, recentDownloads, youtubeDisks } from './youtube.js';
+import { youtubeState, youtubeDir, channelsOut, addChannel, removeChannel, updateChannel, queueYouTube, recentDownloads, youtubeDisks, lookup, channelVideos, videoAction } from './youtube.js';
 import { diskSpace, isLow } from './disk.js';
 import { listBackups, backupFile, makeBackup, backupState, backupsEnabled, backupKeep, writeCopy } from './backup.js';
 import { currentVersion, updateStatus, checkForUpdate, startInstall } from './updater.js';
 import { ensureColor } from './hdr.js';
 import { fold } from './fold.js';
+import { duplicateReport, orderReport, autoDuplicates, autoOrder, tidyLibrary, decide } from './organize.js';
 import { cleanRating, ratingLevel, LEVELS } from './ratings.js';
 
 const PLAYABLE = new Set(['movie', 'episode', 'track']);
@@ -49,13 +51,13 @@ function prefetch(rows, user) {
   if (grand !== '[]') {
     add(q(`SELECT m.parent_id AS pid, COUNT(*) AS total, COALESCE(SUM(p.played), 0) AS played FROM items m JOIN items l ON l.parent_id = m.id
            LEFT JOIN progress p ON p.item_id = l.id AND p.user_id = ?
-           WHERE m.parent_id IN (SELECT value FROM json_each(?)) AND l.type IN ('episode', 'track') GROUP BY m.parent_id`).all(user.id, grand));
+           WHERE m.parent_id IN (SELECT value FROM json_each(?)) AND l.type IN ('episode', 'track') AND l.dup_of IS NULL GROUP BY m.parent_id`).all(user.id, grand));
   }
   const direct = ofType(['season', 'album']);
   if (direct !== '[]') {
     add(q(`SELECT l.parent_id AS pid, COUNT(*) AS total, COALESCE(SUM(p.played), 0) AS played FROM items l
            LEFT JOIN progress p ON p.item_id = l.id AND p.user_id = ?
-           WHERE l.parent_id IN (SELECT value FROM json_each(?)) GROUP BY l.parent_id`).all(user.id, direct));
+           WHERE l.parent_id IN (SELECT value FROM json_each(?)) AND l.dup_of IS NULL GROUP BY l.parent_id`).all(user.id, direct));
   }
   return { progress, favorites, counts };
 }
@@ -130,6 +132,13 @@ function serialize(item, user, { detail = false, ctx = null } = {}) {
     }
     if (user.isAdmin) {
       out.path = item.path;
+      // The other files of the same movie or episode, best first.
+      if (item.type === 'movie' || item.type === 'episode') {
+        const main = item.dup_of || item.id;
+        const copies = q('SELECT id, path, size, height, video_codec, dup_of FROM items WHERE id = ? OR dup_of = ? ORDER BY dup_of IS NOT NULL, height DESC, size DESC').all(main, main);
+        if (copies.length > 1) out.copies = copies.map((c) => ({ id: c.id, file: path.basename(c.path), size: c.size, height: c.height, codec: c.video_codec, hidden: c.dup_of !== null }));
+        if (item.renumber) out.renumber = JSON.parse(item.renumber);
+      }
       out.edited = Object.keys(parseOverrides(item));
     }
   }
@@ -138,10 +147,10 @@ function serialize(item, user, { detail = false, ctx = null } = {}) {
 
 function leafCounts(item, userId) {
   const depthSql = item.type === 'series'
-    ? `SELECT e.id FROM items s JOIN items e ON e.parent_id = s.id WHERE s.parent_id = ? AND e.type = 'episode'`
+    ? `SELECT e.id FROM items s JOIN items e ON e.parent_id = s.id WHERE s.parent_id = ? AND e.type = 'episode' AND e.dup_of IS NULL`
     : item.type === 'artist'
       ? `SELECT t.id FROM items a JOIN items t ON t.parent_id = a.id WHERE a.parent_id = ? AND t.type = 'track'`
-      : `SELECT id FROM items WHERE parent_id = ?`;
+      : `SELECT id FROM items WHERE parent_id = ? AND dup_of IS NULL`;
   return q(`SELECT COUNT(*) AS total, COALESCE(SUM(p.played), 0) AS played FROM (${depthSql}) x
             LEFT JOIN progress p ON p.item_id = x.id AND p.user_id = ?`).get(item.id, userId);
 }
@@ -160,10 +169,12 @@ function libSql(user, col = 'library_id') {
   return sql + ratingSql(user, col.slice(0, -'library_id'.length));
 }
 const RATED_TYPES = "('movie','series','season','episode')";
+/** Also leaves out files hidden behind a better copy (organize.js). */
 function ratingSql(user, prefix = '') {
-  if (user?.maxLevel === null || user?.maxLevel === undefined) return '';
+  const shown = ` AND ${prefix}dup_of IS NULL`;
+  if (user?.maxLevel === null || user?.maxLevel === undefined) return shown;
   const lvl = Number(user.maxLevel);
-  return ` AND (${prefix}type NOT IN ${RATED_TYPES} OR ${prefix}rating_level <= ${lvl}${user.allowUnrated ? ` OR ${prefix}rating_level IS NULL` : ''})`;
+  return `${shown} AND (${prefix}type NOT IN ${RATED_TYPES} OR ${prefix}rating_level <= ${lvl}${user.allowUnrated ? ` OR ${prefix}rating_level IS NULL` : ''})`;
 }
 function ratingOk(user, item) {
   if (user?.maxLevel === null || user?.maxLevel === undefined) return true;
@@ -197,16 +208,16 @@ function childOrder(type) {
 /** All playable leaves under an item, in play order. */
 function leaves(item) {
   if (PLAYABLE.has(item.type)) return [item];
-  if (item.type === 'series') return q(`SELECT e.* FROM items s JOIN items e ON e.parent_id = s.id WHERE s.parent_id = ? ORDER BY COALESCE(e.parent_index, 1) = 0, e.sort_title`).all(item.id);
+  if (item.type === 'series') return q(`SELECT e.* FROM items s JOIN items e ON e.parent_id = s.id WHERE s.parent_id = ? AND e.dup_of IS NULL ORDER BY COALESCE(e.parent_index, 1) = 0, e.sort_title`).all(item.id);
   if (item.type === 'artist') return q(`SELECT t.* FROM items a JOIN items t ON t.parent_id = a.id WHERE a.parent_id = ? ORDER BY a.year, a.sort_title, t.sort_title`).all(item.id);
-  return q('SELECT * FROM items WHERE parent_id = ? ORDER BY sort_title').all(item.id);
+  return q('SELECT * FROM items WHERE parent_id = ? AND dup_of IS NULL ORDER BY sort_title').all(item.id);
 }
 
 function nextEpisode(item, user) {
   if (item.type !== 'episode' || (user && !ratingOk(user, item))) return null;
   const season = q('SELECT * FROM items WHERE id = ?').get(item.parent_id);
   return q(`SELECT e.* FROM items s JOIN items e ON e.parent_id = s.id
-            WHERE s.parent_id = ? AND e.sort_title > ?${item.parent_index === 0 ? ' AND e.parent_index = 0' : ''} ORDER BY e.sort_title LIMIT 1`).get(season.parent_id, item.sort_title) || null;
+            WHERE s.parent_id = ? AND e.dup_of IS NULL AND e.sort_title > ?${item.parent_index === 0 ? ' AND e.parent_index = 0' : ''} ORDER BY e.sort_title LIMIT 1`).get(season.parent_id, item.sort_title) || null;
 }
 
 // ---------- routes ----------
@@ -554,7 +565,7 @@ route('PUT', '/api/me/password', ({ user, body }) => {
 function libOut(l) {
   const topType = { movies: 'movie', tv: 'series', music: 'artist' }[l.type];
   const counts = {};
-  for (const r of q('SELECT type, COUNT(*) AS n FROM items WHERE library_id = ? GROUP BY type').all(l.id)) counts[r.type] = r.n;
+  for (const r of q('SELECT type, COUNT(*) AS n FROM items WHERE library_id = ? AND dup_of IS NULL GROUP BY type').all(l.id)) counts[r.type] = r.n;
   return { id: l.id, name: l.name, type: l.type, paths: JSON.parse(l.paths), offline: offlineRoots.get(l.id) || [], lastScan: l.last_scan, topType, counts };
 }
 
@@ -616,24 +627,40 @@ route('GET', '/api/youtube', () => ({
   channels: channelsOut(),
   recent: recentDownloads(12),
   disks: youtubeDisks(),
-  state: { running: youtubeState.running, channel: youtubeState.channel, video: youtubeState.video, progress: youtubeState.progress, queued: youtubeState.queue.length },
+  state: { running: youtubeState.running, channelId: youtubeState.channelId, channel: youtubeState.channel, video: youtubeState.video, progress: youtubeState.progress, queued: youtubeState.queue.length },
   folder: youtubeDir,
 }), { admin: true });
+// For the Add dialog: words → matching channels; any YouTube link → that channel with its newest videos.
+route('GET', '/api/youtube/lookup', async ({ url }) => {
+  try { return await lookup(url.searchParams.get('q')); } catch (e) { throw httpError(400, e.message); }
+}, { admin: true });
+const channelOptions = (b) => ({ keep: b.keep, maxHeight: b.maxHeight, streams: b.streams, sponsors: b.sponsors, minMinutes: b.minMinutes, onlyWords: b.onlyWords, skipWords: b.skipWords });
 route('POST', '/api/youtube', async ({ body }) => {
   try {
-    const ch = await addChannel({ url: body.url, libraryId: body.libraryId || null, keep: body.keep });
+    const ch = await addChannel({ url: body.url, known: body.known, libraryId: body.libraryId || null, ...channelOptions(body) });
     refreshWatchers();
-    return { ok: true, id: ch.id, name: ch.name };
+    return { ok: true, id: ch.id, name: ch.name, libraryId: ch.library_id };
   } catch (e) {
     throw httpError(400, e.message);
   }
 }, { admin: true });
 route('PUT', '/api/youtube/:id', ({ params, body }) => {
-  const ch = q('SELECT * FROM youtube_channels WHERE id = ?').get(Number(params.id));
+  if (!updateChannel(Number(params.id), channelOptions(body))) throw httpError(404, 'Channel not found');
+  return { ok: true };
+}, { admin: true });
+route('GET', '/api/youtube/:id/image', ({ params, req, res }) => {
+  const ch = q('SELECT folder FROM youtube_channels WHERE id = ?').get(Number(params.id));
   if (!ch) throw httpError(404, 'Channel not found');
-  const height = [480, 720, 1080, 1440, 2160].includes(Number(body.maxHeight)) ? Number(body.maxHeight) : ch.max_height;
-  q('UPDATE youtube_channels SET keep = ?, max_height = ? WHERE id = ?').run(body.keep != null ? clampKeep(body.keep) : ch.keep, height, ch.id);
-  if (trimChannel({ ...ch, keep: body.keep != null ? clampKeep(body.keep) : ch.keep })) queueScan([ch.library_id]);
+  sendFile(req, res, path.join(ch.folder, 'poster.jpg'), { cache: 'private, max-age=86400' });
+}, { admin: true });
+route('GET', '/api/youtube/:id/videos', async ({ params, url }) => {
+  let r;
+  try { r = await channelVideos(Number(params.id), Number(url.searchParams.get('older')) || 0); } catch (e) { throw httpError(400, e.message); }
+  if (!r) throw httpError(404, 'Channel not found');
+  return r;
+}, { admin: true });
+route('POST', '/api/youtube/:id/videos/:video', ({ params, body }) => {
+  if (!videoAction(Number(params.id), params.video, body.action)) throw httpError(404, 'Video not found');
   return { ok: true };
 }, { admin: true });
 route('POST', '/api/youtube/check', () => { queueYouTube(q('SELECT id FROM youtube_channels').all().map((r) => r.id)); return { ok: true }; }, { admin: true });
@@ -646,23 +673,20 @@ route('DELETE', '/api/youtube/:id', ({ params, url }) => {
 route('POST', '/api/libraries/:id/scan', ({ params }) => { queueScan([Number(params.id)]); return { ok: true }; }, { admin: true });
 route('POST', '/api/scan', () => { queueScan(q('SELECT id FROM libraries').all().map((r) => r.id)); return { ok: true }; }, { admin: true });
 /** Things an admin may want to fix: files the last scans couldn't read, and titles that exist more than once. */
+route('POST', '/api/items/:id/tidy', ({ user, params, body }) => {
+  if (!decide(getItem(params.id, user), String(body.action))) throw httpError(400, 'Nothing to change');
+  queueLookup([getItem(params.id, user).library_id]); // details for an episode that moved
+  return { ok: true };
+}, { admin: true });
 route('GET', '/api/health', () => {
   const libs = new Map(q('SELECT id, name FROM libraries').all().map((l) => [l.id, l.name]));
   const problems = [...scanProblems].filter(([id]) => libs.has(id)).flatMap(([id, list]) => list.map((p) => ({ library: libs.get(id), ...p })));
-  const group = (rows, title) => {
-    const m = new Map();
-    for (const r of rows) { if (!m.has(r.k)) m.set(r.k, { title: title(r), files: [] }); m.get(r.k).files.push({ id: r.id, path: r.path, size: r.size, height: r.height }); }
-    return [...m.values()];
-  };
-  const movies = q(`SELECT i.id, i.path, i.size, i.height, i.title, i.year, d.k FROM items i JOIN (
-      SELECT fold(title) || '|' || year AS k FROM items WHERE type = 'movie' AND year IS NOT NULL GROUP BY k HAVING COUNT(*) > 1) d
-      ON d.k = fold(i.title) || '|' || i.year WHERE i.type = 'movie' ORDER BY i.sort_title, i.size DESC LIMIT 400`).all();
-  const episodes = q(`SELECT e.id, e.path, e.size, e.height, e.parent_index, e.index_number, sh.title, e.parent_id || '|' || e.index_number AS k
-      FROM items e JOIN (SELECT parent_id, index_number FROM items WHERE type = 'episode' AND index_number IS NOT NULL GROUP BY 1, 2 HAVING COUNT(*) > 1) d
-        ON d.parent_id = e.parent_id AND d.index_number = e.index_number
-      JOIN items se ON se.id = e.parent_id JOIN items sh ON sh.id = se.parent_id
-      WHERE e.type = 'episode' ORDER BY sh.sort_title, e.sort_title, e.size DESC LIMIT 400`).all();
-  return { problems, duplicates: [...group(movies, (r) => `${r.title} (${r.year})`), ...group(episodes, (r) => `${r.title} S${r.parent_index}E${r.index_number}`)] };
+  const copies = duplicateReport();
+  // No poster of their own, not even from a season: these show a frame of the video.
+  const noArt = q(`SELECT id, title, year, type FROM items i WHERE type IN ('movie','series') AND dup_of IS NULL AND poster IS NULL AND COALESCE(genres, '') != 'YouTube'
+                   AND NOT EXISTS (SELECT 1 FROM items s WHERE s.parent_id = i.id AND s.type = 'season' AND s.poster IS NOT NULL) ORDER BY sort_title LIMIT 500`).all().map((r) => ({ ...r }));
+  const { running, library, done, total, found, lastError } = lookupState;
+  return { noArt, lookup: { running, library, done, total, found, lastError, ready: !!(sourcesFor('movie').length || sourcesFor('series').length) }, problems, duplicates: copies.shown, hidden: copies.hidden, order: orderReport(), auto: { duplicates: autoDuplicates(), order: autoOrder() } };
 }, { admin: true });
 route('GET', '/api/scan/status', () => ({ ...scanState, queue: [...scanState.queue] }), { admin: true });
 
@@ -742,6 +766,11 @@ route('GET', '/api/items/:id', ({ params, user }) => {
   out.library = (() => { const l = q('SELECT id, name, type FROM libraries WHERE id = ?').get(item.library_id); return l && { ...l }; })();
   if (!PLAYABLE.has(item.type)) {
     const rows = q(`SELECT * FROM items WHERE parent_id = ?${ratingSql(user)} ORDER BY ${childOrder(item.type)}`).all(item.id);
+    // YouTube channels read like a feed: newest first.
+    if (item.type === 'series' || item.type === 'season') {
+      const show = item.type === 'series' ? item : q('SELECT genres FROM items WHERE id = ?').get(item.parent_id);
+      if (show?.genres === 'YouTube') rows.reverse();
+    }
     out.children = serializeMany(rows, user);
     // Episode lists on TVs show each plot.
     if (item.type === 'season') rows.forEach((r, i) => { out.children[i].overview = r.overview || null; });
@@ -882,8 +911,38 @@ route('POST', '/api/items/:id/played', ({ params, body, user }) => {
 
 route('POST', '/api/items/:id/refresh', async ({ user, params }) => {
   const item = getItem(params.id, user);
-  if (!tmdbKey()) throw httpError(400, 'Add a TMDB API key in Settings first');
-  await refreshItem(item);
+  if (!sourcesFor(item.type).length) throw httpError(400, 'Online lookup is off. Turn it on in Dashboard › Settings.');
+  try { return { ok: true, found: await refreshItem(item) }; } catch (e) { throw httpError(502, e.message); }
+}, { admin: true });
+
+// Choosing artwork, and correcting which movie or show a title is.
+const lookupable = (item, types) => {
+  if (!types.includes(item.type)) throw httpError(400, 'Only movies and shows can be looked up');
+  if (!sourcesFor(item.type === 'season' ? 'series' : item.type).length) throw httpError(400, 'Online lookup is off. Turn it on in Dashboard › Settings.');
+  return item;
+};
+route('GET', '/api/items/:id/artwork/options', async ({ user, params }) => artworkOptions(lookupable(getItem(params.id, user), ['movie', 'series', 'season'])), { admin: true });
+route('GET', '/api/items/:id/matches', async ({ user, params, url }) => {
+  const item = lookupable(getItem(params.id, user), ['movie', 'series']);
+  const title = String(url.searchParams.get('q') || item.title).trim().slice(0, 200);
+  try { return { matches: await searchMatches(item, title, Number(url.searchParams.get('year')) || null) }; } catch (e) { throw httpError(502, e.message); }
+}, { admin: true });
+route('POST', '/api/items/:id/match', async ({ user, params, body }) => {
+  const item = lookupable(getItem(params.id, user), ['movie', 'series']);
+  let d;
+  try { d = await chooseMatch(item, String(body.source), String(body.id)); } catch (e) { throw httpError(502, e.message); }
+  // The file's name led to the wrong entry, so its title is probably off too. Kept as an edit, so rescans don't undo it.
+  if (d.title && fold(d.title) !== fold(item.title)) {
+    const o = parseOverrides(item);
+    o.title = d.title;
+    o.sort_title = sortTitle(d.title);
+    saveOverrides(item.id, o);
+  }
+  return { ok: true };
+}, { admin: true });
+route('POST', '/api/lookup', () => {
+  if (!sourcesFor('movie').length && !sourcesFor('series').length) throw httpError(400, 'Online lookup is off. Turn it on in Dashboard › Settings.');
+  queueLookup(q("SELECT id FROM libraries WHERE type != 'music'").all().map((l) => l.id), true);
   return { ok: true };
 }, { admin: true });
 
@@ -1191,7 +1250,7 @@ function latestShows(libraryId) {
   const out = [];
   for (let offset = 0; out.length < 20; offset += 400) {
     const batch = q(`SELECT se.parent_id AS sid FROM items e JOIN items se ON se.id = e.parent_id
-                     WHERE e.library_id = ? AND e.type = 'episode' ORDER BY e.added_at DESC LIMIT 400 OFFSET ?`).all(libraryId, offset);
+                     WHERE e.library_id = ? AND e.type = 'episode' AND e.dup_of IS NULL ORDER BY e.added_at DESC LIMIT 400 OFFSET ?`).all(libraryId, offset);
     for (const r of batch) if (!seen.has(r.sid)) { seen.add(r.sid); out.push(r.sid); if (out.length === 20) break; }
     if (batch.length < 400) break;
   }
@@ -1212,7 +1271,7 @@ route('GET', '/api/home', ({ user }) => {
   const nextUp = [];
   for (const r of recentSeries) {
     const n = q(`SELECT e.* FROM items s JOIN items e ON e.parent_id = s.id LEFT JOIN progress p ON p.item_id = e.id AND p.user_id = ?
-                 WHERE s.parent_id = ? AND e.sort_title > ? AND COALESCE(p.played, 0) = 0 ORDER BY e.sort_title LIMIT 1`).get(user.id, r.series_id, r.last);
+                 WHERE s.parent_id = ? AND e.dup_of IS NULL AND e.sort_title > ? AND COALESCE(p.played, 0) = 0 ORDER BY e.sort_title LIMIT 1`).get(user.id, r.series_id, r.last);
     if (n && !resumeIds.has(n.id) && ratingOk(user, n)) nextUp.push(n);
   }
   const libs = q('SELECT * FROM libraries ORDER BY name').all().filter((l) => canSee(user, l.id)).map((l) => {
@@ -1246,21 +1305,20 @@ route('GET', '/api/search', ({ url, user }) => {
   // "amelie" finds Amélie, "lord rings" The Lord of the Rings, "beatles yesterday" the song.
   const plain = likeText(fold(term) || term.toLowerCase());
   const terms = plain.split(' ').filter(Boolean).slice(0, 8);
-  const inTitle = terms.map(() => L('t.names')).join(' AND ');
+  const inTitle = terms.map(() => L('names')).join(' AND ');
   const wordArgs = terms.map((w) => `%${w}%`);
   // Then movies and shows by cast, genre or description (2+ letters), and albums by genre.
   const deep = term.length >= 2;
-  // The simplified names are worked out once per item, which keeps this quick with 100,000 songs.
-  const rows = q(`WITH t AS MATERIALIZED (SELECT id AS tid, fold(title || ' ' || COALESCE(artist, '')) AS names FROM items
-                    WHERE type IN ('movie','series','episode','artist','album','track')${libSql(user)})
-                  SELECT items.*, CASE WHEN ${inTitle} THEN 'title'
-                    WHEN ${L("fold(COALESCE(people, ''))")} THEN 'cast' WHEN ${L('genres')} THEN 'genre' ELSE 'plot' END AS matched
-                  FROM t JOIN items ON items.id = t.tid WHERE ((${inTitle})${deep ? ` OR (type IN ('movie','series') AND (${L("fold(COALESCE(people, ''))")} OR ${L('genres')} OR ${L('overview')}))
-                       OR (type = 'album' AND ${L('genres')})` : ''})
+  const inCast = L("fold(COALESCE(people, ''))");
+  const rows = q(`WITH hit AS (SELECT id FROM items WHERE type IN ('movie','series','episode','artist','album','track')${libSql(user)} AND ${inTitle}
+                    ${deep ? `UNION SELECT id FROM items WHERE type IN ('movie','series')${libSql(user)} AND (${inCast} OR ${L('genres')} OR ${L('overview')})
+                    UNION SELECT id FROM items WHERE type = 'album'${libSql(user)} AND ${L('genres')}` : ''})
+                  SELECT items.*, CASE WHEN ${inTitle} THEN 'title' WHEN ${inCast} THEN 'cast' WHEN ${L('genres')} THEN 'genre' ELSE 'plot' END AS matched
+                  FROM hit JOIN items ON items.id = hit.id
                   ORDER BY CASE matched WHEN 'title' THEN 0 WHEN 'cast' THEN 1 WHEN 'genre' THEN 2 ELSE 3 END,
                            CASE WHEN ${L('fold(title)')} THEN 0 WHEN ${L('fold(title)')} THEN 1 ELSE 2 END,
                            CASE type WHEN 'movie' THEN 0 WHEN 'series' THEN 0 WHEN 'artist' THEN 1 WHEN 'album' THEN 2 ELSE 3 END, sort_title
-                  LIMIT 120`).all(...wordArgs, `%${plain}%`, like, ...wordArgs, ...(deep ? [`%${plain}%`, like, like, like] : []), `${plain}%`, `%${plain}%`);
+                  LIMIT 120`).all(...wordArgs, ...(deep ? [`%${plain}%`, like, like, like] : []), ...wordArgs, `%${plain}%`, like, `${plain}%`, `%${plain}%`);
   const out = decorateMany(rows, user);
   rows.forEach((r, i) => { out[i].matched = r.matched; });
   return { results: out };
@@ -1398,6 +1456,7 @@ route('DELETE', '/api/users/:id', ({ params, user }) => {
 
 route('GET', '/api/settings', () => ({
   tmdbKeySet: !!tmdbKey(),
+  freeSources: freeSources(),
   tmdbFromEnv: !!config.tmdbKey && !getSetting('tmdb_key'),
   scanIntervalMinutes: config.scanIntervalMinutes,
   watch: { enabled: watchState.enabled, watching: watchState.watching, errors: watchState.errors.map((e) => ({ root: e.root, error: e.error })) },
@@ -1408,8 +1467,23 @@ route('GET', '/api/settings', () => ({
   language: homeLanguage(),
 }), { admin: true });
 
-route('PUT', '/api/settings', ({ body }) => {
-  if (body.tmdbKey !== undefined) setSetting('tmdb_key', String(body.tmdbKey).trim());
+route('PUT', '/api/settings', async ({ body }) => {
+  if (body.tmdbKey !== undefined) {
+    const key = String(body.tmdbKey).trim();
+    // Ask TMDB right away whether it works, instead of failing quietly later. Unreachable isn't wrong: keep it.
+    if (key) await tmdb('/configuration', {}, key).catch((e) => { if (e.status === 401 || e.status === 403 || e.status === 404) throw httpError(400, 'TMDB doesn’t accept that key. Copy it again from themoviedb.org › Settings › API.'); });
+    setSetting('tmdb_key', key);
+    if (key) relookup();
+  }
+  for (const [k, setting] of [['autoDuplicates', 'auto_duplicates'], ['autoOrder', 'auto_order']]) {
+    if (body[k] === undefined) continue;
+    setSetting(setting, body[k] ? '1' : '0');
+    for (const lib of q('SELECT * FROM libraries').all()) tidyLibrary(lib);
+  }
+  if (body.freeSources !== undefined) {
+    setSetting('free_sources', body.freeSources ? '1' : '0');
+    if (body.freeSources) queueLookup(q("SELECT id FROM libraries WHERE type != 'music'").all().map((l) => l.id), true);
+  }
   if (body.language !== undefined) {
     const l = String(body.language).toLowerCase();
     if (!/^[a-z]{2,3}$/.test(l)) throw httpError(400, 'Pick a language');

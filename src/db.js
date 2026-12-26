@@ -106,7 +106,6 @@ export const db = new DatabaseSync(path.join(config.dataDir, 'silo.db'));
 db.function('fold', { deterministic: true }, fold);
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 db.exec(SCHEMA);
-db.exec('PRAGMA optimize=0x10002;'); // refresh query planner statistics when they're stale
 
 // Migrations for databases created by older versions.
 const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
@@ -116,6 +115,13 @@ if (!itemCols.includes('overrides')) db.exec('ALTER TABLE items ADD COLUMN overr
 if (!itemCols.includes('content_rating')) db.exec('ALTER TABLE items ADD COLUMN content_rating TEXT'); // "PG-13", "TV-MA", "FSK 12"
 if (!itemCols.includes('rating_level')) db.exec('ALTER TABLE items ADD COLUMN rating_level INTEGER'); // 0-4, see ratings.js
 if (!itemCols.includes('side_mtime')) db.exec('ALTER TABLE items ADD COLUMN side_mtime INTEGER'); // newest .nfo/artwork/subtitle next to the file
+if (!itemCols.includes('match')) db.exec('ALTER TABLE items ADD COLUMN match TEXT'); // online entry: "tmdb:603", "tvmaze:82", "wikipedia:12345"
+if (!itemCols.includes('lookup_at')) db.exec('ALTER TABLE items ADD COLUMN lookup_at INTEGER'); // when it was last looked up online
+// See organize.js: the better copy this file is hidden behind; someone's choices about copies; the place of a misnumbered episode.
+for (const [col, def] of [['dup_of', 'INTEGER'], ['dup_keep', 'INTEGER NOT NULL DEFAULT 0'], ['dup_prefer', 'INTEGER NOT NULL DEFAULT 0'], ['renumber', 'TEXT'], ['file_title', 'TEXT']]) {
+  if (!itemCols.includes(col)) db.exec(`ALTER TABLE items ADD COLUMN ${col} ${def}`);
+}
+db.exec('CREATE TABLE IF NOT EXISTS online_episodes (match TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL)');
 if (!itemCols.includes('people')) db.exec('ALTER TABLE items ADD COLUMN people TEXT'); // cast, "Name, Name, …" (top billed first)
 // Profiles are users that belong to an account (parent_id). They have no password of their own.
 for (const [col, def] of [['parent_id', 'INTEGER REFERENCES users(id) ON DELETE CASCADE'], ['display_name', 'TEXT'], ['avatar', 'TEXT'], ['color', 'TEXT'],
@@ -139,6 +145,20 @@ db.exec(`CREATE TRIGGER items_overrides AFTER UPDATE ON items WHEN NEW.overrides
   UPDATE items SET ${OVERRIDABLE.map((c) => `${c} = CASE WHEN json_type(NEW.overrides, '$.${c}') IS NULL THEN ${c} ELSE json_extract(NEW.overrides, '$.${c}') END`).join(', ')}
   WHERE id = NEW.id;
 END`);
+
+// Search key: title and artist as fold() leaves them. Kept up to date by triggers, with an index small enough to read
+// from start to end on every keystroke, so searching 100,000 songs takes milliseconds.
+if (!itemCols.includes('names')) db.exec('ALTER TABLE items ADD COLUMN names TEXT');
+db.exec(`DROP TRIGGER IF EXISTS items_names_insert; DROP TRIGGER IF EXISTS items_names_update;
+CREATE TRIGGER items_names_insert AFTER INSERT ON items BEGIN UPDATE items SET names = fold(title || ' ' || COALESCE(artist, '')) WHERE id = NEW.id; END;
+CREATE TRIGGER items_names_update AFTER UPDATE OF title, artist ON items BEGIN UPDATE items SET names = fold(title || ' ' || COALESCE(artist, '')) WHERE id = NEW.id; END;
+CREATE INDEX IF NOT EXISTS items_names ON items(type, library_id, names);`);
+db.exec("UPDATE items SET names = fold(title || ' ' || COALESCE(artist, '')) WHERE names IS NULL");
+
+// Refresh the query planner's statistics when they're stale: after the migrations, because a new index without statistics
+// can make it choose a plan that takes seconds in a big library.
+if (!itemCols.includes('names') || !itemCols.includes('dup_of')) db.exec('ANALYZE items');
+db.exec('PRAGMA optimize=0x10002;');
 
 const stmtCache = new Map();
 /** Cached prepared statement. */

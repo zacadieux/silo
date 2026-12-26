@@ -99,7 +99,11 @@ stays_awake() {
 }
 
 adb logcat -c
-adb install -r "$APK" || exit 1
+# Start with the old version, which updates itself to the one being tested; everything after that also shows that
+# signing in survives an update.
+OLD=$(dirname "$APK")/silo-old.apk
+(cd "$(dirname "$APK")" && python3 -m http.server 8198 > /dev/null 2>&1) & WEB=$!
+adb install -r "$OLD" || exit 1
 adb shell settings put system screen_off_timeout 1800000
 adb shell am start -n $PKG/.MainActivity
 sleep 6
@@ -123,6 +127,35 @@ wait_for "Latest in" 30
 sleep 4
 shot home
 check "home has the movies row" "Latest in Movies"
+check_shot "the menu is on screen when Home opens" "Settings"
+
+# ---- The app updates itself
+version() { adb shell dumpsys package $PKG | tr -d '\r' | grep -m1 -o 'versionCode=[0-9]*' | cut -d= -f2; }
+WANT=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["versionCode"])' "$(dirname "$APK")/version.json")
+echo "before the update: $(version), expected after: $WANT"
+check "Home says there is an update" "Update"
+adb shell appops set $PKG REQUEST_INSTALL_PACKAGES allow   # what "allow from this source" on the TV does
+menu "Settings"
+shot update-ready
+check_shot "Settings shows the new version" "is ready"
+move_to KEYCODE_DPAD_DOWN "Update now"
+key KEYCODE_DPAD_CENTER
+sleep 12
+shot update-asks
+for _ in 1 2 3 4 5 6; do   # Android's own question: OK on Update
+  [ "$(version)" = "$WANT" ] && break
+  focused | grep -qiE "^\* (update|install)$" && adb shell input keyevent KEYCODE_DPAD_CENTER || adb shell input keyevent KEYCODE_DPAD_RIGHT
+  sleep 5
+done
+if [ "$(version)" = "$WANT" ]; then echo "ok: updated itself to $WANT"; echo "::notice title=Updater::ok: updated itself from 1 to $WANT"
+else echo "FAIL: still version $(version)"; echo "::warning title=Updater::FAIL: still version $(version)"; FAILS=$((FAILS + 1)); adb install -r "$APK" || exit 1; fi
+kill $WEB
+adb shell am start -n $PKG/.MainActivity
+wait_for "Latest in" 40
+sleep 3
+shot home-after-update
+check "still signed in after the update" "Latest in Movies"
+SIGNED_IN=$(dump | grep -c 'resource-id="screen-home"')
 
 # ---- No screensaver while something plays (but it may start when nothing does)
 api_id() { curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/search?q=$1" | python3 -c "import sys,json;print([r for r in json.load(sys.stdin)['results'] if r['type']=='$2'][0]['id'])"; }
@@ -143,7 +176,8 @@ leave_player
 for id in $(api_id Mandelbrot movie) $(api_id Color%20Bars episode) $(api_id Game%20of%20Life episode); do   # leave no trace for the checks below
   curl -s -X POST -H 'content-type: application/json' -H "authorization: Bearer $TOKEN" -d '{"played":false}' "$SERVER/api/items/$id/played" > /dev/null
 done
-case "$GITHUB_REF_NAME" in claude/awake*) echo "only the screensaver checks on this branch; failed: $FAILS"; exit 0;; esac
+case "$GITHUB_REF_NAME" in claude/awake*) # a quick run of the screensaver checks alone
+    echo "only the screensaver checks on this branch; failed: $FAILS"; exit 0;; esac
 adb shell am start -n $PKG/.MainActivity; sleep 4
 home
 
@@ -167,6 +201,7 @@ shot movie-after-skip
 key KEYCODE_DPAD_UP
 sleep 0.5
 shot movie-controls
+check_shot "the controls say when the movie ends" "Ends at"
 # Right while watching: scrub on the seek bar, with a thumbnail from the server's BIF file above it.
 sleep 5
 adb shell input keyevent KEYCODE_DPAD_RIGHT; sleep 0.3; adb shell input keyevent KEYCODE_DPAD_RIGHT; sleep 0.3
@@ -286,7 +321,7 @@ sleep 3
 home
 menu "Settings"
 shot settings
-key KEYCODE_DPAD_DOWN
+key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN
 move_to KEYCODE_DPAD_RIGHT "Subtitles:"
 key KEYCODE_DPAD_CENTER
 sleep 2
@@ -356,4 +391,10 @@ adb logcat -d > "$OUT/logcat.txt"
 grep -E "FATAL|AndroidRuntime|com.cadicarp|ExoPlayer|MediaCodec.*rror" "$OUT/logcat.txt" | tail -120 > "$OUT/logcat-app.txt"
 curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/home" | python3 -c 'import sys,json;d=json.load(sys.stdin);print("resume:",[(i["title"],round(i.get("position") or 0)) for i in d["resume"]]);print("nextUp:",[i["title"] for i in d["nextUp"]])' | tee "$OUT/server-state.txt"
 echo "checks failed: $FAILS" | tee -a "$OUT/server-state.txt"
-exit 0
+echo "::notice title=Emulator checks::$(grep -c '^ok:' "$OUT/run.log") passed, $FAILS failed. $(grep '^FAIL:\|^!!' "$OUT/run.log" | head -8 | tr '\n' ';')"
+# Single checks depend on timing, so they don't stop a release. Not reaching Home, nothing playing, or a crash do.
+CRASH=$(grep -A3 "FATAL EXCEPTION" "$OUT/logcat.txt" | grep -c "$PKG")
+PLAYED=$(grep -c "^ok: stays awake while a movie plays" "$OUT/run.log")
+[ "$SIGNED_IN" -ge 1 ] && [ "$CRASH" = 0 ] && [ "$PLAYED" -ge 1 ] && exit 0
+echo "::error title=Not fit to publish::Home: $SIGNED_IN, movie played: $PLAYED, crashes: $CRASH"
+exit 1

@@ -18,7 +18,10 @@ android {
         minSdk = 23
         targetSdk = 35
         versionCode = (System.getenv("SILO_VERSION_CODE") ?: "1").toInt()
-        versionName = "1.1.1"
+        versionName = "1.2.0"
+        // Where the app looks for its own updates; silo-googletv.apk is next to it. The emulator test points it at itself.
+        val updates = System.getenv("SILO_UPDATE_URL") ?: "https://github.com/zacadieux/silo/releases/download/androidtv-latest/version.json"
+        buildConfigField("String", "UPDATE_URL", "\"$updates\"")
     }
 
     signingConfigs {

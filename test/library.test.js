@@ -75,6 +75,34 @@ test('more like this: shared genres and cast, never beyond what a kids profile m
   token = (await call('/api/login', { method: 'POST', body: { username: 'admin', password: 'password123', device: 'test2' } })).data.token;
 });
 
+test('the search key follows new, renamed and hand-edited titles', async () => {
+  const find = async (t) => (await call(`/api/search?q=${encodeURIComponent(t)}`)).data.results.map((r) => r.id);
+  const lib = q("SELECT library_id AS id FROM items WHERE type = 'movie' LIMIT 1").get().id;
+  const id = add(lib, 'movie', 'Amélie: Zebra');
+  assert.deepEqual(await find('zebra amelie'), [id]);
+  q('UPDATE items SET title = ? WHERE id = ?').run('Quagga', id);
+  assert.deepEqual(await find('zebra'), []);
+  assert.deepEqual(await find('quagga'), [id]);
+  q('UPDATE items SET overrides = ? WHERE id = ?').run(JSON.stringify({ title: 'Okapi' }), id);
+  assert.deepEqual(await find('okapi'), [id]);
+  q('UPDATE items SET title = ? WHERE id = ?').run('Quagga', id); // a rescan: the hand-edited title stays
+  assert.deepEqual(await find('okapi'), [id]);
+  assert.deepEqual(await find('quagga'), []);
+  q('DELETE FROM items WHERE id = ?').run(id);
+});
+
+test('a YouTube channel lists its newest first, other shows stay in order', async () => {
+  const lib = q("SELECT library_id AS id FROM items WHERE type = 'series' LIMIT 1").get().id;
+  const show = add(lib, 'series', 'Chan', { genres: 'YouTube' });
+  const seasons = [2025, 2026].map((y) => add(lib, 'season', `Season ${y}`, { parent_id: show, index_number: y, sort_title: String(y) }));
+  const eps = [1, 2, 3].map((e) => add(lib, 'episode', `E${e}`, { parent_id: seasons[1], index_number: e, parent_index: 2026, sort_title: `000${e}` }));
+  assert.deepEqual((await call(`/api/items/${show}`)).data.children.map((c) => c.id), [seasons[1], seasons[0]]);
+  assert.deepEqual((await call(`/api/items/${seasons[1]}`)).data.children.map((c) => c.id), eps.toReversed());
+  q("UPDATE items SET genres = 'Drama' WHERE id = ?").run(show);
+  assert.deepEqual((await call(`/api/items/${seasons[1]}`)).data.children.map((c) => c.id), eps);
+  q('DELETE FROM items WHERE id = ?').run(show);
+});
+
 test('genre filter matches whole genres; % is a plain character', async () => {
   const list = async (qs) => (await call(`/api/libraries/${ids.movies}/items?${qs}`)).data.items.map((i) => i.title);
   assert.deepEqual(await list('genre=Drama'), ['Heist One', 'Heist Two', 'Quiet House']);
