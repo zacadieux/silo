@@ -317,6 +317,22 @@ check "music player shows the song" "Low Hum"
 key KEYCODE_BACK
 sleep 3
 
+# ---- The season moves on Home. (Animations are off on this TV for the other checks; Silo follows that setting.)
+picture() { adb exec-out screencap -p | md5sum; }
+home
+A=$(picture); sleep 1; B=$(picture)
+[ "$A" = "$B" ] && echo "ok: Home is still when the TV has animations off" || { echo "FAIL: Home moves with animations off"; FAILS=$((FAILS + 1)); }
+adb shell settings put global animator_duration_scale 1
+menu "Search"
+home
+sleep 2
+shot home-winter-moving
+A=$(picture); sleep 1; B=$(picture)
+[ "$A" != "$B" ] && echo "ok: the season moves on Home" || { echo "FAIL: nothing moves on Home"; FAILS=$((FAILS + 1)); }
+adb shell dumpsys gfxinfo $PKG reset >/dev/null; sleep 5; adb shell dumpsys gfxinfo $PKG | grep -m4 "Total frames\|Janky frames:\|50th\|90th"
+check "the menu can still be read while it moves" "Settings"
+adb shell settings put global animator_duration_scale 0
+
 # ---- Settings: subtitle preference, saved to the profile on the server
 home
 menu "Settings"

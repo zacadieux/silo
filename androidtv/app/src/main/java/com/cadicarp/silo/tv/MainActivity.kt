@@ -38,6 +38,7 @@ import com.cadicarp.silo.tv.ui.ServerScreen
 import com.cadicarp.silo.tv.ui.SettingsScreen
 import com.cadicarp.silo.tv.ui.SignInScreen
 import com.cadicarp.silo.tv.ui.SiloTheme
+import kotlinx.coroutines.delay
 
 sealed interface Screen {
     data object Server : Screen
@@ -91,6 +92,7 @@ private fun Root() {
         else -> Screen.Start
     }
     val nav = remember { Nav(first) }
+    LaunchedEffect(Unit) { while (true) { delay(10 * 60_000L); App.refreshMe() } }
     val holder = rememberSaveableStateHolder()
     var seenSignOuts by remember { mutableIntStateOf(App.signedOutCount) }
 

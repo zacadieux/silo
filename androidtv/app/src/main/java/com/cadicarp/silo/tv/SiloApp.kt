@@ -49,9 +49,9 @@ object App {
         return m
     }
 
-    /** The app can stay open for weeks: look at the season again when it comes back on screen. */
+    /** The app can stay open for weeks: look at the season again now and then, and when it comes back on screen. */
     fun refreshMe() {
-        if (me != null && System.currentTimeMillis() - meAt > 3 * 3600_000L) scope.launch { runCatching { loadMe() } }
+        if (me != null && System.currentTimeMillis() - meAt > 3600_000L) scope.launch { runCatching { loadMe() } }
     }
 
     /** Bumped when the session ends, so the UI goes back to sign-in. */

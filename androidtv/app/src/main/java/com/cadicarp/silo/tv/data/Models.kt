@@ -17,7 +17,7 @@ data class Pairing(val code: String = "", val secret: String = "", val expiresIn
 data class PairPoll(val status: String = "", val token: String? = null, val profiles: Int? = null)
 
 @Serializable
-data class Prefs(val audioLanguage: String? = null, val subtitleLanguage: String? = null, val subtitleMode: String? = null, val autoplayNext: Boolean = true, val homeLanguage: String? = null)
+data class Prefs(val audioLanguage: String? = null, val subtitleLanguage: String? = null, val subtitleMode: String? = null, val autoplayNext: Boolean = true, val homeLanguage: String? = null, val animations: Boolean = true)
 
 /** Colors as "#rrggbb", from the server (src/theme.js). */
 @Serializable

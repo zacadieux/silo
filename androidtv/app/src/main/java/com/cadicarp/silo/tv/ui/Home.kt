@@ -106,6 +106,7 @@ fun HomeScreen(nav: Nav) {
     val hero = h?.spotlight?.firstOrNull()
     Box(Modifier.fillMaxSize()) {
         Backdrop(hero?.takeIf { it.hasBackdrop }?.let { App.api.imageUrl(it.id, 1280, backdrop = true, version = it.artv) })
+        SeasonMotion()
         if (h == null) {
             Column {
                 NavBar(nav, LibraryCache.libraries, "home", navFocus)

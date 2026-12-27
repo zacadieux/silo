@@ -5,6 +5,7 @@ import { playlistsView, playlistView, addToPlaylistDialog } from './playlists.js
 import { profilesView, avatarHtml } from './profiles.js';
 
 import { artworkDialog } from './artwork.js';
+import { seasonMotion } from './season.js';
 import { $, esc, api, toast, fmtTime, img, state, LANGUAGES, modal, setTheme } from './util.js';
 
 // ---------- helpers ----------
@@ -196,7 +197,7 @@ document.addEventListener('click', async (e) => {
 /** Who is signed in, and today's theme. */
 async function loadMe() {
   state.me = await api('/api/me');
-  state.meDay = new Date().toDateString();
+  state.meAt = Date.now();
   setTheme(state.me.theme);
 }
 
@@ -290,6 +291,21 @@ function runSpotlight() {
   start();
 }
 
+/** Snow, petals, leaves… over the picture on Home. */
+function playSeason() {
+  const home = !(location.hash.slice(1).split('?')[0].replace('/', ''));
+  seasonMotion(home && state.me.prefs.animations ? $('.spot') || view() : null, state.me.theme?.name);
+}
+
+// The season can turn while a page stays open, for days on some screens: look again every hour, and on coming back to it.
+const followSeason = () => {
+  if (!state.me || document.hidden || Date.now() - state.meAt < 3600_000) return;
+  const before = state.me.theme?.name;
+  loadMe().then(() => { if (state.me.theme?.name !== before) playSeason(); }).catch(() => {});
+};
+setInterval(followSeason, 5 * 60_000);
+document.addEventListener('visibilitychange', followSeason);
+
 async function homeView(live) {
   const data = await api('/api/home');
   if (!live()) return;
@@ -307,6 +323,7 @@ async function homeView(live) {
   view().innerHTML = parts.join('') || '<div class="empty">Nothing here yet. Libraries are still scanning.</div>';
   runSpotlight();
   sizeShelves();
+  playSeason();
 }
 
 const LIB_TABS = {
@@ -801,9 +818,13 @@ async function accountView() {
   const drawThemes = () => {
     const { choice, choices } = state.me.theme;
     $('#theme-panel').innerHTML = `<h3 style="margin-top:0">Theme</h3><div class="themes">${choices.map((t) => `<button type="button" data-theme="${t.id}" aria-pressed="${t.id === choice}" ${t.id === 'auto' ? 'class="auto"' : ''}>${t.id === 'auto' ? '' : `<i style="background-color:${t.bg};${t.id === 'classic' ? 'background-image:url(/logo.svg);background-size:auto 72%;background-position:center' : `background-image:url(/themes/${t.id}.svg)`}"></i>`}${esc(t.label)}</button>`).join('')}</div>
+      <label class="check" style="margin-top:14px"><input type="checkbox" id="motion" ${state.me.prefs.animations ? 'checked' : ''}> Animate the season on Home (snow, petals, leaves…)</label>
       <p class="muted small" style="margin-bottom:0">For this profile, on the web and on TVs.</p>`;
   };
   drawThemes();
+  $('#theme-panel').onchange = async (e) => {
+    try { state.me.prefs = await api('/api/me/prefs', { method: 'PUT', body: { animations: e.target.checked } }); } catch (err) { toast(err.message, true); }
+  };
   $('#theme-panel').onclick = async (e) => {
     const b = e.target.closest('[data-theme]');
     if (!b) return;
@@ -894,8 +915,6 @@ async function router() {
     try { await loadMe(); await loadLibraries(); } catch { return; }
     music.restore(state.me.id);
   }
-  // A page that stays open for days follows the seasons too.
-  if (state.meDay !== new Date().toDateString()) loadMe().catch(() => {});
   if (seg[0] === 'profiles') {
     setShell(false);
     view().onclick = null;
