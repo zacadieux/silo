@@ -98,8 +98,10 @@ private val bat: DrawScope.(Particle, Float) -> Unit = { p, t ->
         wings.quadraticTo(k * 0.35f, 0.12f, 0f, 0.55f)
         wings.close()
     }
+    val x = (if (right) u - 0.1f else 1.1f - u) * size.width
+    val y = (0.12f + p.y * 0.5f) * size.height + sin(t * 0.9f + p.d * TAU) * 16 * density
     withTransform({
-        translate((if (right) u - 0.1f else 1.1f - u) * size.width, (0.12f + p.y * 0.5f) * size.height + sin(t * 0.9f + p.d * TAU) * 16 * density)
+        translate(x, y)
         scale(s, s, Offset.Zero)
     }) { drawPath(wings, Color(0xFF4A3866)) }
 }
