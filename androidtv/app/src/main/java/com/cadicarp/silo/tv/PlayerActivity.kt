@@ -36,9 +36,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -71,6 +75,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.PlayerControlView
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import androidx.media3.ui.DefaultTimeBar
@@ -93,6 +98,7 @@ import com.cadicarp.silo.tv.data.Tracks
 import com.cadicarp.silo.tv.ui.Accent
 import com.cadicarp.silo.tv.ui.EpisodesPanel
 import com.cadicarp.silo.tv.ui.SubtitlePanel
+import com.cadicarp.silo.tv.ui.LoadingWheel
 import com.cadicarp.silo.tv.ui.Muted
 import com.cadicarp.silo.tv.ui.Panel
 import com.cadicarp.silo.tv.ui.SiloTheme
@@ -140,6 +146,7 @@ class PlayerActivity : ComponentActivity() {
     private val upNextSeconds = mutableIntStateOf(0)
     private val error = mutableStateOf<String?>(null)
     private val loading = mutableStateOf(true)
+    private val buffering = mutableStateOf(false)
     private val nowPlaying = mutableStateOf<Item?>(null)
     private val controls = mutableStateOf(false)
     @Volatile private var bif: Bif? = null
@@ -183,7 +190,7 @@ class PlayerActivity : ComponentActivity() {
         player.addListener(listener)
         view = PlayerView(this).apply {
             player = this@PlayerActivity.player
-            useController = true
+            useController = false // until the first video plays
             setShowSubtitleButton(true)
             controllerShowTimeoutMs = 5_000
             setShutterBackgroundColor(AndroidColor.TRANSPARENT)
@@ -259,17 +266,37 @@ class PlayerActivity : ComponentActivity() {
 
     // ---------- loading ----------
 
-    private suspend fun load(id: Long, fromStart: Boolean) {
-        loading.value = true
-        error.value = null
+    /**
+     * Android's player brings its controls up by itself whenever a video ends or stops. Between videos they would lie
+     * over the picture for nothing, so they are put away until the next one plays.
+     */
+    private fun hideControls() {
+        view.findViewById<PlayerControlView>(androidx.media3.ui.R.id.exo_controller)?.hideImmediately()
+        view.useController = false
+        controls.value = false
+        scrub.value = null
+    }
+
+    private fun showLoading() {
+        hideControls()
         skip.value = null
         upNext.value = null
+        loading.value = true
+    }
+
+    private fun loaded() {
+        loading.value = false
+        view.useController = true
+    }
+
+    private suspend fun load(id: Long, fromStart: Boolean) {
+        showLoading()
+        error.value = null
         upNextDismissed = false
         triedHls = false
         waitNext.value = null
         shiftJob?.cancel()
         subShift.doubleValue = 0.0
-        view.useController = true
         try {
             val it: Item = App.api.get("/api/items/$id")
             item = it
@@ -285,9 +312,8 @@ class PlayerActivity : ComponentActivity() {
             }
         } catch (e: Exception) {
             error.value = e.message ?: "Couldn't play this"
-        } finally {
-            loading.value = false
         }
+        // The loading wheel goes away when the video is ready to play (see the player's listener).
     }
 
     /** Remembers tracks the viewer switched to in the player's menus, before they are reset for the next stream. */
@@ -420,6 +446,7 @@ class PlayerActivity : ComponentActivity() {
         player.setMediaItems(media, 0, 0)
         player.prepare()
         player.playWhenReady = true
+        loaded()
         view.controllerShowTimeoutMs = 0
         view.setControllerHideOnTouch(false)
         view.showController()
@@ -433,6 +460,7 @@ class PlayerActivity : ComponentActivity() {
             if (!music.value && it != null && p != null && p.method == "direct" && !triedHls) {
                 triedHls = true
                 val at = player.currentPosition / 1000.0
+                showLoading()
                 lifecycleScope.launch { runCatching { startVideo(it, at, "hls") }.onFailure { x -> error.value = x.message ?: "Playback failed" } }
                 return
             }
@@ -440,6 +468,8 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onPlaybackStateChanged(state: Int) {
+            buffering.value = state == Player.STATE_BUFFERING
+            if (state == Player.STATE_READY && loading.value) loaded()
             if (state == Player.STATE_ENDED && !music.value) finished()
             if (state == Player.STATE_ENDED && music.value) finish()
         }
@@ -477,7 +507,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun tick() {
         val it = item ?: return
-        if (music.value || error.value != null) return
+        if (music.value || loading.value || error.value != null) return
         val pos = player.currentPosition / 1000.0
         val dur = player.duration.takeIf { d -> d > 0 }?.div(1000.0) ?: it.duration ?: 0.0
         // The time now and when this will be over, at the current speed.
@@ -532,6 +562,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun finished() {
         val it = item ?: return
+        hideControls()
         report("stopped", at = it.duration ?: (player.duration / 1000.0))
         stopHls()
         val n = it.next
@@ -543,8 +574,6 @@ class PlayerActivity : ComponentActivity() {
         // Wait for OK. The screen may go to sleep or show the screensaver meanwhile.
         panel.value = null
         waitNext.value = n
-        view.hideController()
-        view.useController = false
     }
 
     private fun playNext(next: Item, alreadyReported: Boolean = false) {
@@ -552,6 +581,7 @@ class PlayerActivity : ComponentActivity() {
             report("stopped")
             stopHls()
         }
+        showLoading()
         reportJob?.cancel()
         player.stop()
         pb = null
@@ -608,7 +638,7 @@ class PlayerActivity : ComponentActivity() {
         // Left / Right while watching: straight onto the seek bar, with thumbnails, as on other TV apps.
         val seekKey = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
         val bar = timeBar
-        if (seekKey && !music.value && !controls.value && bar != null && player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) {
+        if (seekKey && !music.value && !loading.value && !controls.value && bar != null && player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) {
             view.showController()
             bar.requestFocus()
             return bar.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
@@ -695,7 +725,12 @@ class PlayerActivity : ComponentActivity() {
                     Text("Press Back to return", color = Muted, fontSize = 14.sp)
                 }
             } else if (loading.value) {
-                Text("Loading…", color = Muted, fontSize = 16.sp, modifier = Modifier.align(Alignment.Center))
+                Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { LoadingWheel() }
+            } else if (buffering.value && !music.value && !controls.value && waitNext.value == null) {
+                // The connection can't keep up, or a jump takes a while. Not for the short stops nobody notices.
+                var slow by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) { delay(600); slow = true }
+                if (slow) LoadingWheel(Modifier.align(Alignment.Center))
             }
             val current = item
             if (panel.value == "episodes" && current != null) {

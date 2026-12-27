@@ -168,8 +168,18 @@ shot awake-movie
 leave_player
 adb shell am start -a android.intent.action.VIEW -d "silo://play/$(api_id Color%20Bars episode)"
 sleep 8
-for i in $(seq 1 8); do adb shell input keyevent KEYCODE_MEDIA_FAST_FORWARD; sleep 0.5; done   # to the end: the next one starts by itself
-sleep 14
+for i in $(seq 1 7); do adb shell input keyevent KEYCODE_MEDIA_FAST_FORWARD; sleep 0.5; done   # near the end: the next one starts by itself
+# Between two episodes: the server is held still just before the end, so that the moment lasts long enough to look at.
+sleep 5
+SERVER_PID=$(pgrep -f "src/start.js" | head -1)
+kill -STOP "$SERVER_PID"
+sleep 24
+shot between-episodes
+kill -CONT "$SERVER_PID"
+check_shot "a loading wheel between episodes" "^  Loading$"
+if grep -qE "Ends at|Episodes|[Pp]layer controls|Play|Pause|Rewind" "$OUT/$LAST.txt"; then echo "FAIL: the controls show between episodes"; FAILS=$((FAILS + 1)); else echo "ok: no controls between episodes"; fi
+sleep 10
+shot next-by-itself
 stays_awake "stays awake in the next episode, started by itself" yes
 shot awake-next-episode
 leave_player

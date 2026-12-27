@@ -1,1 +1,1 @@
-Snow, petals, fireflies or leaves move gently behind Home, to go with the season. You can turn it off in Settings.
+Between episodes the player's controls stay hidden, with a loading wheel instead of the word Loading.
