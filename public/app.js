@@ -204,7 +204,7 @@ function authView(kind) {
   setShell(false);
   const setup = kind === 'setup';
   view().innerHTML = `<div class="auth"><form class="panel" id="auth-form">
-    <div class="brand"><img src="/icon.svg" alt=""><span>Silo</span></div>
+    <div class="brand"><img src="/logo.svg" alt=""><span>Silo</span></div>
     ${setup ? '<p class="muted small" style="margin-top:0">Welcome! Create the administrator account to get started.</p>' : ''}
     <label class="field">Username<input type="text" name="username" autocomplete="username" required autofocus></label>
     <label class="field">Password<input type="password" name="password" autocomplete="${setup ? 'new-password' : 'current-password'}" required></label>
@@ -800,7 +800,7 @@ async function accountView() {
   };
   const drawThemes = () => {
     const { choice, choices } = state.me.theme;
-    $('#theme-panel').innerHTML = `<h3 style="margin-top:0">Theme</h3><div class="themes">${choices.map((t) => `<button type="button" data-theme="${t.id}" aria-pressed="${t.id === choice}" ${t.id === 'auto' ? 'class="auto"' : ''}>${t.id === 'auto' ? '' : `<i style="background-color:${t.bg};${t.id === 'classic' ? 'background-image:url(/icon.svg);background-size:44px;background-position:center' : `background-image:url(/themes/${t.id}.svg)`}"></i>`}${esc(t.label)}</button>`).join('')}</div>
+    $('#theme-panel').innerHTML = `<h3 style="margin-top:0">Theme</h3><div class="themes">${choices.map((t) => `<button type="button" data-theme="${t.id}" aria-pressed="${t.id === choice}" ${t.id === 'auto' ? 'class="auto"' : ''}>${t.id === 'auto' ? '' : `<i style="background-color:${t.bg};${t.id === 'classic' ? 'background-image:url(/logo.svg);background-size:auto 72%;background-position:center' : `background-image:url(/themes/${t.id}.svg)`}"></i>`}${esc(t.label)}</button>`).join('')}</div>
       <p class="muted small" style="margin-bottom:0">For this profile, on the web and on TVs.</p>`;
   };
   drawThemes();

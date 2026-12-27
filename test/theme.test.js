@@ -54,8 +54,9 @@ test('every theme has its drawings, and text on it is easy to read', async () =>
   for (const [name, { colors: k }] of Object.entries(THEMES)) {
     for (const bg of [k.bg, k.bg2, k.bg3]) for (const fg of [k.accent, k.accent2, k.muted]) assert.ok(contrast(fg, bg) >= 4.5, `${name}: ${fg} on ${bg} is ${contrast(fg, bg).toFixed(1)}`);
     assert.ok(contrast('#1b1d22', k.accent) >= 4.5, `${name}: dark text on its button`);
+    assert.match((await call(`/themes/${name}-mark.png`)).type, /png/);
     if (name === 'classic') continue;
     assert.match((await call(`/themes/${name}.svg`)).type, /svg/);
-    for (const f of [name, `${name}-mark`]) assert.match((await call(`/themes/${f}.png`)).type, /png/);
+    assert.match((await call(`/themes/${name}.png`)).type, /png/);
   }
 });

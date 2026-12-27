@@ -55,10 +55,10 @@ fun restoreTheme(settings: Settings) {
 
 private fun drawing(name: String) = "${App.settings.server}/themes/$name.png"
 
-/** The silo in this season's clothes, beside the name. */
+/** The silo in this season's clothes, beside the name. Classic has the logo there. */
 @Composable
 fun SeasonMark() {
-    if (theme.art) AsyncImage(drawing("${theme.name}-mark"), contentDescription = null, modifier = Modifier.offset(x = 4.dp).size(36.dp))
+    if (theme.name.isNotEmpty()) AsyncImage(drawing("${theme.name}-mark"), contentDescription = null, modifier = Modifier.offset(x = 4.dp).size(36.dp))
 }
 
 /** The silo in its field, for the right side of quiet pages. `fadeOut`: the ground fades away, for when it isn't at the bottom of the screen. */
