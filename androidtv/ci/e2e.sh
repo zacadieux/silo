@@ -321,7 +321,17 @@ sleep 3
 home
 menu "Settings"
 shot settings
-key KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN
+key KEYCODE_DPAD_DOWN
+move_to KEYCODE_DPAD_DOWN "Theme:"
+key KEYCODE_DPAD_CENTER
+sleep 2
+move_to KEYCODE_DPAD_DOWN "^\* Spring"
+key KEYCODE_DPAD_CENTER
+sleep 4
+shot theme-spring
+THEME=$(curl -s -H "authorization: Bearer $TOKEN" "$SERVER/api/me" | python3 -c 'import sys,json;print(json.load(sys.stdin)["theme"]["name"])')
+[ "$THEME" = "spring" ] && echo "ok: the theme is saved on the server" || { echo "FAIL: server has theme=$THEME"; FAILS=$((FAILS + 1)); }
+key KEYCODE_DPAD_DOWN
 move_to KEYCODE_DPAD_RIGHT "Subtitles:"
 key KEYCODE_DPAD_CENTER
 sleep 2

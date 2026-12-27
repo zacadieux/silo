@@ -11,6 +11,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Silo">
+  <script>/* last time's theme, before the first paint (setTheme in util.js) */ try { const t = JSON.parse(localStorage.getItem('silo-theme')), r = document.documentElement; for (const k in t.vars) r.style.setProperty(k, t.vars[k]); if (t.art) r.dataset.art = ''; } catch {}</script>
   <link rel="stylesheet" href="/style.css">
   <link rel="preload" href="/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="modulepreload" href="/app.js">
@@ -23,7 +24,7 @@
 <body>
   <div id="app">
     <aside id="sidebar" hidden>
-      <a class="brand" href="#/"><img src="/icon.svg" alt=""><span>Silo</span></a>
+      <a class="brand" href="#/"><img src="/logo.svg" alt=""><span>Silo</span></a>
       <nav id="nav"></nav>
       <div class="side-foot" id="side-foot"></div>
     </aside>

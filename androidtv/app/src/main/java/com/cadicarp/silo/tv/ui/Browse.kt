@@ -1,11 +1,13 @@
 package com.cadicarp.silo.tv.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -195,43 +197,61 @@ fun SettingsScreen(nav: Nav) {
 
     Column(Modifier.fillMaxSize()) {
         NavBar(nav, LibraryCache.libraries, "settings")
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 48.dp)) {
-            Title("Settings", 32.sp)
-            Spacer(Modifier.height(18.dp))
-            Line("Server", App.settings.server)
-            Line("Signed in as", me?.let { (it.displayName ?: it.username) + if (it.isAdmin) " (admin)" else "" } ?: "")
-            Line("App", "Silo for Google TV ${BuildConfig.VERSION_NAME}")
-            Spacer(Modifier.height(10.dp))
-            UpdateSection(first)
-            Spacer(Modifier.height(20.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SiloButton(if (directPlay) "Direct play: On" else "Direct play: Off", {
-                    directPlay = !directPlay
-                    App.settings.directPlay = directPlay
-                })
-                if ((me?.profileCount ?: 0) > 1) SiloButton("Switch profile", { nav.go(Screen.Profiles) })
-                SiloButton("Sign out of this TV", {
-                    scope.launch {
-                        runCatching { App.api.send("POST", "/api/logout") }
-                        WatchNext.clear(context.applicationContext)
-                        App.settings.token = ""
-                        App.me = null
-                        nav.reset(Screen.SignIn)
-                    }
-                })
-                SiloButton("Change server", { nav.go(Screen.Server) })
+        // The drawing has the empty top right to itself, and scrolls along with the page.
+        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            SeasonScene(Modifier.align(Alignment.TopEnd), fadeOut = true)
+            Column(Modifier.padding(horizontal = 48.dp)) {
+                Title("Settings", 32.sp)
+                Spacer(Modifier.height(18.dp))
+                Line("Server", App.settings.server)
+                Line("Signed in as", me?.let { (it.displayName ?: it.username) + if (it.isAdmin) " (admin)" else "" } ?: "")
+                Line("App", "Silo for Google TV ${BuildConfig.VERSION_NAME}")
+                Spacer(Modifier.height(10.dp))
+                UpdateSection(first)
+                Spacer(Modifier.height(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SiloButton(if (directPlay) "Direct play: On" else "Direct play: Off", {
+                        directPlay = !directPlay
+                        App.settings.directPlay = directPlay
+                    })
+                    if ((me?.profileCount ?: 0) > 1) SiloButton("Switch profile", { nav.go(Screen.Profiles) })
+                    SiloButton("Sign out of this TV", {
+                        scope.launch {
+                            runCatching { App.api.send("POST", "/api/logout") }
+                            WatchNext.clear(context.applicationContext)
+                            App.settings.token = ""
+                            App.me = null
+                            nav.reset(Screen.SignIn)
+                        }
+                    })
+                    SiloButton("Change server", { nav.go(Screen.Server) })
+                }
+                me?.theme?.takeIf { it.choices.isNotEmpty() }?.let { theme ->
+                    Spacer(Modifier.height(12.dp))
+                    PickerButton("Theme", theme.choices.map { Option(it.id, it.label) }, theme.choice, { pick ->
+                        scope.launch {
+                            try {
+                                App.api.send("PUT", "/api/me/prefs", mapOf("theme" to pick.value))
+                                App.loadMe()
+                                note = ""
+                            } catch (e: ApiError) {
+                                note = e.message ?: "Couldn't save"
+                            }
+                        }
+                    })
+                }
+                Spacer(Modifier.height(22.dp))
+                Title("Playback", 21.sp)
+                Spacer(Modifier.height(10.dp))
+                LanguageSettings(onError = { note = it })
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    "Direct play sends files the TV can decode as they are. Turn it off to always use the server's adaptive stream, which can help on weak Wi-Fi.",
+                    color = Muted, fontSize = 14.sp, modifier = Modifier.width(620.dp),
+                )
+                if (note.isNotEmpty()) Text(note, color = Color(0xFFEF6A5B))
+                Spacer(Modifier.height(32.dp))
             }
-            Spacer(Modifier.height(22.dp))
-            Title("Playback", 21.sp)
-            Spacer(Modifier.height(10.dp))
-            LanguageSettings(onError = { note = it })
-            Spacer(Modifier.height(16.dp))
-            Text(
-                "Direct play sends files the TV can decode as they are. Turn it off to always use the server's adaptive stream, which can help on weak Wi-Fi.",
-                color = Muted, fontSize = 14.sp, modifier = Modifier.width(620.dp),
-            )
-            if (note.isNotEmpty()) Text(note, color = Color(0xFFEF6A5B))
-            Spacer(Modifier.height(32.dp))
         }
     }
 }

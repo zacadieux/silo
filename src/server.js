@@ -83,7 +83,7 @@ function serveStatic(req, res, pathname) {
   const file = path.normalize(path.join(PUBLIC, rel));
   if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
   if (fs.existsSync(file) && fs.statSync(file).isFile()) {
-    const cache = rel === '/index.html' || rel === '/sw.js' ? 'no-cache' : rel.startsWith('/vendor/') ? 'public, max-age=604800' : 'public, max-age=300';
+    const cache = rel === '/index.html' || rel === '/sw.js' ? 'no-cache' : /^\/(vendor|themes)\//.test(rel) ? 'public, max-age=604800' : 'public, max-age=300';
     return sendAsset(req, res, file, cache);
   }
   // SPA fallback

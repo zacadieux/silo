@@ -278,6 +278,9 @@ A **kids profile** shows movies and shows up to the age rating you pick (All age
 
 Profiles never have admin rights. To manage the server, switch back to the main profile.
 
+## Seasonal themes
+Silo's colors and the little silo at the foot of the menu follow the seasons: winter from December, spring from March, summer from June, autumn from September. Halloween (from October 15) and Christmas (December 1 to 26) have their own look. Everyone can pick one theme, or Classic, under **Account › Theme** or in the TV app's Settings. **Dashboard › Settings › Seasons** swaps the seasons for the southern half of the world and turns the holidays off.
+
 ## Installing it as an app, and casting
 
 Browsers only offer "Install app" / "Add to Home Screen" (and only allow casting from some devices) when the site is served over **HTTPS**. On your home network the easiest way is a reverse proxy with a certificate, such as Nginx Proxy Manager or Caddy (both run fine as Portainer stacks), or Tailscale's `tailscale serve`. Over plain `http://192.168.x.x:8096` everything else still works.
@@ -324,4 +327,4 @@ Native phone apps, Apple TV / Android TV / Fire TV apps, and DLNA. The API is pl
 
 ## Third-party code
 
-The player loads [hls.js](https://github.com/video-dev/hls.js) (light build, Apache-2.0) from `public/vendor/`, with its license alongside. Everything else is Silo's own code and Node.js built-ins.
+The player loads [hls.js](https://github.com/video-dev/hls.js) (light build, Apache-2.0) from `public/vendor/`, with its license alongside. Titles use the [Archivo](https://github.com/Omnibus-Type/Archivo) typeface (SIL Open Font License), in `public/fonts/` with its license. Everything else is Silo's own code and Node.js built-ins.

@@ -41,6 +41,11 @@ class Settings(context: Context) {
         get() = sp.getString("subtitleBack", "") ?: ""
         set(v) = sp.edit().putString("subtitleBack", v).apply()
 
+    /** The last theme, so the app opens in the right colors before the server answers. */
+    var theme: String
+        get() = sp.getString("theme", "") ?: ""
+        set(v) = sp.edit().putString("theme", v).apply()
+
     /** The last order picked in each library. */
     fun sortOf(library: Long): String = sp.getString("sort.$library", "title") ?: "title"
     fun saveSort(library: Long, sort: String) = sp.edit().putString("sort.$library", sort).apply()

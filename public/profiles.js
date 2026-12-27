@@ -48,7 +48,7 @@ export async function profilesView(root, { onSelected, manage = false }) {
   const hint = manage && data.canManage && !main.hasPin && data.profiles.some((p) => p.kid)
     ? '<p class="profiles-hint">Tip: give your own profile a PIN so kids can’t switch to it.</p>' : '';
   root.innerHTML = `<div class="profiles-screen">
-    <div class="brand"><img src="/icon.svg" alt=""><span>Silo</span></div>
+    <div class="brand"><img src="/logo.svg" alt=""><span>Silo</span></div>
     <h1>${manage ? 'Manage profiles' : 'Who’s watching?'}</h1>
     <div class="profile-tiles">
       ${data.profiles.map((p) => `<button class="profile-tile${p.current ? ' current' : ''}" data-id="${p.id}">
