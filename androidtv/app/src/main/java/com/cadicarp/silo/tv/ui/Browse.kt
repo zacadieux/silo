@@ -228,17 +228,22 @@ fun SettingsScreen(nav: Nav) {
                 }
                 me?.theme?.takeIf { it.choices.isNotEmpty() }?.let { theme ->
                     Spacer(Modifier.height(12.dp))
-                    PickerButton("Theme", theme.choices.map { Option(it.id, it.label) }, theme.choice, { pick ->
+                    fun save(what: String, value: Any) {
                         scope.launch {
                             try {
-                                App.api.send("PUT", "/api/me/prefs", mapOf("theme" to pick.value))
+                                App.api.send("PUT", "/api/me/prefs", mapOf(what to value))
                                 App.loadMe()
                                 note = ""
                             } catch (e: ApiError) {
                                 note = e.message ?: "Couldn't save"
                             }
                         }
-                    })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PickerButton("Theme", theme.choices.map { Option(it.id, it.label) }, theme.choice, { pick -> save("theme", pick.value) })
+                        val moving = me.prefs.animations
+                        SiloButton(if (moving) "Home animation: On" else "Home animation: Off", { save("animations", !moving) })
+                    }
                 }
                 Spacer(Modifier.height(22.dp))
                 Title("Playback", 21.sp)

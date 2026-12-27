@@ -602,3 +602,6 @@ details.tidy summary { cursor: pointer; }
 .themes button:hover { background: #ffffff1c; } .themes button[aria-pressed=true] { border-color: var(--accent); font-weight: 600; }
 .themes i { display: block; aspect-ratio: 232 / 118; margin-bottom: 7px; background-size: 100% auto; background-position: center 24%; background-repeat: no-repeat; }
 .themes .auto { grid-column: 1 / -1; padding: 11px; }
+/* Snow, petals, leaves… (season.js): over the picture, under the words. */
+.motion { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+#view > .motion { inset: 0 0 auto var(--side); width: auto; height: 60vh; } @media (max-width: 860px) { #view > .motion { left: 0; } }

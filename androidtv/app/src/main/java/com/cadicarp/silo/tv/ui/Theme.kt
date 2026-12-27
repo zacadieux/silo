@@ -24,6 +24,7 @@ import com.cadicarp.silo.tv.data.ThemeColors
 // The colors of the app. They come from the server with the season (src/theme.js) and change on every screen at once.
 // Until then, and with an older server, they are Silo's own.
 private var theme by mutableStateOf(Theme())
+val seasonName: String get() = theme.name
 var Accent by mutableStateOf(Color(0xFFF2A93B)); private set
 var Bg by mutableStateOf(Color(0xFF121316)); private set
 var Panel by mutableStateOf(Color(0xFF1B1D22)); private set

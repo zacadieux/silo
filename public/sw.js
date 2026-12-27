@@ -1,7 +1,7 @@
 // Service worker: makes Silo installable and keeps the app shell available when the server is briefly unreachable.
 // Media and API calls always go to the network.
-const CACHE = 'silo-shell-v14';
-const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/util.js', '/video.js', '/music.js', '/playlists.js', '/profiles.js', '/admin.js', '/youtube.js', '/artwork.js', '/fonts/archivo-latin.woff2', '/logo.svg', '/icon.svg', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
+const CACHE = 'silo-shell-v15';
+const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/util.js', '/season.js', '/video.js', '/music.js', '/playlists.js', '/profiles.js', '/admin.js', '/youtube.js', '/artwork.js', '/fonts/archivo-latin.woff2', '/logo.svg', '/icon.svg', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

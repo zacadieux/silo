@@ -279,7 +279,7 @@ A **kids profile** shows movies and shows up to the age rating you pick (All age
 Profiles never have admin rights. To manage the server, switch back to the main profile.
 
 ## Seasonal themes
-Silo's colors and the little silo at the foot of the menu follow the seasons: winter from December, spring from March, summer from June, autumn from September. Halloween (from October 15) and Christmas (December 1 to 26) have their own look. Everyone can pick one theme, or Classic, under **Account › Theme** or in the TV app's Settings. **Dashboard › Settings › Seasons** swaps the seasons for the southern half of the world and turns the holidays off.
+Silo's colors and the little silo at the foot of the menu follow the seasons: winter from December, spring from March, summer from June, autumn from September. Halloween (from October 15) and Christmas (December 1 to 26) have their own look. Everyone can pick one theme, or Classic, under **Account › Theme** or in the TV app's Settings. On Home, snow, petals, fireflies or leaves move gently over the picture; the same places have a switch for it, and it stays off on devices set to reduce motion. **Dashboard › Settings › Seasons** swaps the seasons for the southern half of the world and turns the holidays off.
 
 ## Installing it as an app, and casting
 

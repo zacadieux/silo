@@ -40,6 +40,8 @@ test('a profile follows the season until it picks a theme', async () => {
   await call('/api/me/prefs', 'PUT', { theme: 'spring' });
   await call('/api/me/prefs', 'PUT', { autoplayNext: false }); // an older app that doesn't know themes
   assert.equal((await call('/api/me')).theme.name, 'spring');
+  await call('/api/me/prefs', 'PUT', { animations: false });
+  assert.deepEqual([(await call('/api/me')).prefs.animations, (await call('/api/me')).prefs.theme], [false, 'spring']);
   await call('/api/me/prefs', 'PUT', { theme: 'nonsense' });
   assert.equal((await call('/api/me')).theme.name, 'spring');
   await call('/api/me/prefs', 'PUT', { theme: 'auto' });

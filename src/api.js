@@ -316,6 +316,7 @@ function prefsOf(userId) {
     subtitleMode: SUB_MODES.includes(p.subtitleMode) ? p.subtitleMode : 'auto',
     autoplayNext: p.autoplayNext !== false,
     theme: THEME_CHOICES.includes(p.theme) ? p.theme : 'auto',
+    animations: p.animations !== false,
     homeLanguage: homeLanguage(),
   };
 }
@@ -341,6 +342,7 @@ route('PUT', '/api/me/prefs', ({ user, body }) => {
     subtitleMode: SUB_MODES.includes(body.subtitleMode) ? body.subtitleMode : now.subtitleMode,
     autoplayNext: typeof body.autoplayNext === 'boolean' ? body.autoplayNext : now.autoplayNext,
     theme: THEME_CHOICES.includes(body.theme) ? body.theme : now.theme,
+    animations: typeof body.animations === 'boolean' ? body.animations : now.animations,
   };
   q('UPDATE users SET prefs = ? WHERE id = ?').run(JSON.stringify(prefs), user.id);
   return prefsOf(user.id);
