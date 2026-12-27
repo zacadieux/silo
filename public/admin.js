@@ -1,5 +1,5 @@
 // Admin dashboard: libraries, users, settings.
-import { $, esc, api, toast, modal, LANGUAGES } from './util.js';
+import { $, esc, api, toast, modal, LANGUAGES, setTheme } from './util.js';
 import { youtubeTab } from './youtube.js';
 
 const TYPES = { movies: 'Movies', tv: 'TV shows', music: 'Music' };
@@ -409,6 +409,10 @@ async function settingsTab(el) {
       <h3 style="margin-top:0">Household language</h3>
       <p class="muted small">The language everyone here speaks. When a video's audio is in another language, Silo turns on subtitles in this one (unless a profile chose otherwise under Account › Playback).</p>
       <div class="row"><select name="language">${LANGUAGES.map(([c, n]) => `<option value="${c}" ${c === s.language ? 'selected' : ''}>${n}</option>`).join('')}</select><button class="btn primary">Save</button></div></form></div>
+    <div class="panel" id="seasons"><h3 style="margin-top:0">Seasons</h3>
+      <p class="muted small">Silo's look follows the seasons, unless a profile picked a theme under Account.</p>
+      <label class="field">Where you are<select name="south"><option value="">Northern half of the world</option><option value="1" ${s.theme.south ? 'selected' : ''}>Southern half of the world</option></select></label>
+      <label class="check"><input type="checkbox" name="holidays" ${s.theme.holidays ? 'checked' : ''}> Also dress up for Halloween (from October 15) and Christmas (December 1 to 26)</label></div>
     <div class="panel" id="backups">${backupsPanel(bk, mb)}</div>
     <div class="panel"><h3 style="margin-top:0">Storage</h3>
       <p class="muted small">Thumbnails, seek previews and converted subtitles are made on demand and kept in the config folder. When they pass ${mb(cache.limit)} (<code>SILO_CACHE_MAX_MB</code>), the least recently used are removed. Clearing is always safe; they're rebuilt when needed.</p>
@@ -455,6 +459,13 @@ async function settingsTab(el) {
     try { await api('/api/settings', { method: 'PUT', body: { freeSources: e.target.checked } }); toast(e.target.checked ? 'On. Looking up titles without a poster…' : 'Off'); } catch (err) { e.target.checked = !e.target.checked; toast(err.message, true); }
   };
   const c = $('[data-clear]', el);
+  $('#seasons', el).onchange = async (e) => {
+    try {
+      await api('/api/settings', { method: 'PUT', body: e.target.name === 'south' ? { themeSouth: !!e.target.value } : { themeHolidays: e.target.checked } });
+      setTheme((await api('/api/me')).theme);
+      toast('Saved');
+    } catch (err) { toast(err.message, true); }
+  };
   if (c) c.onclick = async () => { await api('/api/settings', { method: 'PUT', body: { tmdbKey: '' } }); settingsTab(el); };
 }
 

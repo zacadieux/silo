@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { themeFor, themeSettings, THEME_CHOICES } from './theme.js';
 import { q, tx, getSetting, setSetting, OVERRIDABLE } from './db.js';
 import { sortTitle } from './parse.js';
 import {
@@ -240,7 +241,7 @@ export function matchRoute(method, pathname) {
 
 // --- auth / setup
 
-route('GET', '/api/status', () => ({ name: 'Silo', version: currentVersion(), setupRequired: userCount() === 0, pairing: true }), { auth: false });
+route('GET', '/api/status', () => ({ name: 'Silo', version: currentVersion(), setupRequired: userCount() === 0, pairing: true, theme: themeFor() }), { auth: false });
 
 route('POST', '/api/setup', ({ body, req, res }) => {
   if (userCount() > 0) throw httpError(403, 'Setup is already complete');
@@ -314,14 +315,16 @@ function prefsOf(userId) {
     // Default: subtitles when the audio isn't in your language, forced ones (signs, foreign lines) otherwise.
     subtitleMode: SUB_MODES.includes(p.subtitleMode) ? p.subtitleMode : 'auto',
     autoplayNext: p.autoplayNext !== false,
+    theme: THEME_CHOICES.includes(p.theme) ? p.theme : 'auto',
     homeLanguage: homeLanguage(),
   };
 }
 
 route('GET', '/api/me', ({ user }) => {
   const row = q('SELECT avatar, color, pin_hash FROM users WHERE id = ?').get(user.id);
+  const prefs = prefsOf(user.id);
   return {
-    id: user.id, username: user.username, displayName: user.displayName, isAdmin: user.isAdmin, prefs: prefsOf(user.id),
+    id: user.id, username: user.username, displayName: user.displayName, isAdmin: user.isAdmin, prefs, theme: themeFor(prefs.theme),
     accountId: user.accountId, isProfile: user.isProfile, kid: user.kid, maxLevel: user.maxLevel,
     avatar: row?.avatar || null, color: row?.color || null, hasPin: !!row?.pin_hash,
     profileCount: q('SELECT COUNT(*) AS n FROM users WHERE parent_id = ?').get(user.accountId).n + 1,
@@ -337,6 +340,7 @@ route('PUT', '/api/me/prefs', ({ user, body }) => {
     subtitleLanguage: body.subtitleLanguage === undefined ? now.subtitleLanguage : lang(body.subtitleLanguage),
     subtitleMode: SUB_MODES.includes(body.subtitleMode) ? body.subtitleMode : now.subtitleMode,
     autoplayNext: typeof body.autoplayNext === 'boolean' ? body.autoplayNext : now.autoplayNext,
+    theme: THEME_CHOICES.includes(body.theme) ? body.theme : now.theme,
   };
   q('UPDATE users SET prefs = ? WHERE id = ?').run(JSON.stringify(prefs), user.id);
   return prefsOf(user.id);
@@ -1492,6 +1496,7 @@ route('GET', '/api/settings', () => ({
   dataDir: config.dataDir,
   mediaRoot: config.mediaRoot,
   language: homeLanguage(),
+  theme: themeSettings(),
 }), { admin: true });
 
 route('PUT', '/api/settings', async ({ body }) => {
@@ -1507,6 +1512,8 @@ route('PUT', '/api/settings', async ({ body }) => {
     setSetting(setting, body[k] ? '1' : '0');
     for (const lib of q('SELECT * FROM libraries').all()) await tidyLibrary(lib);
   }
+  if (body.themeSouth !== undefined) setSetting('theme_south', body.themeSouth ? '1' : '0');
+  if (body.themeHolidays !== undefined) setSetting('theme_holidays', body.themeHolidays ? '1' : '0');
   if (body.freeSources !== undefined) {
     setSetting('free_sources', body.freeSources ? '1' : '0');
     if (body.freeSources) queueLookup(q("SELECT id FROM libraries WHERE type != 'music'").all().map((l) => l.id), true);

@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 // Shapes of the Silo server's JSON. Unknown fields are ignored, so newer servers keep working.
 
 @Serializable
-data class Status(val name: String = "", val version: String = "", val setupRequired: Boolean = false, val pairing: Boolean = false)
+data class Status(val name: String = "", val version: String = "", val setupRequired: Boolean = false, val pairing: Boolean = false, val theme: Theme? = null)
 
 @Serializable
 data class LoginResult(val token: String = "", val profiles: Int = 0)
@@ -19,6 +19,17 @@ data class PairPoll(val status: String = "", val token: String? = null, val prof
 @Serializable
 data class Prefs(val audioLanguage: String? = null, val subtitleLanguage: String? = null, val subtitleMode: String? = null, val autoplayNext: Boolean = true, val homeLanguage: String? = null)
 
+/** Colors as "#rrggbb", from the server (src/theme.js). */
+@Serializable
+data class ThemeColors(val bg: String = "", val bg2: String = "", val muted: String = "", val accent: String = "")
+
+@Serializable
+data class ThemeChoice(val id: String = "", val label: String = "")
+
+/** Today's look: a season, a holiday, or what the profile picked. With `art`, the server has drawings for it. */
+@Serializable
+data class Theme(val name: String = "", val colors: ThemeColors = ThemeColors(), val art: Boolean = false, val choice: String = "auto", val choices: List<ThemeChoice> = emptyList())
+
 @Serializable
 data class Me(
     val id: Long = 0,
@@ -30,6 +41,7 @@ data class Me(
     val isProfile: Boolean = false,
     val kid: Boolean = false,
     val profileCount: Int = 0,
+    val theme: Theme? = null,
 )
 
 @Serializable

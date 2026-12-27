@@ -14,10 +14,13 @@ import com.cadicarp.silo.tv.data.Device
 import com.cadicarp.silo.tv.data.Me
 import com.cadicarp.silo.tv.data.Settings
 import com.cadicarp.silo.tv.data.WatchNext
+import com.cadicarp.silo.tv.ui.restoreTheme
+import com.cadicarp.silo.tv.ui.useTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** App-wide state: settings, the server connection and who is signed in. */
@@ -35,6 +38,22 @@ object App {
 
     var me by mutableStateOf<Me?>(null)
 
+    private var meAt = 0L
+
+    /** Who is signed in, and today's theme. */
+    suspend fun loadMe(): Me {
+        val m: Me = api.get("/api/me")
+        me = m
+        meAt = System.currentTimeMillis()
+        m.theme?.let { useTheme(it, settings) }
+        return m
+    }
+
+    /** The app can stay open for weeks: look at the season again when it comes back on screen. */
+    fun refreshMe() {
+        if (me != null && System.currentTimeMillis() - meAt > 3 * 3600_000L) scope.launch { runCatching { loadMe() } }
+    }
+
     /** Bumped when the session ends, so the UI goes back to sign-in. */
     var signedOutCount by mutableStateOf(0)
 }
@@ -43,6 +62,7 @@ class SiloApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         App.settings = Settings(this)
+        restoreTheme(App.settings)
         App.api = Api(App.settings)
         App.caps = Device.caps(this)
         App.api.onSignedOut = {

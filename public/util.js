@@ -113,3 +113,15 @@ export function pickTracks(item, prefs = {}) {
   else if (mode === 'forced') sub = forced;
   return { audio, sub: sub ? `${sub.kind}:${sub.index}` : '' };
 }
+
+/** Puts a theme from the server (src/theme.js) on the page, and remembers it for the next visit. */
+export function setTheme(t) {
+  if (!t?.colors) return;
+  const k = t.colors;
+  const vars = { '--bg': k.bg, '--bg-2': k.bg2, '--bg-3': k.bg3, '--line': k.line, '--muted': k.muted, '--accent': k.accent, '--accent-2': k.accent2, '--art': t.art ? `url(/themes/${t.name}.svg)` : 'none' };
+  const root = document.documentElement;
+  for (const [n, v] of Object.entries(vars)) root.style.setProperty(n, v);
+  root.toggleAttribute('data-art', !!t.art);
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', k.bg);
+  try { localStorage.setItem('silo-theme', JSON.stringify({ vars, art: t.art })); } catch { /* private window */ }
+}

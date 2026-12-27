@@ -92,6 +92,7 @@ fun ServerScreen(onConnected: () -> Unit) {
                     if (s.name != "Silo") { lastError = "That address answered, but it isn't a Silo server."; continue }
                     if (c != App.settings.server) App.settings.token = ""
                     App.settings.server = c
+                    s.theme?.let { useTheme(it, App.settings) }
                     busy = false
                     onConnected()
                     return@launch
@@ -246,6 +247,7 @@ fun ProfilesScreen(onChosen: () -> Unit) {
     }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        SeasonScene(Modifier.align(Alignment.BottomEnd))
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             val forPin = pinFor
             if (forPin != null) {

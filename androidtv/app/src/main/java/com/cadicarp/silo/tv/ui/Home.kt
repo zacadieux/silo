@@ -58,6 +58,7 @@ fun OnResume(block: suspend () -> Unit) {
 @Composable
 fun NavBar(nav: Nav, libraries: List<Library>, current: String, firstFocus: FocusRequester? = null) {
     TopRow {
+        SeasonMark()
         Title("Silo", 26.sp, Modifier.padding(end = 10.dp))
         ButtonRow(Modifier.weight(1f), spacing = 4.dp) {
             item {

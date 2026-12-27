@@ -27,7 +27,6 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import com.cadicarp.silo.tv.data.ApiError
 import com.cadicarp.silo.tv.data.Item
 import com.cadicarp.silo.tv.data.Library
-import com.cadicarp.silo.tv.data.Me
 import com.cadicarp.silo.tv.ui.Bg
 import com.cadicarp.silo.tv.ui.DetailsScreen
 import com.cadicarp.silo.tv.ui.HomeScreen
@@ -66,6 +65,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent { SiloTheme { Root() } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        App.refreshMe()
     }
 }
 
@@ -135,8 +139,7 @@ private fun StartScreen(nav: Nav) {
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         try {
-            val me: Me = App.api.get("/api/me")
-            App.me = me
+            val me = App.loadMe()
             nav.reset(if (me.profileCount > 1 && !me.isProfile) Screen.Profiles else Screen.Home)
         } catch (e: ApiError) {
             if (e.status == 401) nav.reset(Screen.SignIn) else error = e.message

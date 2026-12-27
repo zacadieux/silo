@@ -193,6 +193,7 @@ fun SettingsScreen(nav: Nav) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
 
+    Box(Modifier.fillMaxSize()) { SeasonScene(Modifier.align(Alignment.BottomEnd)) }
     Column(Modifier.fillMaxSize()) {
         NavBar(nav, LibraryCache.libraries, "settings")
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 48.dp)) {
@@ -220,6 +221,20 @@ fun SettingsScreen(nav: Nav) {
                     }
                 })
                 SiloButton("Change server", { nav.go(Screen.Server) })
+            }
+            me?.theme?.takeIf { it.choices.isNotEmpty() }?.let { theme ->
+                Spacer(Modifier.height(12.dp))
+                PickerButton("Theme", theme.choices.map { Option(it.id, it.label) }, theme.choice, { pick ->
+                    scope.launch {
+                        try {
+                            App.api.send("PUT", "/api/me/prefs", mapOf("theme" to pick.value))
+                            App.loadMe()
+                            note = ""
+                        } catch (e: ApiError) {
+                            note = e.message ?: "Couldn't save"
+                        }
+                    }
+                })
             }
             Spacer(Modifier.height(22.dp))
             Title("Playback", 21.sp)

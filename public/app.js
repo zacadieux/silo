@@ -5,7 +5,7 @@ import { playlistsView, playlistView, addToPlaylistDialog } from './playlists.js
 import { profilesView, avatarHtml } from './profiles.js';
 
 import { artworkDialog } from './artwork.js';
-import { $, esc, api, toast, fmtTime, img, state, LANGUAGES, modal } from './util.js';
+import { $, esc, api, toast, fmtTime, img, state, LANGUAGES, modal, setTheme } from './util.js';
 
 // ---------- helpers ----------
 
@@ -193,6 +193,13 @@ document.addEventListener('click', async (e) => {
   quickPlay(Number(b.dataset.qplay), b.dataset.qtype);
 }, true);
 
+/** Who is signed in, and today's theme. */
+async function loadMe() {
+  state.me = await api('/api/me');
+  state.meDay = new Date().toDateString();
+  setTheme(state.me.theme);
+}
+
 function authView(kind) {
   setShell(false);
   const setup = kind === 'setup';
@@ -211,7 +218,7 @@ function authView(kind) {
     if (setup && f.get('password') !== f.get('confirm')) { $('#auth-err').textContent = 'Passwords do not match'; return; }
     try {
       const r = await api(setup ? '/api/setup' : '/api/login', { method: 'POST', body: { username: f.get('username'), password: f.get('password') } });
-      state.me = await api('/api/me');
+      await loadMe();
       state.status.setupRequired = false;
       await loadLibraries();
       state.justSignedIn = r.profiles > 0;
@@ -756,6 +763,7 @@ async function accountView() {
     <div style="flex:1"><div style="font-weight:600">${esc(me.displayName)}${me.kid ? ' <span class="badge kids">Kids</span>' : ''}</div>
       <div class="muted small">${me.isProfile ? 'Profile' : `Signed in as ${esc(me.username)}`}. History, favorites, playlists and these settings are your own.</div></div>
     <a class="btn sm" href="#/profiles">Profiles</a></div>
+  <div class="panel" id="theme-panel"></div>
   <div class="panel"><form id="prefs-form">
     <h3 style="margin-top:0">Playback</h3>
     <label class="field">Preferred audio language<select name="audioLanguage">${langOpts(prefs.audioLanguage, 'The file’s default track')}</select></label>
@@ -789,6 +797,22 @@ async function accountView() {
     const b = e.target.closest('[data-signout]');
     if (!b) return;
     try { await api(`/api/devices/${b.dataset.signout}`, { method: 'DELETE' }); toast('Signed out of that device'); loadDevices(); } catch (err) { toast(err.message, true); }
+  };
+  const drawThemes = () => {
+    const { choice, choices } = state.me.theme;
+    $('#theme-panel').innerHTML = `<h3 style="margin-top:0">Theme</h3><div class="themes">${choices.map((t) => `<button type="button" data-theme="${t.id}" aria-pressed="${t.id === choice}" ${t.id === 'auto' ? 'class="auto"' : ''}>${t.id === 'auto' ? '' : `<i style="background-color:${t.bg};${t.id === 'classic' ? 'background-image:url(/icon.svg);background-size:44px;background-position:center' : `background-image:url(/themes/${t.id}.svg)`}"></i>`}${esc(t.label)}</button>`).join('')}</div>
+      <p class="muted small" style="margin-bottom:0">For this profile, on the web and on TVs.</p>`;
+  };
+  drawThemes();
+  $('#theme-panel').onclick = async (e) => {
+    const b = e.target.closest('[data-theme]');
+    if (!b) return;
+    try {
+      await api('/api/me/prefs', { method: 'PUT', body: { theme: b.dataset.theme } });
+      await loadMe();
+      drawThemes();
+      $(`#theme-panel [data-theme="${b.dataset.theme}"]`).focus();
+    } catch (err) { toast(err.message, true); }
   };
   $('#prefs-form').onsubmit = async (e) => {
     e.preventDefault();
@@ -857,7 +881,7 @@ async function router() {
   const params = new URLSearchParams(queryPart || '');
   const seg = pathPart.split('/').filter(Boolean);
 
-  if (!state.status) state.status = await api('/api/status');
+  if (!state.status) { state.status = await api('/api/status'); if (!state.me) setTheme(state.status.theme); }
   if (state.status.setupRequired && seg[0] !== 'setup') { location.hash = '#/setup'; return; }
   if (seg[0] === 'setup') {
     if (state.status.setupRequired) state.status = await api('/api/status');
@@ -867,9 +891,11 @@ async function router() {
   }
   if (seg[0] === 'login') return authView('login');
   if (!state.me) {
-    try { state.me = await api('/api/me'); await loadLibraries(); } catch { return; }
+    try { await loadMe(); await loadLibraries(); } catch { return; }
     music.restore(state.me.id);
   }
+  // A page that stays open for days follows the seasons too.
+  if (state.meDay !== new Date().toDateString()) loadMe().catch(() => {});
   if (seg[0] === 'profiles') {
     setShell(false);
     view().onclick = null;
@@ -879,7 +905,7 @@ async function router() {
         state.justSignedIn = false;
         if (switched) {
           music.stop();
-          state.me = await api('/api/me');
+          await loadMe();
           await loadLibraries();
           music.restore(state.me.id);
         }

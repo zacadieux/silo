@@ -75,10 +75,6 @@ import com.cadicarp.silo.tv.App
 import com.cadicarp.silo.tv.R
 import com.cadicarp.silo.tv.data.Item
 
-val Accent = Color(0xFFF2A93B)
-val Bg = Color(0xFF121316)
-val Panel = Color(0xFF1B1D22)
-val Muted = Color(0xFF9A9CA3)
 val TextColor = Color(0xFFECEAE6)
 
 /** Condensed, heavy letters like a cinema marquee's, for titles only. The same face as on the web. */
