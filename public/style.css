@@ -188,7 +188,7 @@ table.list th { color: var(--muted); font-weight: 500; font-size: 13px; }
 .meta .q { border: 1px solid #ffffff55; border-radius: 4px; padding: 1px 6px; font-size: 12px; font-weight: 600; }
 .meta .star { color: var(--accent-2); }
 .overview { line-height: 1.55; color: #e2e1dd; max-width: 660px; margin: 0 0 14px; }
-.cast { margin: 0 0 18px; }
+.hero .cast { margin: 0 0 18px; color: #bdbdc0; }
 .acts { gap: 8px; margin-top: 18px; }
 .ui { width: 18px; height: 18px; flex: none; }
 .btn.primary .ui { width: 15px; height: 15px; }
@@ -349,7 +349,7 @@ input.vol { width: 96px; }
 .spot .bg.soft { filter: blur(44px) saturate(1.2); inset: -60px; opacity: .55; }
 .spot .slide::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, var(--bg) 0%, #121316b8 30%, transparent 62%), linear-gradient(0deg, var(--bg) 0%, transparent 42%), linear-gradient(180deg, #12131699 0, transparent 110px); }
 .spot .txt { position: relative; z-index: 1; padding: 0 var(--pad) 40px; max-width: 700px; }
-.spot h1 { font-size: clamp(42px, 5.8vw, 92px); font-weight: 800; line-height: .96; margin: 0 0 12px; }
+.spot h1 { font-size: clamp(42px, 5.8vw, 92px); font-weight: 800; line-height: .96; margin: 0 0 12px; text-shadow: 0 1px 20px #000b; }
 .spot .about { color: var(--text); font-size: 15px; margin: 0 0 10px; }
 .spot p { color: #dcdbd7; font-size: 16px; line-height: 1.5; max-width: 560px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 0 0 20px; }
 .spot .btn { padding: 12px 22px; font-size: 15px; } .spot .btn:not(.primary) { backdrop-filter: blur(10px); }

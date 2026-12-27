@@ -336,13 +336,16 @@ fun Message(text: String, modifier: Modifier = Modifier, color: Color = Muted) {
     }
 }
 
-/** Full-screen backdrop that fades into the background on the left and bottom, behind headers and details. */
+/**
+ * Full-screen backdrop that fades into the background on the left and bottom, behind headers and details.
+ * [textEnd] is how far across the words reach: up to there it stays dark enough to read them over a bright picture.
+ */
 @Composable
-fun Backdrop(url: String?, modifier: Modifier = Modifier) {
+fun Backdrop(url: String?, modifier: Modifier = Modifier, textEnd: Float = 0.58f) {
     if (url == null) return
     Box(modifier.fillMaxSize()) {
         AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Bg.copy(alpha = 0.94f), 0.34f to Bg.copy(alpha = 0.72f), 0.72f to Color.Transparent)))
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Bg.copy(alpha = 0.94f), textEnd * 0.6f to Bg.copy(alpha = 0.84f), textEnd to Bg.copy(alpha = 0.62f), 1f to Bg.copy(alpha = if (textEnd > 0.7f) 0.2f else 0f))))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Bg.copy(alpha = 0.5f), 0.16f to Color.Transparent, 0.36f to Bg.copy(alpha = 0.12f), 0.7f to Bg.copy(alpha = 0.93f), 1f to Bg)))
     }
 }

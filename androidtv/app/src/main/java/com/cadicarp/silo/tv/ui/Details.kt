@@ -83,7 +83,7 @@ fun DetailsScreen(nav: Nav, id: Long) {
 
     Box(Modifier.fillMaxSize()) {
         val backdropId = if (it.hasBackdrop) it.id else it.ancestors.firstOrNull { a -> a.type == "series" }?.id
-        Backdrop(backdropId?.let { b -> App.api.imageUrl(b, 1280, backdrop = true) })
+        Backdrop(backdropId?.let { b -> App.api.imageUrl(b, 1280, backdrop = true) }, textEnd = 0.84f)
         PageScroll { LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 28.dp)) {
             item { Header(it, nav, onPlay = { fromStart -> playItem(context, it, fromStart) }, onChange = ::change) }
             when (it.type) {
