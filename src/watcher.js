@@ -23,6 +23,11 @@ function schedule(libraryId) {
   timers.set(libraryId, setTimeout(() => { timers.delete(libraryId); queueScan([libraryId]); }, DEBOUNCE_MS).unref());
 }
 
+function note(key, root, e) {
+  watchState.errors = watchState.errors.filter((x) => x.key !== key);
+  if (e) watchState.errors.push({ key, root, error: e.code || e.message });
+}
+
 export function refreshWatchers() {
   if (!watchState.enabled) return;
   const wanted = new Map();
@@ -43,11 +48,12 @@ export function refreshWatchers() {
         // The folder vanished (drive unplugged) or the OS ran out of watches. Retry on the next refresh.
         w.close();
         watchers.delete(key);
-        watchState.errors.push({ key, root, error: e.code || e.message });
+        note(key, root, e);
       });
       watchers.set(key, w);
+      note(key, root, null); // it is back
     } catch (e) {
-      if (!watchState.errors.some((x) => x.key === key)) watchState.errors.push({ key, root, error: e.code || e.message });
+      note(key, root, e);
       if (e.code === 'ENOSPC') console.warn(`[watch] ran out of inotify watches for ${root}. Raise fs.inotify.max_user_watches on the host, or rely on periodic scans.`);
     }
   }

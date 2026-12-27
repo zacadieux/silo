@@ -63,7 +63,7 @@ export function answered(name) {
 }
 export function wake(name) { if (load()[name]) { delete rests[name]; save(); } }
 
-export const clock = (t) => new Date(t).toLocaleString([], { ...(t - Date.now() > 12 * HOUR ? { weekday: 'long' } : {}), hour: 'numeric', minute: '2-digit' });
+const clock = (t) => new Date(t).toLocaleString([], { ...(t - Date.now() > 12 * HOUR ? { weekday: 'long' } : {}), hour: 'numeric', minute: '2-digit' });
 export function restError(name) {
   const until = restingUntil(name);
   return Object.assign(new Error(`${name} asked Silo to slow down. It goes on by itself at ${clock(until)}.`), { code: 'RESTING', until, source: name });

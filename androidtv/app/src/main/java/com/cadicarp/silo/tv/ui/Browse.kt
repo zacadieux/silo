@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -111,14 +112,14 @@ fun LibraryScreen(nav: Nav, library: Library, startGenre: String = "") {
 
     Column(Modifier.fillMaxSize()) {
         NavBar(nav, LibraryCache.libraries, "lib${library.id}")
-        Row(Modifier.padding(horizontal = 48.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(library.name, color = TextColor, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text(if (total > 0) "%,d".format(total) else "", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp, end = 6.dp))
+        Row(Modifier.padding(horizontal = 48.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Title(library.name, 32.sp)
+            Text(if (total > 0) "%,d".format(total) else "", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(end = 6.dp))
             PickerButton("Sort", SORTS.map { (k, l) -> Option(k, l) }, sort, { sort = it.value; App.settings.saveSort(library.id, it.value) })
             if (library.type != "music") SiloButton(if (unwatched) "Unwatched only" else "All", { unwatched = !unwatched }, primary = unwatched)
             if (genres.isNotEmpty()) PickerButton("Genre", listOf(Option("", "All")) + genres.map { Option(it.name, "${it.name} (${it.count})") }, genre, { genre = it.value }, primary = genre.isNotEmpty())
             if (library.type != "music") SiloButton("Surprise me", ::surprise)
-            if (note.isNotEmpty()) Text(note, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+            if (note.isNotEmpty()) Text(note, color = Muted, fontSize = 13.sp)
         }
         Spacer(Modifier.height(4.dp))
         if (items.isEmpty()) {
@@ -195,7 +196,7 @@ fun SettingsScreen(nav: Nav) {
     Column(Modifier.fillMaxSize()) {
         NavBar(nav, LibraryCache.libraries, "settings")
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 48.dp)) {
-            Text("Settings", color = TextColor, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Title("Settings", 32.sp)
             Spacer(Modifier.height(18.dp))
             Line("Server", App.settings.server)
             Line("Signed in as", me?.let { (it.displayName ?: it.username) + if (it.isAdmin) " (admin)" else "" } ?: "")
@@ -221,7 +222,7 @@ fun SettingsScreen(nav: Nav) {
                 SiloButton("Change server", { nav.go(Screen.Server) })
             }
             Spacer(Modifier.height(22.dp))
-            Text("Playback", color = TextColor, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Title("Playback", 21.sp)
             Spacer(Modifier.height(10.dp))
             LanguageSettings(onError = { note = it })
             Spacer(Modifier.height(16.dp))

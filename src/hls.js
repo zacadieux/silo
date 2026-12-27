@@ -34,7 +34,7 @@ const rate = (h) => {
 };
 
 /** Qualities offered for an item: every rung at or below the source, capped by SILO_HLS_MAX_HEIGHT. */
-export function variants(item) {
+function variants(item) {
   const src = item.height || 720;
   const cap = Number(process.env.SILO_HLS_MAX_HEIGHT || 1080);
   let list = LADDER.filter((h) => h <= src && h <= cap);
@@ -145,7 +145,7 @@ function startJob(key, item, height, audio, burn, startSeg) {
   // Watchdog: track progress, pause ffmpeg when far ahead, prune old segments, stop when idle.
   job.timer = setInterval(() => {
     if (job.dead) return;
-    let files = [];
+    let files;
     try { files = fs.readdirSync(dir); } catch { return; }
     for (const f of files) {
       const m = f.match(/^(\d+)\.ts$/);

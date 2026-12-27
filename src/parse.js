@@ -3,7 +3,6 @@ import path from 'node:path';
 export const VIDEO_EXT = new Set(['.mkv', '.mp4', '.m4v', '.avi', '.mov', '.webm', '.wmv', '.ts', '.m2ts', '.mpg', '.mpeg', '.flv', '.ogv', '.3gp']);
 export const AUDIO_EXT = new Set(['.mp3', '.flac', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.wav', '.wma', '.alac', '.aiff', '.aif', '.ape', '.wv', '.mka']);
 export const SUB_EXT = new Set(['.srt', '.vtt', '.ass', '.ssa']);
-export const IMAGE_NAMES = ['poster', 'folder', 'cover', 'front', 'default', 'movie', 'show', 'album'];
 export const IMAGE_EXT = ['.jpg', '.jpeg', '.png', '.webp'];
 
 // Words that mark the end of a human title in scene-style filenames.
@@ -39,7 +38,7 @@ export function parseMovie(filePath) {
 
 export function parseTitleYear(name) {
   // Year in parentheses/brackets is the most reliable.
-  let m = name.match(/^(.*?)[\s._]*[([](19\d{2}|20\d{2})[)\]]/);
+  const m = name.match(/^(.*?)[\s._]*[([](19\d{2}|20\d{2})[)\]]/);
   if (m && m[1].trim()) return { title: cleanTitle(m[1]), year: Number(m[2]) };
   // Bare year: take the last one, so "Blade.Runner.2049.2017.1080p" keeps 2049 in the title.
   const years = [...name.matchAll(/[\s._-]((?:19|20)\d{2})(?=[\s._-]|$)/g)];

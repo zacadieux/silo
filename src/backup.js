@@ -14,7 +14,7 @@ export const backupKeep = () => Math.max(1, Math.floor(Number(process.env.SILO_B
 const NAME = /^silo-(\d{8}-\d{6})-(daily|update|manual)\.db$/;
 
 export function listBackups() {
-  let names = [];
+  let names;
   try { names = fs.readdirSync(backupDir); } catch { return []; }
   return names.flatMap((name) => {
     const m = name.match(NAME);

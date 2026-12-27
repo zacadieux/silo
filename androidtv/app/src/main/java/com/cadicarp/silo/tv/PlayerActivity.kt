@@ -722,7 +722,7 @@ class PlayerActivity : ComponentActivity() {
                     modifier = Modifier.size(180.dp).clip(RoundedCornerShape(10.dp)),
                 )
                 Column(Modifier.width(360.dp)) {
-                    Text(t.title, color = TextColor, fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    com.cadicarp.silo.tv.ui.Title(t.title, 36.sp, maxLines = 2)
                     t.artist?.let { a -> Text(a, color = Accent, fontSize = 18.sp) }
                     val i = tracks.indexOfFirst { x -> x.id == t.id }
                     if (tracks.size > 1 && i >= 0) Text("${i + 1} of ${tracks.size}", color = Muted, fontSize = 14.sp)

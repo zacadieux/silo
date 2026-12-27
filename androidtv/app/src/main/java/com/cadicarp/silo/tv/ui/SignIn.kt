@@ -58,7 +58,7 @@ private fun Centered(content: @Composable () -> Unit) {
 
 @Composable
 private fun Heading(text: String) {
-    Text(text, color = TextColor, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+    Title(text, 34.sp)
     Spacer(Modifier.height(10.dp))
 }
 

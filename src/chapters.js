@@ -5,7 +5,7 @@ import { config } from './config.js';
 
 const cache = new Map(); // `${id}:${mtime}` -> chapters
 
-export const SKIPPABLE = /^(intro|opening|op|opening credits|title sequence|recap|previously(?: on.*)?|cold open|sponsor)$/i; // "Sponsor": marked by Silo's YouTube downloads
+const SKIPPABLE = /^(intro|opening|op|opening credits|title sequence|recap|previously(?: on.*)?|cold open|sponsor)$/i; // "Sponsor": marked by Silo's YouTube downloads
 
 const CREDITS = /^(?:(?:end|ending|closing) credits|credits|ending|ed|outro)$/i;
 

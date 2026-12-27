@@ -24,8 +24,6 @@ export async function ensureColor(item) {
   return item;
 }
 
-export const isHdr = (item) => HDR.has(parse(item).video?.transfer);
-
 let available = null;
 function canToneMap() {
   if (process.env.SILO_TONEMAP === '0') return false;

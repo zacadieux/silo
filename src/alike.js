@@ -1,7 +1,7 @@
 // How much two titles look alike, for matching with online entries and episode lists.
 import { fold } from './fold.js';
 
-export const titleKey = (s) => fold(String(s || '').replace(/&/g, ' and ')).replace(/^(the|a|an) /, '');
+const titleKey = (s) => fold(String(s || '').replace(/&/g, ' and ')).replace(/^(the|a|an) /, '');
 
 /** 0 (nothing in common) to 1 (the same apart from case, accents, punctuation and a leading article). */
 export function alike(a, b) {

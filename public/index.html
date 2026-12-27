@@ -12,6 +12,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Silo">
   <link rel="stylesheet" href="/style.css">
+  <link rel="preload" href="/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="modulepreload" href="/app.js">
   <link rel="modulepreload" href="/util.js">
   <link rel="modulepreload" href="/video.js">
@@ -27,12 +28,12 @@
       <div class="side-foot" id="side-foot"></div>
     </aside>
     <header id="topbar" hidden>
-      <button class="icon-btn" id="menu-btn" aria-label="Menu">☰</button>
       <form id="search-form" role="search">
         <input id="search-input" type="search" placeholder="Search movies, shows, music" aria-label="Search" autocomplete="off">
       </form>
     </header>
     <main id="view"></main>
+    <nav id="tabbar" aria-label="Main pages"></nav>
   </div>
   <div id="player-bar" hidden></div>
   <div id="video-layer" hidden></div>
