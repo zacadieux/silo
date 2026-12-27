@@ -1,5 +1,8 @@
 package com.cadicarp.silo.tv.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -9,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -57,8 +61,12 @@ fun SeasonMark() {
     if (theme.art) AsyncImage(drawing("${theme.name}-mark"), contentDescription = null, modifier = Modifier.offset(x = 4.dp).size(36.dp))
 }
 
-/** The silo in its field, for the bottom right corner of quiet pages. */
+/** The silo in its field, for the right side of quiet pages. `fadeOut`: the ground fades away, for when it isn't at the bottom of the screen. */
 @Composable
-fun SeasonScene(modifier: Modifier = Modifier) {
-    if (theme.art) AsyncImage(drawing(theme.name), contentDescription = null, modifier = modifier.width(348.dp).height(213.dp))
+fun SeasonScene(modifier: Modifier = Modifier, fadeOut: Boolean = false) {
+    if (!theme.art) return
+    Box(modifier.width(348.dp).height(213.dp)) {
+        AsyncImage(drawing(theme.name), contentDescription = null, modifier = Modifier.fillMaxSize())
+        if (fadeOut) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.84f to Color.Transparent, 1f to Bg)))
+    }
 }
