@@ -327,4 +327,4 @@ Native phone apps, Apple TV / Android TV / Fire TV apps, and DLNA. The API is pl
 
 ## Third-party code
 
-The player loads [hls.js](https://github.com/video-dev/hls.js) (light build, Apache-2.0) from `public/vendor/`, with its license alongside. Everything else is Silo's own code and Node.js built-ins.
+The player loads [hls.js](https://github.com/video-dev/hls.js) (light build, Apache-2.0) from `public/vendor/`, with its license alongside. Titles use the [Archivo](https://github.com/Omnibus-Type/Archivo) typeface (SIL Open Font License), in `public/fonts/` with its license. Everything else is Silo's own code and Node.js built-ins.
