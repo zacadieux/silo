@@ -1,5 +1,5 @@
 // "Artwork and match": pick a poster or backdrop from what the online sources have, or correct which title this is.
-import { $, esc, api, toast, modal, img } from './util.js';
+import { $, esc, api, toast, modal } from './util.js';
 
 export function artworkDialog(item, onChange) {
   const canMatch = item.type !== 'season';

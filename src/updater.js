@@ -19,7 +19,7 @@ import { makeBackup } from './backup.js';
 import { getSetting, setSetting } from './db.js';
 
 const env = process.env;
-export const APP_DIR = path.resolve(env.SILO_APP_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
+const APP_DIR = path.resolve(env.SILO_APP_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
 const REPO = env.SILO_UPDATE_REPO || 'zacadieux/silo';
 const API = (env.SILO_UPDATE_API || 'https://api.github.com').replace(/\/$/, '');
 /** What a release replaces. The data folder, media and settings are never touched. */
@@ -29,10 +29,10 @@ export function currentVersion(appDir = APP_DIR) {
   try { return JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8')).version || '0.0.0'; } catch { return '0.0.0'; }
 }
 
-/** -1, 0 or 1. "1.10.0" > "1.9.2"; a pre-release ("1.2.0-beta") is older than the release. */
 /** What Silo's package.json may be called (the second is the current name). */
 const PACKAGE_NAMES = ['silo', 'silo-media-server'];
 
+/** -1, 0 or 1. "1.10.0" > "1.9.2"; a pre-release ("1.2.0-beta") is older than the release. */
 export function compareVersions(a, b) {
   const parse = (v) => {
     const [main, pre] = String(v).replace(/^v/, '').split('-');
@@ -47,14 +47,14 @@ export function compareVersions(a, b) {
   return x.pre > y.pre ? 1 : -1;
 }
 
-export function installMethod(appDir = APP_DIR) {
+function installMethod(appDir = APP_DIR) {
   if (env.SILO_UPDATE_METHOD) return env.SILO_UPDATE_METHOD;
   if (fs.existsSync('/.dockerenv') || env.SILO_IN_DOCKER) return 'docker';
   if (fs.existsSync(path.join(appDir, '.git'))) return 'git';
   return 'files';
 }
 
-export const updateState = { checking: false, installing: false, step: null, error: null };
+const updateState = { checking: false, installing: false, step: null, error: null };
 
 function saved() {
   try { return JSON.parse(getSetting('update_info') || 'null'); } catch { return null; }
@@ -135,7 +135,7 @@ function hasCommand(cmd) {
  * Downloads and checks the release archive, then swaps the app files in appDir.
  * The previous files go to appDir/.update-backup (replacing an older backup).
  */
-export async function installFiles(latest, appDir = APP_DIR) {
+async function installFiles(latest, appDir = APP_DIR) {
   if (!latest.archive || !latest.sha256Url) throw new Error('This release has no download for this kind of install');
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'silo-update-'));
   try {
@@ -188,7 +188,7 @@ export async function installFiles(latest, appDir = APP_DIR) {
 
 const readPkg = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')); } catch { return null; } };
 
-export async function installGit(latest, appDir = APP_DIR) {
+async function installGit(latest, appDir = APP_DIR) {
   const git = (...a) => execFileSync('git', a, { cwd: appDir, encoding: 'utf8', timeout: 5 * 60_000 }).trim();
   updateState.step = 'Fetching';
   if (git('status', '--porcelain', '--untracked-files=no')) throw new Error('This checkout has local changes; commit or undo them first, then update with git');
@@ -256,6 +256,9 @@ export async function installUpdate() {
       if (!st.watchtower) throw new Error('Docker installs update by pulling the new image (see the steps on the Dashboard)');
       updateState.step = 'Asking Watchtower to update the container';
       await askWatchtower();
+      // Watchtower normally replaces this container. If it found nothing to do, stop waiting for it.
+      const asked = updateState.step;
+      setTimeout(() => { if (updateState.step === asked) updateState.step = null; }, 10 * 60_000).unref();
       return { restarting: true };
     }
     if (st.method === 'git') await installGit(st.latest);

@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { db, q, tx, getSetting, setSetting, OVERRIDABLE } from './db.js';
+import { q, tx, getSetting, setSetting, OVERRIDABLE } from './db.js';
 import { sortTitle } from './parse.js';
 import {
-  createUser, createSession, createProfileSession, describeUser, destroySession, sessionCookie, verifyPassword, userCount, hashPassword, httpError, signParams,
+  createUser, createProfileSession, describeUser, destroySession, sessionCookie, verifyPassword, userCount, hashPassword, httpError, signParams,
 } from './auth.js';
 import { scanState, queueScan, offlineRoots, scanProblems } from './scanner.js';
 import { refreshWatchers, watchState } from './watcher.js';
@@ -62,7 +62,7 @@ function prefetch(rows, user) {
   return { progress, favorites, counts };
 }
 
-export function serializeMany(rows, user) {
+function serializeMany(rows, user) {
   const ctx = prefetch(rows, user);
   return rows.map((r) => serialize(r, user, { ctx }));
 }
@@ -672,12 +672,12 @@ route('DELETE', '/api/youtube/:id', ({ params, url }) => {
 
 route('POST', '/api/libraries/:id/scan', ({ params }) => { queueScan([Number(params.id)]); return { ok: true }; }, { admin: true });
 route('POST', '/api/scan', () => { queueScan(q('SELECT id FROM libraries').all().map((r) => r.id)); return { ok: true }; }, { admin: true });
-/** Things an admin may want to fix: files the last scans couldn't read, and titles that exist more than once. */
 route('POST', '/api/items/:id/tidy', ({ user, params, body }) => {
   if (!decide(getItem(params.id, user), String(body.action))) throw httpError(400, 'Nothing to change');
   queueLookup([getItem(params.id, user).library_id]); // details for an episode that moved
   return { ok: true };
 }, { admin: true });
+/** Things an admin may want to fix: files the last scans couldn't read, and titles that exist more than once. */
 route('GET', '/api/health', () => {
   const libs = new Map(q('SELECT id, name FROM libraries').all().map((l) => [l.id, l.name]));
   const problems = [...scanProblems].filter(([id]) => libs.has(id)).flatMap(([id, list]) => list.map((p) => ({ library: libs.get(id), ...p })));
@@ -709,8 +709,8 @@ route('GET', '/api/libraries/:id/items', ({ params, url, user }) => {
   const allowed = { movies: ['movie'], tv: ['series', 'episode'], music: ['artist', 'album', 'track'] }[lib.type];
   const type = allowed.includes(url.searchParams.get('type')) ? url.searchParams.get('type') : defType;
   const sort = SORTS[url.searchParams.get('sort')] || SORTS.title;
-  const limit = Math.min(Number(url.searchParams.get('limit')) || 200, 1000);
-  const offset = Number(url.searchParams.get('offset')) || 0;
+  const limit = Math.min(Math.max(1, Number(url.searchParams.get('limit')) || 200), 1000);
+  const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
   const filter = url.searchParams.get('q');
   const genre = url.searchParams.get('genre');
   const where = ['library_id = ?', 'type = ?'];
@@ -725,7 +725,7 @@ route('GET', '/api/libraries/:id/items', ({ params, url, user }) => {
   if (watched === 'unwatched' || watched === 'watched') {
     const playedLeaf = type === 'series'
       ? `NOT EXISTS (SELECT 1 FROM items se JOIN items e ON e.parent_id = se.id LEFT JOIN progress p ON p.item_id = e.id AND p.user_id = ?
-           WHERE se.parent_id = items.id AND COALESCE(p.played, 0) = 0)`
+           WHERE se.parent_id = items.id AND e.dup_of IS NULL AND COALESCE(p.played, 0) = 0)`
       : type === 'artist' || type === 'album' ? null
         : 'EXISTS (SELECT 1 FROM progress p WHERE p.item_id = items.id AND p.user_id = ? AND p.played = 1)';
     if (playedLeaf) { where.push(watched === 'watched' ? playedLeaf : `NOT ${playedLeaf}`); args.push(user.id); }
@@ -836,15 +836,15 @@ function tastes(type) {
   return made;
 }
 
+/** Album id -> title for a list of songs. */
+const albumsOf = (rows) => new Map(q('SELECT id, title FROM items WHERE id IN (SELECT value FROM json_each(?))')
+  .all(JSON.stringify([...new Set(rows.filter((r) => r.type === 'track').map((r) => r.parent_id))])).map((r) => [r.id, r.title]));
 route('GET', '/api/items/:id/tracks', ({ params, user }) => {
   const item = getItem(params.id, user);
-  return leaves(item).filter((l) => l.type === 'track').map((t) => {
-    const o = serialize(t, user, { detail: true });
-    const album = q('SELECT id, title FROM items WHERE id = ?').get(t.parent_id);
-    o.album = album?.title;
-    o.albumId = album?.id;
-    return o;
-  });
+  const tracks = leaves(item).filter((l) => l.type === 'track');
+  const ctx = prefetch(tracks, user);
+  const albums = albumsOf(tracks);
+  return tracks.map((t) => ({ ...serialize(t, user, { detail: true, ctx }), album: albums.get(t.parent_id), albumId: t.parent_id }));
 });
 
 route('POST', '/api/items/:id/progress', ({ params, body, user, req }) => {
@@ -901,8 +901,8 @@ route('DELETE', '/api/items/:id/progress', ({ params, user }) => {
 });
 
 route('GET', '/api/history', ({ url, user }) => {
-  const limit = Math.min(Number(url.searchParams.get('limit')) || 60, 200);
-  const offset = Number(url.searchParams.get('offset')) || 0;
+  const limit = Math.min(Math.max(1, Number(url.searchParams.get('limit')) || 60), 200);
+  const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
   const rows = q(`SELECT i.*, p.updated_at AS watched_at FROM progress p JOIN items i ON i.id = p.item_id
                   WHERE p.user_id = ? AND (p.played = 1 OR p.position > 0) AND i.type IN ('movie','episode')${libSql(user, 'i.library_id')}
                   ORDER BY p.updated_at DESC LIMIT ? OFFSET ?`).all(user.id, limit + 1, offset);
@@ -1039,9 +1039,12 @@ route('DELETE', '/api/items/:id/metadata', ({ params, user }) => {
   const item = getItem(params.id, user);
   const o = parseOverrides(item);
   for (const k of ['poster', 'backdrop']) if (o[k]?.startsWith(artworkDir())) fs.rm(o[k], { force: true }, () => {});
-  q('UPDATE items SET overrides = NULL, poster = NULL, backdrop = NULL WHERE id = ?').run(item.id);
-  // Force a re-read of this file/folder on the next scan.
-  q('UPDATE items SET mtime = NULL WHERE id = ? OR parent_id = ?').run(item.id, item.id);
+  // Texts that were edited are emptied: they come from the .nfo or the online entry again (lookup_at: asked now, not in two weeks).
+  const texts = ['overview', 'genres', 'rating', 'collection'].filter((k) => k in o).map((k) => `, ${k} = NULL`).join('');
+  q(`UPDATE items SET overrides = NULL, poster = NULL, backdrop = NULL, lookup_at = NULL${texts} WHERE id = ?`).run(item.id);
+  // The next scan reads this file again. A show, season, artist or album is described while reading one of its files.
+  const file = leaves(item)[0];
+  if (file) q('UPDATE items SET mtime = NULL WHERE id = ?').run(file.id);
   queueScan([item.library_id]);
   return { ok: true };
 }, { admin: true });
@@ -1261,9 +1264,6 @@ function decorateMany(rows, user) {
   }
   return out;
 }
-function seriesTitleOf(ep) {
-  return q('SELECT s.title FROM items se JOIN items s ON s.id = se.parent_id WHERE se.id = ?').get(ep.parent_id)?.title;
-}
 
 /** Shows with the newest episodes first. Walks recent episodes by index instead of grouping the whole library. */
 function latestShows(libraryId) {
@@ -1358,7 +1358,8 @@ function ownPlaylist(id, user) {
 }
 
 function playlistOut(pl, user, withItems = false) {
-  const rows = q(`SELECT pi.id AS entry_id, i.* FROM playlist_items pi JOIN items i ON i.id = pi.item_id
+  // The list of playlists only needs totals, not everything about every song.
+  const rows = q(`SELECT ${withItems ? 'pi.id AS entry_id, i.*' : 'i.id, i.type, i.duration'} FROM playlist_items pi JOIN items i ON i.id = pi.item_id
                   WHERE pi.playlist_id = ?${libSql(user, 'i.library_id')} ORDER BY pi.position, pi.id`).all(pl.id);
   const out = {
     id: pl.id, name: pl.name, updatedAt: pl.updated_at, count: rows.length,
@@ -1368,10 +1369,11 @@ function playlistOut(pl, user, withItems = false) {
   };
   if (withItems) {
     const ser = decorateMany(rows, user);
+    const albums = albumsOf(rows);
     out.items = rows.map((r, i) => {
       const o = ser[i];
       o.entryId = r.entry_id;
-      if (r.type === 'track') { const a = q('SELECT id, title FROM items WHERE id = ?').get(r.parent_id); o.album = a?.title; o.albumId = a?.id; }
+      if (r.type === 'track') { o.album = albums.get(r.parent_id); o.albumId = r.parent_id; }
       return o;
     });
   }
@@ -1531,14 +1533,13 @@ route('GET', '/api/system', () => ({
   scan: { running: scanState.running, library: scanState.libraryName, done: scanState.done, total: scanState.total },
 }), { admin: true });
 
-// Likely places for media drives: the configured media root and common mount points.
-// Consistent copy of the database (users, libraries, watch history, playlists) while Silo keeps running.
 route('GET', '/api/cache', () => cacheStats(), { admin: true });
 route('DELETE', '/api/cache/:kind', ({ params }) => {
   if (!CACHE_KINDS[params.kind]) throw httpError(404, 'Unknown cache');
   return { removed: clearCache(params.kind) };
 }, { admin: true });
 
+// Consistent copy of the database (users, libraries, watch history, playlists) while Silo keeps running.
 route('GET', '/api/backup', ({ req, res }) => {
   const dir = path.join(config.dataDir, 'cache');
   fs.mkdirSync(dir, { recursive: true });
@@ -1571,6 +1572,7 @@ route('DELETE', '/api/backups/:name', ({ params }) => {
   return backupsOut();
 }, { admin: true });
 
+// Likely places for media drives: the configured media root and common mount points.
 route('GET', '/api/fs/roots', () => {
   const seen = new Set();
   const out = [];

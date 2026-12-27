@@ -5,12 +5,12 @@ import path from 'node:path';
 import { config } from './config.js';
 
 export const CACHE_KINDS = { img: 'Artwork thumbnails', preview: 'Seek bar previews', subs: 'Converted subtitles', trickplay: 'TV seek thumbnails' };
-export const cacheLimitBytes = () => Math.max(100, Number(process.env.SILO_CACHE_MAX_MB || 4096)) * 1024 * 1024;
+const cacheLimitBytes = () => Math.max(100, Number(process.env.SILO_CACHE_MAX_MB || 4096)) * 1024 * 1024;
 const dirOf = (kind) => path.join(config.dataDir, 'cache', kind);
 
 function list(kind) {
   const dir = dirOf(kind);
-  let names = [];
+  let names;
   try { names = fs.readdirSync(dir); } catch { return []; }
   const out = [];
   for (const n of names) {

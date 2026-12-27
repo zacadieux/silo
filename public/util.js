@@ -81,7 +81,7 @@ export const LANGUAGES = [
 ];
 const LANG_KEY = new Map();
 for (const [code, , ...alts] of LANGUAGES) for (const c of [code, ...alts]) LANG_KEY.set(c, code);
-export const langKey = (c) => (c ? LANG_KEY.get(String(c).toLowerCase()) || String(c).toLowerCase() : '');
+const langKey = (c) => (c ? LANG_KEY.get(String(c).toLowerCase()) || String(c).toLowerCase() : '');
 export const sameLang = (a, b) => !!a && !!b && langKey(a) === langKey(b);
 
 /**

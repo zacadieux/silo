@@ -1,8 +1,8 @@
 // Profiles: "Who's watching?" picker and profile management.
 import { $, esc, api, toast, state, modal } from './util.js';
 
-export const AVATARS = ['🦊', '🐼', '🐯', '🐸', '🐙', '🦄', '🐶', '🐱', '🦁', '🐧', '🚀', '🌟', '🎮', '🎸', '⚽', '🌈', '🍕', '👾', '🤖', '🦖'];
-export const COLORS = ['#f2a93b', '#e5604d', '#d94f8a', '#8e6cf0', '#4f8df5', '#2bb3a3', '#5cb85c', '#8a8f98'];
+const AVATARS = ['🦊', '🐼', '🐯', '🐸', '🐙', '🦄', '🐶', '🐱', '🦁', '🐧', '🚀', '🌟', '🎮', '🎸', '⚽', '🌈', '🍕', '👾', '🤖', '🦖'];
+const COLORS = ['#f2a93b', '#e5604d', '#d94f8a', '#8e6cf0', '#4f8df5', '#2bb3a3', '#5cb85c', '#8a8f98'];
 
 /** Round avatar: the profile's emoji on its color, or its initial. */
 export function avatarHtml(p, size = 'md') {

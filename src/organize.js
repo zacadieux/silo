@@ -12,7 +12,7 @@ import { alike } from './alike.js';
 export const autoDuplicates = () => getSetting('auto_duplicates', '1') !== '0';
 export const autoOrder = () => getSetting('auto_order', '1') !== '0';
 
-export const isPlaceholder = (title) => /^Episode \d+$/.test(title || '');
+const isPlaceholder = (title) => /^Episode \d+$/.test(title || '');
 
 // ---------- duplicates ----------
 

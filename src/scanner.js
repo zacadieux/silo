@@ -77,7 +77,7 @@ function externalSubs(file) {
   for (const f of listDir(dir)) {
     const ext = path.extname(f).toLowerCase();
     if (!SUB_EXT.has(ext)) continue;
-    const b = path.basename(f, ext);
+    const b = f.slice(0, -ext.length); // also when it is written .SRT
     if (b.toLowerCase() === base || b.toLowerCase().startsWith(base + '.')) {
       const tag = b.slice(base.length + 1) || null;
       out.push({ file: path.join(dir, f), language: tag ? tag.split('.')[0] : null, forced: /forced/i.test(tag || ''), codec: ext.slice(1) });
@@ -170,7 +170,7 @@ function addEpisode(lib, root, file, st, info) {
   const epNfo = nfoFields(readNfo([path.join(path.dirname(file), `${base}.nfo`)]));
   const epTitle = epNfo.title || ep.title || (ep.episode != null ? `Episode ${ep.episode}` : cleanTitle(base));
   return upsert(lib.id, `file:${file}`, {
-    type: 'episode', parent_id: seasonId, title: epTitle,
+    type: 'episode', parent_id: seasonId,
     sort_title: `${String(sn).padStart(4, '0')}-${String(ep.episode ?? 9999).padStart(5, '0')}`,
     index_number: ep.episode, parent_index: sn, year: yearFrom(info.tags.date),
     poster: findImage(path.dirname(file), [`${base}-thumb`, base]),
@@ -362,7 +362,7 @@ export async function scanLibrary(libraryId) {
  * Age ratings for kids profiles: read from NFOs on every scan (cheap, NFOs are cached), so existing
  * libraries get them without re-probing media. Seasons and episodes take their show's rating.
  */
-export async function refreshRatings(lib) {
+async function refreshRatings(lib) {
   if (lib.type === 'music') return;
   const top = lib.type === 'movies' ? 'movie' : 'series';
   // Only what changed is written: rewriting every title on every scan kept the disk and everyone's pages waiting.

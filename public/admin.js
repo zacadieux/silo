@@ -106,7 +106,6 @@ function libraryForm(lib, settings, done) {
 
 /** Titles without a poster and files the scan couldn't read. */
 function healthPanel({ problems, noArt = [], lookup = {} }) {
-  const gb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round((b || 0) / 1e6))} MB`);
   const path = (p) => `<code style="word-break:break-all">${esc(p)}</code>`;
   let out = '';
   if (noArt.length && !lookup.running) {
@@ -299,7 +298,7 @@ const UPDATE_STEPS_DOCKER = `<ul class="small" style="margin:8px 0 0;padding-lef
 /** Release notes are Markdown; show headings, bullets and links readably without a Markdown library. */
 function notesHtml(md) {
   return md.split(/\r?\n/).map((line) => {
-    let h = esc(line).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(https:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:var(--accent)">$1</a>');
+    const h = esc(line).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(https:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:var(--accent)">$1</a>');
     if (/^#{1,6}\s/.test(line)) return `<div style="font-weight:600;color:var(--text);margin-top:6px">${h.replace(/^#+\s*/, '')}</div>`;
     if (/^\s*[-*]\s/.test(line)) return `<div style="padding-left:14px;text-indent:-10px">• ${h.replace(/^\s*[-*]\s/, '')}</div>`;
     return h ? `<div>${h}</div>` : '';
@@ -309,7 +308,6 @@ function notesHtml(md) {
 function updatesPanel(u) {
   const when = u.checkedAt ? `Checked ${ago(u.checkedAt)}` : 'Not checked yet';
   let body;
-  if (!u.enabled) body = '<p class="muted small">Automatic checks are off (<code>SILO_UPDATE_CHECK=0</code>). You can still check now.</p>';
   if (u.installing || u.step) {
     body = `<p data-r="upd-step"><span class="spinner sm"></span> ${esc(u.step || 'Working')}…</p>`;
   } else if (u.available) {
@@ -324,6 +322,7 @@ function updatesPanel(u) {
   return `<div class="panel" id="updates"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Updates</h3>
       <button class="btn sm" data-upd="check" ${u.checking || u.installing ? 'disabled' : ''}>Check now</button></div>
     <div style="margin-top:10px">${body}</div>
+    ${u.enabled ? '' : '<p class="muted small" style="margin:10px 0 0">Automatic checks are off (<code>SILO_UPDATE_CHECK=0</code>). You can still check now.</p>'}
     <div class="muted small" style="margin-top:10px">${when}${u.checkError ? ` · <span style="color:var(--danger)">Couldn't check: ${esc(u.checkError)}</span>` : ''}${u.error ? ` · <span style="color:var(--danger)">${esc(u.error)}</span>` : ''}</div></div>`;
 }
 

@@ -346,3 +346,20 @@ test('removing a channel stops its download', async () => {
   assert.ok(Date.now() - t < 10_000);
   assert.ok(!fs.existsSync(ch.folder));
 });
+
+test('an unplugged drive does not lose what was downloaded', async () => {
+  fresh();
+  const ch = await yt.addChannel({ url: '@test', keep: 2, check: false });
+  await yt.checkChannel(ch.id);
+  assert.equal(files(ch).length, 2);
+  const root = path.dirname(ch.folder);
+  fs.renameSync(root, `${root}-away`);
+  fs.mkdirSync(root); // an unplugged drive leaves its empty folder behind
+  assert.match((await yt.checkChannel(ch.id)).error, /drive/);
+  assert.equal(files(ch).length, 2);
+  assert.deepEqual(fs.readdirSync(root), []);
+  fs.rmdirSync(root);
+  fs.renameSync(`${root}-away`, root);
+  assert.equal((await yt.checkChannel(ch.id)).error, null);
+  yt.removeChannel(ch.id, true);
+});

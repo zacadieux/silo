@@ -112,6 +112,8 @@ export function playbackInfo(item) {
 // ---------- transcoding ----------
 
 export const active = new Set();
+// Converters stop with Silo. One that is paused (hls.js) would otherwise wait forever for someone to wake it.
+process.on('exit', () => { for (const p of active) p.kill('SIGKILL'); });
 export const transcodeStats = () => ({ active: active.size, max: config.maxTranscodes });
 
 export const HEIGHT_RATE = { 2160: '20M', 1440: '12M', 1080: '8M', 720: '4M', 480: '1500k', 360: '800k' };
@@ -208,14 +210,17 @@ function runFfmpeg(req, res, args, type, label) {
 
 // ---------- subtitles ----------
 
+/** The file gets its name only when it is complete, so nobody is sent half of it. */
 function ffmpegToFile(args, out) {
+  const { dir, name, ext } = path.parse(out);
+  const part = path.join(dir, `${name}.part${ext}`);
   return new Promise((resolve, reject) => {
-    const p = execFile(config.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...args, out], { timeout: 300_000 }, (err, _o, stderr) => {
-      if (err) { fs.rmSync(out, { force: true }); return reject(new Error(stderr || err.message)); }
-      resolve(out);
+    const p = execFile(config.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...args, part], { timeout: 300_000 }, (err, _o, stderr) => {
+      if (err) { fs.rmSync(part, { force: true }); return reject(new Error(stderr || err.message)); }
+      try { fs.renameSync(part, out); resolve(out); } catch (e) { reject(e); }
     });
     // Pictures and subtitles give way to video that is being converted for someone.
-    if (p.pid) try { os.setPriority(p.pid, 5); } catch {}
+    if (p.pid) try { os.setPriority(p.pid, 5); } catch { /* not allowed here */ }
   });
 }
 
@@ -284,8 +289,10 @@ async function resized(src, width) {
   }
 }
 
-async function embeddedCover(item, file) {
-  const out = path.join(cacheDir('img'), `cover-${hashName(file)}.jpg`);
+async function embeddedCover(file) {
+  let st;
+  try { st = fs.statSync(file); } catch { return null; }
+  const out = path.join(cacheDir('img'), `cover-${hashName(file, st.mtimeMs)}.jpg`);
   if (fs.existsSync(out)) { touch(out); return out; }
   try {
     return await once(out, () => imageJob(() => ffmpegToFile(['-i', file, '-an', '-map', '0:v:0', '-frames:v', '1', '-q:v', '2'], out)));
@@ -308,7 +315,7 @@ async function resolveImage(item, type, depth = 0) {
   const src = type === 'backdrop' ? item.backdrop : item.poster;
   if (src) {
     if (src.startsWith('embedded:')) {
-      const r = await embeddedCover(item, src.slice(9));
+      const r = await embeddedCover(src.slice(9));
       if (r) return r;
     } else if (fs.existsSync(src)) return src;
   }
@@ -319,10 +326,7 @@ async function resolveImage(item, type, depth = 0) {
   }
   switch (item.type) {
     case 'movie': case 'episode': return frameThumb(item);
-    case 'season': {
-      return resolveImage(q('SELECT * FROM items WHERE id = ?').get(item.parent_id), 'poster', depth + 1);
-    }
-    case 'track': return resolveImage(q('SELECT * FROM items WHERE id = ?').get(item.parent_id), 'poster', depth + 1);
+    case 'season': case 'track': return resolveImage(q('SELECT * FROM items WHERE id = ?').get(item.parent_id), 'poster', depth + 1);
     case 'series': {
       const child = q("SELECT * FROM items WHERE parent_id = ? AND type = 'season' AND poster IS NOT NULL ORDER BY sort_title LIMIT 1").get(item.id);
       if (child) return resolveImage(child, 'poster', depth + 1);

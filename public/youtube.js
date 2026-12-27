@@ -143,7 +143,7 @@ function editDialog(c, refresh) {
 // ---------- adding ----------
 
 /** Channels in pasted text or a file: links and @handles, or YouTube's own export (subscriptions.csv from Google Takeout). */
-export function readList(text) {
+function readList(text) {
   const out = new Map();
   for (const line of String(text).split(/\r?\n/)) {
     const l = line.replace(/^\ufeff/, '').trim();

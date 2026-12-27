@@ -8,7 +8,7 @@ import { config } from './config.js';
 import { touch } from './cache.js';
 import { ensureColor, toneMap } from './hdr.js';
 
-export const BIF_INTERVAL = 10; // seconds between thumbnails
+const BIF_INTERVAL = 10; // seconds between thumbnails
 const jobs = new Map(); // out file -> promise
 let running = 0;
 const queue = [];
@@ -20,7 +20,7 @@ const dir = () => {
 };
 
 /** Pack JPEG frames into the BIF container (https://developer.roku.com/docs/developer-program/media-playback/trick-mode/bif-file-creation.md). */
-export function packBif(frames, intervalSeconds = BIF_INTERVAL) {
+function packBif(frames, intervalSeconds = BIF_INTERVAL) {
   const header = Buffer.alloc(64);
   Buffer.from([0x89, 0x42, 0x49, 0x46, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header, 0);
   header.writeUInt32LE(0, 8); // version
@@ -91,9 +91,4 @@ function next() {
     running++;
     queue.shift()();
   }
-}
-
-/** Already made? (Used to tell players whether thumbnails are ready.) */
-export function hasTrickplay(item) {
-  return fs.existsSync(path.join(dir(), `${item.id}-${item.mtime}.bif`));
 }

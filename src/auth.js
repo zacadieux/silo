@@ -66,7 +66,7 @@ function parseCookies(header) {
   return out;
 }
 
-export function tokenFromRequest(req, url) {
+function tokenFromRequest(req, url) {
   const auth = req.headers.authorization;
   if (auth && auth.startsWith('Bearer ')) return auth.slice(7);
   const c = parseCookies(req.headers.cookie)[COOKIE];

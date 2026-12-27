@@ -94,13 +94,13 @@ const managedPath = path.join(config.dataDir, 'bin', process.platform === 'win32
 let installing = null;
 
 /** Path to yt-dlp, downloading the official build the first time it's needed. */
-export async function ytdlpPath() {
+async function ytdlpPath() {
   if (env.SILO_YTDLP) return env.SILO_YTDLP;
   if (fs.existsSync(managedPath)) return managedPath;
   installing ||= (async () => {
     const url = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${releaseAsset()}`;
     console.log(`[youtube] Downloading yt-dlp from ${url}`);
-    const r = await fetch(url, { redirect: 'follow' });
+    const r = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(10 * 60_000) });
     if (!r.ok) throw new Error(`Couldn't download yt-dlp (${r.status})`);
     fs.mkdirSync(path.dirname(managedPath), { recursive: true });
     const tmp = `${managedPath}.part`;
@@ -161,7 +161,7 @@ function lastLine(text) {
 }
 
 /** yt-dlp's message in words that say what to do about it. */
-export function explain(message) {
+function explain(message) {
   const m = String(message || '');
   if (/not a bot|HTTP Error 429|Too Many Requests/i.test(m)) return 'YouTube is asking this server to prove it isn\'t a bot. It usually passes by itself after some hours. If it doesn\'t, see "YouTube asks to sign in" in Silo\'s README.';
   if (/members-only|Join this channel|available to this channel's members/i.test(m)) return 'For paying members of the channel only';
@@ -273,7 +273,7 @@ async function ownerOf(target) {
 const videoOut = (e) => ({ id: e.id, title: e.title || e.id, duration: e.duration || null, at: e.timestamp ? e.timestamp * 1000 : null });
 
 /** Looks a channel up from anything parseInput() takes except a search: name, id, description, artwork, newest videos. */
-export async function resolveChannel(input, { videos = 1 } = {}) {
+async function resolveChannel(input, { videos = 1 } = {}) {
   const target = parseInput(input);
   if (target.kind === 'search') throw new Error('Enter a channel address or @handle');
   const url = target.kind === 'channel' ? target.url : await ownerOf(target);
@@ -292,7 +292,7 @@ const addedAs = (url, channelId) => q('SELECT id FROM youtube_channels WHERE url
 
 const found = new Map(); // search text -> { at, list }
 /** Channels that match some words, best first. */
-export async function searchChannels(text) {
+async function searchChannels(text) {
   const key = text.toLowerCase();
   let hit = found.get(key);
   if (!hit || Date.now() - hit.at > 600_000) {
@@ -348,9 +348,10 @@ async function latestUploads(ch, count) {
 async function saveImage(url, file) {
   if (!url || fs.existsSync(file)) return;
   try {
-    const r = await fetch(url);
+    // With a time limit: a picture that never arrives must not hold up every download after it.
+    const r = await fetch(url, { signal: AbortSignal.timeout(20_000) });
     if (r.ok) fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
-  } catch {}
+  } catch { /* tried again at the next check */ }
 }
 
 /** Show folder: tvshow.nfo with the channel description, its avatar as poster.jpg and banner as fanart.jpg. */
@@ -451,7 +452,7 @@ function deleteVideoFiles(file) {
   if (!file) return;
   const dir = path.dirname(file);
   const base = path.basename(file, path.extname(file));
-  let names = [];
+  let names;
   try { names = fs.readdirSync(dir); } catch { return; }
   for (const n of names) {
     if (n === path.basename(file) || n === `${base}-thumb.jpg` || n === `${base}.nfo` || (n.startsWith(`${base}.`) && n.endsWith('.srt'))) {
@@ -486,6 +487,15 @@ export function trimChannel(ch) {
 
 // ---------- checking channels ----------
 
+/**
+ * There are downloads, but the folder that holds the channels is gone or empty: an unplugged drive. Going on would fill the
+ * disk underneath, and take everything that was downloaded for deleted.
+ */
+function driveAway(ch) {
+  if (!q("SELECT 1 FROM youtube_videos WHERE channel_id = ? AND status = 'downloaded' LIMIT 1").get(ch.id)) return false;
+  try { return !fs.readdirSync(path.dirname(ch.folder)).length; } catch { return true; }
+}
+
 /** Looks for new uploads, downloads them, and makes room by deleting watched ones. */
 export async function checkChannel(id) {
   const ch = q('SELECT * FROM youtube_channels WHERE id = ?').get(id);
@@ -495,6 +505,7 @@ export async function checkChannel(id) {
   let changed = 0;
   let error = null;
   try {
+    if (driveAway(ch)) throw new Error('Its folder is empty or missing. Is the drive connected?');
     if (!['tvshow.nfo', 'poster.jpg'].every((f) => fs.existsSync(path.join(ch.folder, f)))) {
       const info = await resolveChannel(ch.url).catch(() => null);
       await writeShowFiles(ch, info);
@@ -625,7 +636,7 @@ function targetLibrary(libraryId) {
 }
 
 /** A channel's settings from a request; what isn't given keeps its value (or the default). */
-export function cleanOptions(o = {}, was = {}) {
+function cleanOptions(o = {}, was = {}) {
   const pick = (v, old, fn) => (v === undefined || v === null ? old : fn(v));
   const text = (v) => String(v).split(',').map((w) => w.trim()).filter(Boolean).join(', ').slice(0, 300) || null;
   return {
@@ -748,7 +759,7 @@ export function videoAction(id, videoId, action) {
   return true;
 }
 
-export function clampKeep(n) {
+function clampKeep(n) {
   const v = Math.round(Number(n));
   return Number.isFinite(v) && v >= 1 ? Math.min(v, 200) : 5;
 }
