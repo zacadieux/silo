@@ -3,8 +3,9 @@
 // thumbnail and subtitles), so they play in every Silo app like any other show. The .nfo files always have a
 // plot, which keeps Silo's online metadata lookup from matching a channel to an unrelated TV show.
 //
-// Each channel keeps its latest N videos (5 by default). When newer videos arrive, the oldest ones that
-// someone has watched are deleted to make room; videos nobody has watched yet are never deleted.
+// Each channel keeps its latest N videos (5 by default). When newer videos arrive, older ones are deleted to
+// make room: first those watched at least 2 days ago, then those nobody has watched a week after their download (both
+// are settings). Without newer videos nothing is deleted.
 //
 // yt-dlp: SILO_YTDLP if set, otherwise Silo downloads the official build into <data>/bin and keeps it up
 // to date (YouTube changes often). Silo's own Node.js is given to yt-dlp as its JavaScript runtime.
@@ -59,6 +60,9 @@ CREATE TABLE IF NOT EXISTS youtube_videos (
     skip_words: 'TEXT', // leave out titles with one of these
     sponsors: 'INTEGER NOT NULL DEFAULT 0', // mark sponsor segments (SponsorBlock), for a "Skip sponsor" button
     small: 'INTEGER NOT NULL DEFAULT 0', // take YouTube's smaller copy (AV1 or VP9) instead of H.264
+    // How long a video is safe from being deleted for a newer one:
+    watched_days: 'INTEGER NOT NULL DEFAULT 2', // days after it was watched
+    unwatched_days: 'INTEGER NOT NULL DEFAULT 7', // days after the download when nobody has watched it (0: always safe)
   });
   addColumns('youtube_videos', { size: 'INTEGER', duration: 'INTEGER' });
 }
@@ -475,26 +479,43 @@ function deleteVideoFiles(file) {
   try { if (!fs.readdirSync(dir).length) fs.rmdirSync(dir); } catch {}
 }
 
-/** Has anyone finished watching this file? */
-function watched(file) {
-  return !!q("SELECT 1 FROM items i JOIN progress p ON p.item_id = i.id WHERE i.key = ? AND p.played = 1 LIMIT 1").get(`file:${file}`);
+const DAY = 86_400_000;
+
+/** When someone last finished this file, or null. */
+function watchedAt(file) {
+  return q('SELECT MAX(p.updated_at) AS at FROM items i JOIN progress p ON p.item_id = i.id WHERE i.key = ? AND p.played = 1').get(`file:${file}`)?.at ?? null;
+}
+const watched = (file) => watchedAt(file) !== null;
+
+/** Is someone in the middle of it? (Left alone for a week, it counts as given up.) */
+function halfway(file) {
+  return !!q('SELECT 1 FROM items i JOIN progress p ON p.item_id = i.id WHERE i.key = ? AND p.played = 0 AND p.position > 0 AND p.updated_at > ? LIMIT 1').get(`file:${file}`, Date.now() - 7 * DAY);
 }
 
 /**
- * Keeps the newest `keep` videos. Older ones are deleted once someone has watched them;
- * unwatched ones stay until they're watched. Returns how many were removed.
+ * Makes room for newer videos: when a channel has more than `keep`, the extra ones are deleted. First the ones watched at
+ * least `watched_days` ago, then the ones nobody has watched `unwatched_days` after their download, oldest first. Videos
+ * that are still safe stay for now, and so does one that someone is in the middle of. Returns how many were removed.
  */
 export function trimChannel(ch) {
-  const rows = q("SELECT video_id, file FROM youtube_videos WHERE channel_id = ? AND status = 'downloaded' ORDER BY season DESC, episode DESC").all(ch.id);
-  let removed = 0;
-  rows.forEach((row, i) => {
-    const gone = !fs.existsSync(row.file);
-    if (gone || (i >= ch.keep && watched(row.file))) {
-      if (!gone) deleteVideoFiles(row.file);
-      q("UPDATE youtube_videos SET status = 'removed', updated_at = ? WHERE channel_id = ? AND video_id = ?").run(Date.now(), ch.id, row.video_id);
-      removed++;
-    }
-  });
+  const rows = q("SELECT video_id, file, updated_at FROM youtube_videos WHERE channel_id = ? AND status = 'downloaded' ORDER BY season, episode").all(ch.id);
+  const remove = (row) => q("UPDATE youtube_videos SET status = 'removed', updated_at = ? WHERE channel_id = ? AND video_id = ?").run(Date.now(), ch.id, row.video_id);
+  const here = rows.filter((row) => fs.existsSync(row.file) || (remove(row), false)); // deleted outside Silo
+  let removed = rows.length - here.length;
+  let extra = here.length - ch.keep;
+  if (extra <= 0) return removed;
+  const now = Date.now();
+  const seen = here.map((row) => ({ row, at: watchedAt(row.file) }));
+  const done = seen.filter((v) => v.at !== null && v.at <= now - (ch.watched_days ?? 2) * DAY);
+  const ignored = ch.unwatched_days ? seen.filter((v) => v.at === null && v.row.updated_at <= now - ch.unwatched_days * DAY) : [];
+  for (const { row } of [...done, ...ignored]) {
+    if (extra <= 0) break;
+    if (halfway(row.file)) continue;
+    deleteVideoFiles(row.file);
+    remove(row);
+    extra--;
+    removed++;
+  }
   return removed;
 }
 
@@ -657,14 +678,17 @@ function cleanOptions(o = {}, was = {}) {
     max_height: HEIGHTS.includes(Number(o.maxHeight)) ? Number(o.maxHeight) : Math.min(was.max_height ?? MAX_HEIGHT, MAX_HEIGHT),
     streams: pick(o.streams, was.streams ?? 0, (v) => (v ? 1 : 0)),
     sponsors: pick(o.sponsors, was.sponsors ?? 0, (v) => (v ? 1 : 0)),
+    watched_days: pick(o.watchedDays, was.watched_days ?? 2, clampDays),
+    unwatched_days: pick(o.unwatchedDays, was.unwatched_days ?? 7, clampDays),
     small: pick(o.small, was.small ?? 0, (v) => (v ? 1 : 0)),
     min_seconds: pick(o.minMinutes, was.min_seconds ?? 0, (v) => Math.max(0, Math.min(600, Number(v) || 0)) * 60),
     only_words: pick(o.onlyWords, was.only_words ?? null, text),
     skip_words: pick(o.skipWords, was.skip_words ?? null, text),
   };
 }
+const clampDays = (v) => Math.max(0, Math.min(365, Math.round(Number(v)) || 0));
 const HEIGHTS = [480, 720, 1080];
-const OPTION_COLS = ['keep', 'max_height', 'streams', 'sponsors', 'small', 'min_seconds', 'only_words', 'skip_words'];
+const OPTION_COLS = ['keep', 'max_height', 'streams', 'sponsors', 'small', 'watched_days', 'unwatched_days', 'min_seconds', 'only_words', 'skip_words'];
 
 export function updateChannel(id, options) {
   const ch = q('SELECT * FROM youtube_channels WHERE id = ?').get(id);
@@ -838,7 +862,7 @@ export function channelsOut() {
       id: c.id, name: c.name, url: c.url, libraryId: c.library_id, libraryName: c.library_name, folder: c.folder, keep: c.keep,
       maxHeight: Math.min(c.max_height, MAX_HEIGHT), lastChecked: c.last_checked, lastError: c.last_error || (failing ? `${failing.title}: ${failing.error}` : null),
       videos: counts.downloaded || 0, removed: counts.removed || 0,
-      streams: !!c.streams, sponsors: !!c.sponsors, small: !!c.small, minMinutes: Math.round(c.min_seconds / 60), onlyWords: c.only_words || '', skipWords: c.skip_words || '',
+      streams: !!c.streams, sponsors: !!c.sponsors, small: !!c.small, watchedDays: c.watched_days, unwatchedDays: c.unwatched_days, minMinutes: Math.round(c.min_seconds / 60), onlyWords: c.only_words || '', skipWords: c.skip_words || '',
       size: bytes, waiting: counts.failed || 0, seriesId, hasArt: fs.existsSync(path.join(c.folder, 'poster.jpg')),
       checking: youtubeState.channelId === c.id, queued: youtubeState.queue.includes(c.id),
     };
