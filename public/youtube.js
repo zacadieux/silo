@@ -62,7 +62,7 @@ export async function youtubeTab(el, ctx) {
       : `<div class="empty"><b>Follow YouTube channels like TV shows</b><br>Silo downloads each channel's newest videos, with no ads, and replaces the ones you've watched with new uploads.<br><button class="btn primary" data-a="add">Find a channel</button></div>`}
     ${data.recent?.length ? `<h3 style="margin:26px 0 8px">New downloads</h3><table class="list"><tbody>${data.recent.map((r) => `<tr>
       <td>${r.itemId ? `<a href="#/item/${r.itemId}"><b>${esc(r.title)}</b></a>` : `<b>${esc(r.title)}</b>`}</td><td class="small muted">${esc(r.channel)}</td><td class="small muted">${ago(r.at)}</td></tr>`).join('')}</tbody></table>` : ''}
-    ${data.channels.length ? '<p class="muted small" style="margin-top:14px">Silo looks for new uploads every few hours. When a channel has more than it should keep, the oldest <b>watched</b> videos are deleted. Videos nobody has watched are never deleted.</p>' : ''}`;
+    ${data.channels.length ? '<p class="muted small" style="margin-top:14px">Silo looks for new uploads every few hours. When newer videos arrive, the oldest <b>watched</b> ones make room, then ones nobody has watched. How long each is kept is a setting of the channel.</p>' : ''}`;
   const applyFilter = () => {
     const box = $('[data-r="filter"]', el);
     const w = (box?.value || '').trim().toLowerCase();
@@ -114,26 +114,30 @@ function removeDialog(c, ctx, refresh) {
 
 // ---------- options ----------
 
-const DEFAULTS = { keep: 5, maxHeight: 1080, streams: false, sponsors: false, small: false, minMinutes: 0, onlyWords: '', skipWords: '' };
+const DEFAULTS = { keep: 5, maxHeight: 1080, streams: false, sponsors: false, small: false, watchedDays: 2, unwatchedDays: 7, minMinutes: 0, onlyWords: '', skipWords: '' };
 
 const optionFields = (o) => `<div class="yt-opts">
   <label class="field">Keep the newest<span class="row"><input type="number" name="keep" value="${o.keep}" min="1" max="200"> videos</span></label>
   <label class="field">Quality<select name="maxHeight">${QUALITY.map(([v, l]) => `<option value="${v}" ${v === o.maxHeight ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+  <label class="field">File size<select name="small"><option value="">Normal (plays on everything)</option><option value="1" ${o.small ? 'selected' : ''}>Smaller files</option></select></label>
+  <label class="field">Keep watched videos at least<span class="row"><input type="number" name="watchedDays" value="${o.watchedDays}" min="0" max="365"> days</span></label>
+  <label class="field">Keep unwatched videos at least<span class="row"><input type="number" name="unwatchedDays" value="${o.unwatchedDays}" min="0" max="365"> days</span></label>
   <label class="field">Leave out videos under<span class="row"><input type="number" name="minMinutes" value="${o.minMinutes}" min="0" max="600"> minutes</span></label>
   <label class="field">Only titles with<input type="text" name="onlyWords" value="${esc(o.onlyWords)}" placeholder="any title"></label>
   <label class="field">Leave out titles with<input type="text" name="skipWords" value="${esc(o.skipWords)}" placeholder="e.g. trailer, giveaway"></label></div>
-  <label class="yt-check"><input type="checkbox" name="small" ${o.small ? 'checked' : ''}><span>Smaller files <span class="muted">(YouTube's more compressed copy, same resolution. Older TVs, phones and iPads may need the server to convert it while playing)</span></span></label>
+  <p class="muted small"><b>Smaller files</b>: YouTube's more compressed copy, at the same resolution. Older TVs, phones and iPads may need the server to convert it while playing.<br>
+    <b>Making room</b>: when newer videos arrive, watched ones go first, then unwatched ones, once they've had those days (counted from when they were watched, or downloaded). With 0 unwatched days, unwatched videos are never deleted.</p>
   <label class="yt-check"><input type="checkbox" name="streams" ${o.streams ? 'checked' : ''}><span>Also finished live streams</span></label>
   <label class="yt-check"><input type="checkbox" name="sponsors" ${o.sponsors ? 'checked' : ''}><span>Mark sponsor segments, for a “Skip sponsor” button <span class="muted">(asks SponsorBlock, a free volunteer service, about each video)</span></span></label>`;
 
 const readOptions = (f) => ({
   keep: Number(f.keep.value) || 5, maxHeight: Number(f.maxHeight.value), minMinutes: Number(f.minMinutes.value) || 0,
-  onlyWords: f.onlyWords.value, skipWords: f.skipWords.value, streams: f.streams.checked, sponsors: f.sponsors.checked, small: f.small.checked,
+  onlyWords: f.onlyWords.value, skipWords: f.skipWords.value, streams: f.streams.checked, sponsors: f.sponsors.checked, small: !!f.small.value, watchedDays: f.watchedDays.value === '' ? 2 : Number(f.watchedDays.value), unwatchedDays: f.unwatchedDays.value === '' ? 7 : Number(f.unwatchedDays.value),
 });
 
 function editDialog(c, refresh) {
   const m = modal(`<h3>${esc(c.name)}</h3><form>${optionFields(c)}
-    <p class="muted small">Changes apply to videos found from now on. To fetch others, open <b>Videos</b>.</p>
+    <p class="muted small">Quality, file size and the title filters apply to videos found from now on. To fetch others, open <b>Videos</b>.</p>
     <div class="row"><span class="spacer"></span><button type="button" class="btn" data-x="cancel">Cancel</button><button class="btn primary">Save</button></div></form>`);
   $('[data-x="cancel"]', m.el).onclick = () => m.close();
   $('form', m.el).onsubmit = async (e) => {

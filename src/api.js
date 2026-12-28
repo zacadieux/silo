@@ -640,7 +640,7 @@ route('GET', '/api/youtube', () => ({
 route('GET', '/api/youtube/lookup', async ({ url }) => {
   try { return await lookup(url.searchParams.get('q')); } catch (e) { throw httpError(400, e.message); }
 }, { admin: true });
-const channelOptions = (b) => ({ keep: b.keep, maxHeight: b.maxHeight, streams: b.streams, sponsors: b.sponsors, minMinutes: b.minMinutes, onlyWords: b.onlyWords, skipWords: b.skipWords });
+const channelOptions = (b) => ({ keep: b.keep, maxHeight: b.maxHeight, streams: b.streams, sponsors: b.sponsors, small: b.small, watchedDays: b.watchedDays, unwatchedDays: b.unwatchedDays, minMinutes: b.minMinutes, onlyWords: b.onlyWords, skipWords: b.skipWords });
 route('POST', '/api/youtube', async ({ body }) => {
   try {
     const ch = await addChannel({ url: body.url, known: body.known, libraryId: body.libraryId || null, ...channelOptions(body) });

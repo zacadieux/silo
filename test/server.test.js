@@ -548,3 +548,21 @@ test('TV apps: link with a code, device sessions, profile switching and device p
   assert.equal((await as(tok2)('/api/me')).status, 401);
   assert.equal((await call('/api/devices/99999', { method: 'DELETE' })).status, 404);
 });
+
+test('every YouTube channel option is saved through the API', async () => {
+  const { q } = await import('../src/db.js');
+  const lib = q("SELECT id FROM libraries WHERE type = 'tv'").get().id;
+  const id = Number(q("INSERT INTO youtube_channels (library_id, url, name, folder, last_checked, created_at) VALUES (?, 'x:api', 'Api', ?, ?, 0)").run(lib, path.join(tmp, 'api-channel'), Date.now()).lastInsertRowid);
+  const want = { keep: 7, maxHeight: 720, streams: true, sponsors: true, small: true, watchedDays: 4, unwatchedDays: 0, minMinutes: 3, onlyWords: 'a', skipWords: 'b' };
+  assert.equal((await call(`/api/youtube/${id}`, { method: 'PUT', body: want })).status, 200);
+  const c = (await call('/api/youtube')).data.channels.find((x) => x.id === id);
+  assert.deepEqual(Object.fromEntries(Object.keys(want).map((k) => [k, c[k]])), want);
+  q('DELETE FROM youtube_channels WHERE id = ?').run(id);
+});
+
+test("the web app's scripts have no syntax errors", () => {
+  const dir = path.join(import.meta.dirname, '..', 'public');
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
+    execFileSync(process.execPath, ['--input-type=module', '--check'], { input: fs.readFileSync(path.join(dir, f)), stdio: ['pipe', 'ignore', 'pipe'] });
+  }
+});

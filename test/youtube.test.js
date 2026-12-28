@@ -28,10 +28,10 @@ yt.hooks.rescan = () => {}; // the stand-in files aren't real videos
 const { parseEpisode } = await import('../src/parse.js');
 
 const files = (ch) => q("SELECT video_id, file, season, episode FROM youtube_videos WHERE channel_id = ? AND status = 'downloaded' ORDER BY episode").all(ch.id);
-const watch = (userId, file, libId) => {
+const watch = (userId, file, libId, days = 3) => {
   const r = q('INSERT INTO items (library_id, type, key, title, sort_title, path, added_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(libId, 'episode', `file:${file}`, 'x', 'x', file, Date.now());
-  q('INSERT INTO progress (user_id, item_id, position, played, updated_at) VALUES (?, ?, 0, 1, ?)').run(userId, Number(r.lastInsertRowid), Date.now());
+  q('INSERT INTO progress (user_id, item_id, position, played, updated_at) VALUES (?, ?, 0, 1, ?)').run(userId, Number(r.lastInsertRowid), Date.now() - days * 86_400_000);
 };
 
 test('channel addresses', () => {
@@ -378,4 +378,37 @@ test('smaller files: a channel option that asks YouTube for its AV1 or VP9 copy'
   assert.equal(yt.channelsOut().find((c) => c.id === ch.id).small, true);
   assert.equal(yt.updateChannel(ch.id, { small: false }).small, 0);
   assert.equal(yt.updateChannel(ch.id, { maxHeight: 2160 }).max_height, 1080);
+});
+
+test('room for newer videos: watched ones after 2 days, unwatched ones after a week', () => {
+  const lib = q('SELECT id FROM libraries').get().id;
+  const folder = path.join(tmp, 'week');
+  fs.mkdirSync(folder, { recursive: true });
+  const id = Number(q("INSERT INTO youtube_channels (library_id, url, name, folder, keep, created_at) VALUES (?, 'x:week', 'Week', ?, 9, 0)").run(lib, folder).lastInsertRowid);
+  const ch = (keep) => ({ ...q('SELECT * FROM youtube_channels WHERE id = ?').get(id), keep });
+  assert.deepEqual([ch(1).watched_days, ch(1).unwatched_days], [2, 7]); // also for channels from before these settings
+  const one = createUser('week-one', 'pass1234', false);
+  const two = createUser('week-two', 'pass1234', false);
+  const add = (n, days) => {
+    const file = path.join(folder, `v${n}.mp4`);
+    fs.writeFileSync(file, 'x');
+    q("INSERT INTO youtube_videos (channel_id, video_id, status, file, season, episode, updated_at) VALUES (?, ?, 'downloaded', ?, 2026, ?, ?)").run(id, `week-v${n}`, file, n, Date.now() - days * 86_400_000);
+    return file;
+  };
+  const [ignored, justWatched, shared, watched, fresh] = [add(1, 8), add(2, 20), add(3, 20), add(4, 5), add(5, 1)];
+  watch(one, justWatched, lib, 1);
+  watch(one, shared, lib, 10);
+  watch(one, watched, lib, 3);
+  q('INSERT INTO progress (user_id, item_id, position, played, updated_at) VALUES (?, (SELECT id FROM items WHERE key = ?), 60, 0, ?)').run(two, `file:${shared}`, Date.now());
+  const here = () => [ignored, justWatched, shared, watched, fresh].map((f) => fs.existsSync(f));
+
+  assert.equal(yt.trimChannel(ch(5)), 0); // nothing newer came in: everything stays
+  assert.equal(yt.trimChannel(ch(4)), 1);
+  assert.deepEqual(here(), [true, true, true, false, true]); // a watched one goes before an older unwatched one
+  assert.equal(yt.trimChannel({ ...ch(1), unwatched_days: 0 }), 0); // unwatched ones never
+  assert.equal(yt.trimChannel(ch(1)), 1);
+  assert.deepEqual(here(), [false, true, true, false, true]); // watched yesterday, someone in the middle of it, new: safe
+  assert.equal(q("SELECT status FROM youtube_videos WHERE video_id = 'week-v1'").get().status, 'removed'); // so it isn't downloaded again
+  const set = yt.updateChannel(id, { watchedDays: 4, unwatchedDays: 0 });
+  assert.deepEqual([set.watched_days, set.unwatched_days], [4, 0]);
 });
