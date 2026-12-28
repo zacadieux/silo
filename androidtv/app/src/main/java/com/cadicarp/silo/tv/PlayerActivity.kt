@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.format.DateFormat
 import android.view.Gravity
 import android.view.KeyEvent
@@ -125,6 +126,7 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_ID = "id"
         const val EXTRA_FROM_START = "fromStart"
         const val EXTRA_QUEUE = "queue"
+        const val STILL_WATCHING_MS = 4 * 3600_000L
     }
 
     private lateinit var player: ExoPlayer
@@ -136,7 +138,7 @@ class PlayerActivity : ComponentActivity() {
     private var chapters: List<Chapter> = emptyList()
     private var triedHls = false
     private var tracks: List<Item> = emptyList()
-    private var upNextDismissed = false
+    private var upNextHidden = false // the card only: the next episode still starts at the end
     private var reportJob: Job? = null
     private val consumedKeys = mutableSetOf<Int>()
 
@@ -156,8 +158,8 @@ class PlayerActivity : ComponentActivity() {
     private var timeBar: View? = null
     private val title = mutableStateOf("")
 
-    /** Episodes that started on their own with nobody touching the remote. After three, ask before playing more. */
-    private var unattended = 0
+    /** When the remote was last used. After hours without it, ask before playing yet another episode. */
+    private var lastTouch = SystemClock.elapsedRealtime()
     private val clock = mutableStateOf("")
     private val waitNext = mutableStateOf<Item?>(null)
     private val panel = mutableStateOf<String?>(null) // "episodes" | "subtitles"
@@ -292,7 +294,7 @@ class PlayerActivity : ComponentActivity() {
     private suspend fun load(id: Long, fromStart: Boolean) {
         showLoading()
         error.value = null
-        upNextDismissed = false
+        upNextHidden = false
         triedHls = false
         waitNext.value = null
         shiftJob?.cancel()
@@ -516,7 +518,7 @@ class PlayerActivity : ComponentActivity() {
         clock.value = time.format(Date()) + if (left > 60) "  ·  Ends at ${time.format(Date(System.currentTimeMillis() + (left * 1000).toLong()))}" else ""
         skip.value = chapters.firstOrNull { c -> c.skip != null && pos >= c.start && pos < c.end - 2 }
         val n = it.next
-        if (it.type == "episode" && n != null && !upNextDismissed && dur > 60 && player.playbackState != Player.STATE_ENDED) {
+        if (it.type == "episode" && n != null && !upNextHidden && dur > 60 && player.playbackState != Player.STATE_ENDED) {
             val credits = chapters.lastOrNull { c -> (c.credits || c.title?.contains("credit", ignoreCase = true) == true) && c.start > dur * 0.5 }?.start
             val showAt = minOf(credits ?: Double.MAX_VALUE, dur - 15)
             if (pos >= showAt) {
@@ -566,11 +568,8 @@ class PlayerActivity : ComponentActivity() {
         report("stopped", at = it.duration ?: (player.duration / 1000.0))
         stopHls()
         val n = it.next
-        if (it.type != "episode" || n == null || upNextDismissed) return finish()
-        if (App.me?.prefs?.autoplayNext != false && unattended < 3) {
-            unattended++
-            return playNext(n, alreadyReported = true)
-        }
+        if (it.type != "episode" || n == null) return finish()
+        if (App.me?.prefs?.autoplayNext != false && SystemClock.elapsedRealtime() - lastTouch < STILL_WATCHING_MS) return playNext(n, alreadyReported = true)
         // Wait for OK. The screen may go to sleep or show the screensaver meanwhile.
         panel.value = null
         waitNext.value = n
@@ -598,6 +597,8 @@ class PlayerActivity : ComponentActivity() {
         super.onStop()
         if (!isFinishing && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)) report("stopped")
         player.pause()
+        // Waiting for OK between two episodes: the question is still there when the screensaver ends or the TV comes back on.
+        if (waitNext.value != null && !isFinishing) return
         // Pressing Home closes a video, so the server isn't left converting it for nobody.
         if (!music.value && !isChangingConfigurations) finish()
     }
@@ -615,7 +616,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && waitNext.value == null) unattended = 0
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) lastTouch = SystemClock.elapsedRealtime()
         if (event.action == KeyEvent.ACTION_UP && consumedKeys.remove(code)) return true
         if (event.action != KeyEvent.ACTION_DOWN) return view.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
         if (error.value != null) return super.dispatchKeyEvent(event)
@@ -627,7 +628,7 @@ class PlayerActivity : ComponentActivity() {
             return true
         }
         waitNext.value?.let { n ->
-            if (ok || code == KeyEvent.KEYCODE_MEDIA_PLAY || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) return consume { unattended = 0; playNext(n, alreadyReported = true) }
+            if (ok || code == KeyEvent.KEYCODE_MEDIA_PLAY || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) return consume { playNext(n, alreadyReported = true) }
             if (code == KeyEvent.KEYCODE_BACK) return consume { finish() }
             return super.dispatchKeyEvent(event)
         }
@@ -653,8 +654,8 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         if (code == KeyEvent.KEYCODE_BACK) {
-            if (upNext.value != null) return consume { upNextDismissed = true; upNext.value = null }
             if (!music.value && controls.value) return consume { view.hideController() }
+            if (upNext.value != null) return consume { upNextHidden = true; upNext.value = null }
             return super.dispatchKeyEvent(event)
         }
         return view.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
@@ -698,7 +699,7 @@ class PlayerActivity : ComponentActivity() {
                         val auto = App.me?.prefs?.autoplayNext != false
                         Text(if (waiting != null && auto) "Are you still watching?" else if (waiting != null || !auto) "Up next" else "Up next in ${upNextSeconds.intValue}", color = Accent, fontSize = 13.sp)
                         Text("${n.episodeCode}  ${n.title}", color = TextColor, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(if (waiting != null) "OK to play  ·  Back to stop" else "OK to play now  ·  Back to stay", color = Muted, fontSize = 12.sp)
+                        Text(if (waiting != null) "OK to play  ·  Back to stop" else "OK to play now  ·  Back to hide", color = Muted, fontSize = 12.sp)
                     }
                 }
             }
@@ -734,14 +735,14 @@ class PlayerActivity : ComponentActivity() {
             }
             val current = item
             if (panel.value == "episodes" && current != null) {
-                EpisodesPanel(current, onPick = { ep -> panel.value = null; unattended = 0; playNext(ep) }, onDismiss = { panel.value = null })
+                EpisodesPanel(current, onPick = { ep -> panel.value = null; lastTouch = SystemClock.elapsedRealtime(); playNext(ep) }, onDismiss = { panel.value = null })
             }
             if (panel.value == "subtitles") {
                 SubtitlePanel(
                     shift = subShift.doubleValue,
                     onLook = { view.subtitleView?.let { v -> applySubtitleLook(v) } },
                     onShift = ::shiftSubtitles,
-                    onDismiss = { panel.value = null; unattended = 0 },
+                    onDismiss = { panel.value = null; lastTouch = SystemClock.elapsedRealtime() },
                 )
             }
         }
