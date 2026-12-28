@@ -216,9 +216,23 @@ function leaves(item) {
 
 function nextEpisode(item, user) {
   if (item.type !== 'episode' || (user && !ratingOk(user, item))) return null;
-  const season = q('SELECT * FROM items WHERE id = ?').get(item.parent_id);
+  const show = q('SELECT parent_id AS id FROM items WHERE id = ?').get(item.parent_id).id;
+  if (user && q('SELECT genres FROM items WHERE id = ?').get(show)?.genres === 'YouTube') {
+    const seen = !!progressFor(user.id, item.id)?.played; // watching it again: simply on to the one after it
+    if (!seen) return nextUnwatched(show, item, user);
+  }
   return q(`SELECT e.* FROM items s JOIN items e ON e.parent_id = s.id
-            WHERE s.parent_id = ? AND e.dup_of IS NULL AND e.sort_title > ?${item.parent_index === 0 ? ' AND e.parent_index = 0' : ''} ORDER BY e.sort_title LIMIT 1`).get(season.parent_id, item.sort_title) || null;
+            WHERE s.parent_id = ? AND e.dup_of IS NULL AND e.sort_title > ?${item.parent_index === 0 ? ' AND e.parent_index = 0' : ''} ORDER BY e.sort_title LIMIT 1`).get(show, item.sort_title) || null;
+}
+
+/**
+ * YouTube channels are listed newest first, so many people start at the top, where nothing newer follows. Go on with the
+ * next newer video they haven't watched, and after the last one with the newest of the older ones.
+ */
+function nextUnwatched(show, item, user) {
+  const find = (rest) => q(`SELECT e.* FROM items s JOIN items e ON e.parent_id = s.id LEFT JOIN progress p ON p.item_id = e.id AND p.user_id = ?
+    WHERE s.parent_id = ? AND e.dup_of IS NULL AND COALESCE(p.played, 0) = 0 AND e.sort_title ${rest} LIMIT 1`).get(user.id, show, item.sort_title);
+  return find('> ? ORDER BY e.sort_title') || find('< ? ORDER BY e.sort_title DESC') || null;
 }
 
 // ---------- routes ----------

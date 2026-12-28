@@ -171,15 +171,17 @@ sleep 8
 for i in $(seq 1 7); do adb shell input keyevent KEYCODE_MEDIA_FAST_FORWARD; sleep 0.5; done   # near the end: the next one starts by itself
 # Between two episodes: the server is held still just before the end, so that the moment lasts long enough to look at.
 sleep 5
+key KEYCODE_DPAD_UP KEYCODE_BACK KEYCODE_BACK   # hides the controls and the Up next card; the next episode must still start
 SERVER_PID=$(pgrep -f "src/start.js" | head -1)
 kill -STOP "$SERVER_PID"
-sleep 24
+sleep 21
 shot between-episodes
 kill -CONT "$SERVER_PID"
 check_shot "a loading wheel between episodes" "^  Loading$"
 if grep -qE "Ends at|Episodes|[Pp]layer controls|Play|Pause|Rewind" "$OUT/$LAST.txt"; then echo "FAIL: the controls show between episodes"; FAILS=$((FAILS + 1)); else echo "ok: no controls between episodes"; fi
 sleep 10
 shot next-by-itself
+check_shot "Back near the end doesn't stop the next episode" "screen-player"
 stays_awake "stays awake in the next episode, started by itself" yes
 shot awake-next-episode
 leave_player
@@ -405,6 +407,9 @@ for i in $(seq 1 9); do adb shell input keyevent KEYCODE_MEDIA_FAST_FORWARD; sle
 sleep 12
 shot autoplay-waits
 check "waits for OK at the end" "OK to play"
+adb shell input keyevent KEYCODE_SLEEP; sleep 4; adb shell input keyevent KEYCODE_WAKEUP; sleep 4
+shot autoplay-after-sleep
+check "still waits for OK after the TV was off" "OK to play"
 key KEYCODE_DPAD_CENTER
 sleep 8
 for _ in 1 2 3 4; do key KEYCODE_DPAD_UP; shot after-ok; grep -q "S1:E2" "$OUT/$LAST.txt" && break; sleep 5; done

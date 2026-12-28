@@ -54,11 +54,12 @@ const store = {
 const SUB_SIZES = [['s', 'Small'], ['m', 'Normal'], ['l', 'Large'], ['xl', 'Extra large']];
 const SUB_BACKS = [['box', 'Dark box'], ['solid', 'Black box'], ['shadow', 'Outline only']];
 
-// Episodes that started on their own with nobody touching the controls. After three, ask before playing more.
-let unattended = 0;
+// When the controls were last used. After hours without that, ask before playing yet another episode.
+let lastTouch = Date.now();
 // Choices made while watching (speed, audio, subtitles) carry over to the next episode, until the player is closed.
 let carry = {};
-const STILL_WATCHING_AFTER = 3;
+const STILL_WATCHING_MS = 4 * 3600_000;
+const away = () => Date.now() - lastTouch >= STILL_WATCHING_MS;
 
 /** Play a list of movies/episodes in order (playlists). */
 export async function playQueue(ids, index = 0) {
@@ -457,7 +458,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     if (!n) return;
     const el = document.createElement('div');
     el.className = 'next-up panel';
-    const ask = !auto && video.ended && unattended >= STILL_WATCHING_AFTER;
+    const ask = !auto && video.ended && away();
     el.innerHTML = `<img src="/api/items/${n.id}/image?w=240" alt="" style="width:120px;border-radius:6px" onerror="this.remove()">
       <div><div class="muted small">${ask ? 'Are you still watching?' : `Up next${auto ? ' in <b data-r="cd">8</b>s' : ''}`}</div><div style="font-weight:600">${n.type === 'episode' ? `S${n.parentIndex}E${n.index} · ` : ''}${esc(n.title)}</div>
       <div class="row" style="margin-top:8px"><button class="btn sm primary" data-a="next">▶ Play now</button><button class="btn sm" data-a="dismiss">Dismiss</button></div></div>`;
@@ -468,7 +469,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
         n2--;
         const cd = $('[data-r="cd"]', el);
         if (cd) cd.textContent = n2;
-        if (n2 <= 0) { clearInterval(st.countdown); unattended++; playNext(); }
+        if (n2 <= 0) { clearInterval(st.countdown); playNext(); }
       }, 1000);
     }
   }
@@ -497,7 +498,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     if (!item.next) return close();
     $('.next-up', layer)?.remove();
     wake();
-    showNextUp(state.me?.prefs?.autoplayNext !== false && unattended < STILL_WATCHING_AFTER);
+    showNextUp(state.me?.prefs?.autoplayNext !== false && !away());
   });
 
   // --- controls
@@ -640,7 +641,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     // Stay visible while a panel is open or the seek bar is being dragged.
     idle = setTimeout(() => { if (!video.paused && !st.dragging && !$('.vpanel, .vhelp', layer)) ctl.classList.add('idle'); }, 3000);
   };
-  const present = () => { unattended = 0; };
+  const present = () => { lastTouch = Date.now(); };
   layer.onmousemove = () => { present(); wake(); };
   layer.onpointerdown = present;
   // Touch: tap shows or hides the controls; double-tap the left or right side to jump 10 s.
@@ -730,7 +731,7 @@ export function openVideo(item, { start = 0, queue = null, index = 0 } = {}) {
     // Going straight to another video keeps fullscreen and the choices made while watching.
     if (refresh) {
       carry = {};
-      unattended = 0;
+      present();
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     }
     layer.hidden = true;

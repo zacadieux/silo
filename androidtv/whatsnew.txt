@@ -1,1 +1,1 @@
-Between episodes the player's controls stay hidden, with a loading wheel instead of the word Loading.
+Episodes keep playing one after the other. Back near the end no longer stops that, and Silo only asks if you are still watching after 4 hours without the remote.

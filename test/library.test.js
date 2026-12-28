@@ -98,6 +98,17 @@ test('a YouTube channel lists its newest first, other shows stay in order', asyn
   const eps = [1, 2, 3].map((e) => add(lib, 'episode', `E${e}`, { parent_id: seasons[1], index_number: e, parent_index: 2026, sort_title: `000${e}` }));
   assert.deepEqual((await call(`/api/items/${show}`)).data.children.map((c) => c.id), [seasons[1], seasons[0]]);
   assert.deepEqual((await call(`/api/items/${seasons[1]}`)).data.children.map((c) => c.id), eps.toReversed());
+  // Autoplay from the top of that list: on to the older ones, never back to one that was just watched.
+  const next = async (id) => (await call(`/api/items/${id}`)).data.next?.id ?? null;
+  const done = (id) => call(`/api/items/${id}/played`, { method: 'POST', body: { played: true } });
+  assert.equal(await next(eps[0]), eps[1]); // from the oldest: forward
+  assert.equal(await next(eps[2]), eps[1]);
+  await done(eps[2]);
+  assert.equal(await next(eps[1]), eps[0]);
+  await done(eps[1]);
+  assert.equal(await next(eps[0]), null); // all watched
+  await done(eps[0]);
+  assert.equal(await next(eps[0]), eps[1]); // watching it all again
   q("UPDATE items SET genres = 'Drama' WHERE id = ?").run(show);
   assert.deepEqual((await call(`/api/items/${seasons[1]}`)).data.children.map((c) => c.id), eps);
   q('DELETE FROM items WHERE id = ?').run(show);
