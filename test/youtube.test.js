@@ -363,3 +363,19 @@ test('an unplugged drive does not lose what was downloaded', async () => {
   assert.equal((await yt.checkChannel(ch.id)).error, null);
   yt.removeChannel(ch.id, true);
 });
+
+test('smaller files: a channel option that asks YouTube for its AV1 or VP9 copy', () => {
+  const ch = q('SELECT * FROM youtube_channels').get() || q('SELECT * FROM youtube_channels WHERE id = ?').get(1);
+  const sort = (c) => yt.formatArgs(c)[3];
+  assert.equal(sort({ max_height: 1080 }), 'res,fps,hdr:sdr,vcodec:h264');
+  assert.equal(sort({ max_height: 1080, small: 1 }), 'res,fps,hdr:sdr,vcodec:av01,+br');
+  // Never more than 1080p, also for a channel set to 4K before there was a limit.
+  assert.match(yt.formatArgs({ max_height: 2160 })[1], /^bv\[height<=1080\]/);
+  assert.match(yt.formatArgs({ max_height: 720 })[1], /^bv\[height<=720\]/);
+  if (!ch) return;
+  assert.equal(yt.updateChannel(ch.id, { small: true }).small, 1);
+  assert.equal(yt.updateChannel(ch.id, { keep: ch.keep }).small, 1); // kept when not mentioned
+  assert.equal(yt.channelsOut().find((c) => c.id === ch.id).small, true);
+  assert.equal(yt.updateChannel(ch.id, { small: false }).small, 0);
+  assert.equal(yt.updateChannel(ch.id, { maxHeight: 2160 }).max_height, 1080);
+});

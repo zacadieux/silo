@@ -2,7 +2,7 @@
 import { $, esc, api, toast, modal, fmtTime } from './util.js';
 import { ago } from './admin.js';
 
-const QUALITY = [[480, '480p (smallest)'], [720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K (largest)']];
+const QUALITY = [[480, '480p (smallest)'], [720, '720p'], [1080, '1080p (largest)']];
 const LAST = 'silo.youtube.options'; // the options used last, for the next channel
 let timer = null;
 
@@ -12,7 +12,8 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const face = (name, src, cls = '') => `<span class="yt-face ${cls}">${esc((name || '?').replace(/^[^\p{L}\p{N}]+/u, '').charAt(0).toUpperCase() || '?')}${src ? `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span>`;
 
 function summary(c) {
-  const bits = [`Newest ${c.keep}`, c.maxHeight === 2160 ? '4K' : `${c.maxHeight}p`];
+  const bits = [`Newest ${c.keep}`, `${c.maxHeight}p`];
+  if (c.small) bits.push('smaller files');
   if (c.streams) bits.push('live streams too');
   if (c.minMinutes) bits.push(`${c.minMinutes} min or longer`);
   if (c.onlyWords) bits.push(`only “${c.onlyWords}”`);
@@ -113,7 +114,7 @@ function removeDialog(c, ctx, refresh) {
 
 // ---------- options ----------
 
-const DEFAULTS = { keep: 5, maxHeight: 1080, streams: false, sponsors: false, minMinutes: 0, onlyWords: '', skipWords: '' };
+const DEFAULTS = { keep: 5, maxHeight: 1080, streams: false, sponsors: false, small: false, minMinutes: 0, onlyWords: '', skipWords: '' };
 
 const optionFields = (o) => `<div class="yt-opts">
   <label class="field">Keep the newest<span class="row"><input type="number" name="keep" value="${o.keep}" min="1" max="200"> videos</span></label>
@@ -121,12 +122,13 @@ const optionFields = (o) => `<div class="yt-opts">
   <label class="field">Leave out videos under<span class="row"><input type="number" name="minMinutes" value="${o.minMinutes}" min="0" max="600"> minutes</span></label>
   <label class="field">Only titles with<input type="text" name="onlyWords" value="${esc(o.onlyWords)}" placeholder="any title"></label>
   <label class="field">Leave out titles with<input type="text" name="skipWords" value="${esc(o.skipWords)}" placeholder="e.g. trailer, giveaway"></label></div>
+  <label class="yt-check"><input type="checkbox" name="small" ${o.small ? 'checked' : ''}><span>Smaller files <span class="muted">(YouTube's more compressed copy, same resolution. Older TVs, phones and iPads may need the server to convert it while playing)</span></span></label>
   <label class="yt-check"><input type="checkbox" name="streams" ${o.streams ? 'checked' : ''}><span>Also finished live streams</span></label>
   <label class="yt-check"><input type="checkbox" name="sponsors" ${o.sponsors ? 'checked' : ''}><span>Mark sponsor segments, for a “Skip sponsor” button <span class="muted">(asks SponsorBlock, a free volunteer service, about each video)</span></span></label>`;
 
 const readOptions = (f) => ({
   keep: Number(f.keep.value) || 5, maxHeight: Number(f.maxHeight.value), minMinutes: Number(f.minMinutes.value) || 0,
-  onlyWords: f.onlyWords.value, skipWords: f.skipWords.value, streams: f.streams.checked, sponsors: f.sponsors.checked,
+  onlyWords: f.onlyWords.value, skipWords: f.skipWords.value, streams: f.streams.checked, sponsors: f.sponsors.checked, small: f.small.checked,
 });
 
 function editDialog(c, refresh) {

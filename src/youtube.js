@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS youtube_videos (
     only_words: 'TEXT', // only titles with one of these (comma separated)
     skip_words: 'TEXT', // leave out titles with one of these
     sponsors: 'INTEGER NOT NULL DEFAULT 0', // mark sponsor segments (SponsorBlock), for a "Skip sponsor" button
+    small: 'INTEGER NOT NULL DEFAULT 0', // take YouTube's smaller copy (AV1 or VP9) instead of H.264
   });
   addColumns('youtube_videos', { size: 'INTEGER', duration: 'INTEGER' });
 }
@@ -373,14 +374,26 @@ function nextEpisode(ch, season) {
 
 const exists = (id) => !!q('SELECT 1 FROM youtube_channels WHERE id = ?').get(id);
 
+/** Never more than 1080p, also for channels set to more before this limit. */
+const MAX_HEIGHT = 1080;
+
+/**
+ * Which of YouTube's copies to take: the biggest picture up to the chosen quality, then
+ * - normally H.264, which every TV and browser plays directly.
+ * - for smaller files AV1, else VP9: the same picture in clearly less data, already compressed by YouTube.
+ * With AAC sound in MP4 where possible, and never HDR, which older screens can't show.
+ */
+export function formatArgs(ch) {
+  const h = Math.min(ch.max_height || MAX_HEIGHT, MAX_HEIGHT);
+  return ['-f', `bv[height<=${h}]+ba[acodec^=mp4a]/bv[height<=${h}]+ba/b[height<=${h}]/b`,
+    '-S', `res,fps,hdr:sdr,vcodec:${ch.small ? 'av01,+br' : 'h264'}`];
+}
+
 /** Downloads one video into the channel's show folder. Returns the saved video file. */
 async function downloadVideo(ch, video) {
   const tmp = path.join(ch.folder, '.incoming', video.id);
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.mkdirSync(tmp, { recursive: true });
-  const h = ch.max_height || 1080;
-  // H.264 + AAC in MP4 when YouTube has it, so TVs and browsers play the file directly.
-  const format = `bv*[height<=${h}][vcodec^=avc1]+ba[acodec^=mp4a]/b[height<=${h}][ext=mp4]/bv*[height<=${h}]+ba/b[height<=${h}]/b`;
   youtubeState.video = video.title;
   youtubeState.videoId = video.id;
   youtubeState.progress = null;
@@ -389,7 +402,7 @@ async function downloadVideo(ch, video) {
   const get = ({ sponsors, subs = true }) => run([
     // Take it easy between requests, as yt-dlp advises for servers.
     '--sleep-requests', String(pace.request), '--sleep-subtitles', String(pace.subtitles),
-    '-f', format, '--merge-output-format', 'mp4',
+    ...formatArgs(ch), '--merge-output-format', 'mp4',
     '--write-info-json', '--write-thumbnail', '--convert-thumbnails', 'jpg',
     ...(subs ? ['--write-subs', '--sub-langs', 'en,en-US,en-GB', '--convert-subs', 'srt'] : []), '--embed-chapters',
     ...(sponsors ? ['--sponsorblock-mark', 'sponsor', '--sponsorblock-chapter-title', 'Sponsor'] : []),
@@ -641,16 +654,17 @@ function cleanOptions(o = {}, was = {}) {
   const text = (v) => String(v).split(',').map((w) => w.trim()).filter(Boolean).join(', ').slice(0, 300) || null;
   return {
     keep: pick(o.keep, was.keep ?? 5, clampKeep),
-    max_height: HEIGHTS.includes(Number(o.maxHeight)) ? Number(o.maxHeight) : was.max_height ?? 1080,
+    max_height: HEIGHTS.includes(Number(o.maxHeight)) ? Number(o.maxHeight) : Math.min(was.max_height ?? MAX_HEIGHT, MAX_HEIGHT),
     streams: pick(o.streams, was.streams ?? 0, (v) => (v ? 1 : 0)),
     sponsors: pick(o.sponsors, was.sponsors ?? 0, (v) => (v ? 1 : 0)),
+    small: pick(o.small, was.small ?? 0, (v) => (v ? 1 : 0)),
     min_seconds: pick(o.minMinutes, was.min_seconds ?? 0, (v) => Math.max(0, Math.min(600, Number(v) || 0)) * 60),
     only_words: pick(o.onlyWords, was.only_words ?? null, text),
     skip_words: pick(o.skipWords, was.skip_words ?? null, text),
   };
 }
-const HEIGHTS = [480, 720, 1080, 1440, 2160];
-const OPTION_COLS = ['keep', 'max_height', 'streams', 'sponsors', 'min_seconds', 'only_words', 'skip_words'];
+const HEIGHTS = [480, 720, 1080];
+const OPTION_COLS = ['keep', 'max_height', 'streams', 'sponsors', 'small', 'min_seconds', 'only_words', 'skip_words'];
 
 export function updateChannel(id, options) {
   const ch = q('SELECT * FROM youtube_channels WHERE id = ?').get(id);
@@ -822,9 +836,9 @@ export function channelsOut() {
     const failing = q("SELECT title, error FROM youtube_videos WHERE channel_id = ? AND status = 'failed' AND attempts > 0 AND updated_at > ? ORDER BY updated_at DESC LIMIT 1").get(c.id, Date.now() - 14 * 86_400_000);
     return {
       id: c.id, name: c.name, url: c.url, libraryId: c.library_id, libraryName: c.library_name, folder: c.folder, keep: c.keep,
-      maxHeight: c.max_height, lastChecked: c.last_checked, lastError: c.last_error || (failing ? `${failing.title}: ${failing.error}` : null),
+      maxHeight: Math.min(c.max_height, MAX_HEIGHT), lastChecked: c.last_checked, lastError: c.last_error || (failing ? `${failing.title}: ${failing.error}` : null),
       videos: counts.downloaded || 0, removed: counts.removed || 0,
-      streams: !!c.streams, sponsors: !!c.sponsors, minMinutes: Math.round(c.min_seconds / 60), onlyWords: c.only_words || '', skipWords: c.skip_words || '',
+      streams: !!c.streams, sponsors: !!c.sponsors, small: !!c.small, minMinutes: Math.round(c.min_seconds / 60), onlyWords: c.only_words || '', skipWords: c.skip_words || '',
       size: bytes, waiting: counts.failed || 0, seriesId, hasArt: fs.existsSync(path.join(c.folder, 'poster.jpg')),
       checking: youtubeState.channelId === c.id, queued: youtubeState.queue.includes(c.id),
     };
