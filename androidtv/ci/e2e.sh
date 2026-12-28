@@ -170,11 +170,15 @@ adb shell am start -a android.intent.action.VIEW -d "silo://play/$(api_id Color%
 sleep 8
 for i in $(seq 1 7); do adb shell input keyevent KEYCODE_MEDIA_FAST_FORWARD; sleep 0.5; done   # near the end: the next one starts by itself
 # Between two episodes: the server is held still just before the end, so that the moment lasts long enough to look at.
-sleep 5
-key KEYCODE_DPAD_UP KEYCODE_BACK KEYCODE_BACK   # hides the controls and the Up next card; the next episode must still start
+wait_for "Up next in" 25
+# Back, to hide the controls: the next episode must still start (this used to cancel it without a word).
+adb shell "input keyevent KEYCODE_DPAD_UP; sleep 0.5"
+n=$((n + 1)); adb exec-out screencap -p > "$OUT/$(printf '%02d' $n)-controls-near-the-end.png"
+adb shell input keyevent KEYCODE_BACK; sleep 0.7
+n=$((n + 1)); adb exec-out screencap -p > "$OUT/$(printf '%02d' $n)-back-near-the-end.png"
 SERVER_PID=$(pgrep -f "src/start.js" | head -1)
 kill -STOP "$SERVER_PID"
-sleep 21
+sleep 18
 shot between-episodes
 kill -CONT "$SERVER_PID"
 check_shot "a loading wheel between episodes" "^  Loading$"
