@@ -33,3 +33,19 @@ test('track names and helpers', () => {
   assert.equal(sortTitle('The Office'), 'office');
   assert.equal(cleanTitle('Movie.Name.1080p.BluRay'), 'Movie Name');
 });
+
+test('the season folder decides, in all the ways people name it', () => {
+  const at = (p) => { const e = parseEpisode(`/tv/The Simpsons/${p}`, '/tv'); return e && `${e.season}x${e.episode ?? '-'}`; };
+  for (const dir of ['Season 5', 'Season 05 (1993)', 'Season 5 [1080p]', 'The Simpsons - Season 5', 'The.Simpsons.S05.1080p.WEB', 'S5', 'Season Five', '5', '5th Season', 'Staffel 5', 'Season 5/Disc 1']) {
+    for (const f of ['03 - Homer', 'The Simpsons S05E03', 'The Simpsons 5x3', 'The Simpsons 503', '503 - Homer', 'The Simpsons - 03 - Homer', 'E03 Homer', 'The Simpsons [5.03] Homer']) assert.equal(at(`${dir}/${f}.mkv`), '5x3', `${dir}/${f}`);
+    assert.equal(at(`${dir}/Homer Goes to College 1080p.mkv`), '5x-', dir);
+  }
+  assert.equal(at('Season 5/The Simpsons S01E03.mkv'), '5x3'); // sorted by hand: the folder is right
+  assert.equal(at('Season 5/The Simpsons S00E03.mkv'), '0x3');
+  assert.equal(at('Specials/The Simpsons S05E03.mkv'), '5x3');
+  assert.equal(at('Season 1-10/The Simpsons S04E03.mkv'), '4x3');
+  assert.equal(at('S01-S10/Season 4/03 - Lisa.mkv'), '4x3');
+  assert.equal(at('Homer.mkv'), null);
+  assert.equal(parseEpisode('/media/TV Series 2/Show/Show - Name.mkv', '/media/TV Series 2'), null); // the library's own name isn't a season
+  assert.equal(parseEpisode('/tv/24/24 S03E05.mkv', '/tv').season, 3); // nor is a show called 24
+});

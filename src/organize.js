@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { q, tx, getSetting, setSetting } from './db.js';
 import { fold } from './fold.js';
-import { parseEpisode, cleanTitle } from './parse.js';
+import { parseEpisode, seasonOfPath, cleanTitle } from './parse.js';
 import { alike } from './alike.js';
 
 export const autoDuplicates = () => getSetting('auto_duplicates', '1') !== '0';
@@ -129,8 +129,8 @@ const GENERIC = /^(episode|ep|part|chapter|pt|teil|folge)?\s*\d*$/;
 const same = (a, b) => a.s === b.s && a.e === b.e;
 
 /** What a file's own name says about which episode it is. */
-export function readName(file, show, known = null) {
-  const p = parseEpisode(file);
+export function readName(file, show, known = null, root = null) {
+  const p = parseEpisode(file, root);
   const base = path.basename(file, path.extname(file));
   const d = /(?:^|[^\d])((?:19|20)\d{2})[\s._-](\d{2})[\s._-](\d{2})(?!\d)/.exec(base);
   let title = known || p?.title || null;
@@ -159,7 +159,7 @@ export function planOrder(show, files, list) {
     for (const [m, k] of [[named, fold(x.title)], [dated, x.date]]) if (k) m.set(k, m.has(k) ? null : x); // null: not unique
   }
   const firstSeason = regular.filter((x) => x.season === 1).length;
-  const read = files.map((f) => ({ f, ...readName(f.path, show, f.title) }));
+  const read = files.map((f) => ({ f, ...readName(f.path, show, f.title, f.root), folder: seasonOfPath(f.path, f.root) }));
   // Running numbers written as season 1: only when nothing here has another season.
   const running = read.length > 0 && firstSeason > 0 && regular.length > firstSeason && read.every((r) => r.from.s <= 1);
   const plan = [];
@@ -180,7 +180,10 @@ export function planOrder(show, files, list) {
     if (!to && r.absolute !== null) { to = regular[r.absolute - 1] || null; why = 'running number'; }
     if (!to && running && r.from.s === 1 && r.from.e > firstSeason && !own) { to = regular[r.from.e - 1] || null; why = 'running number'; }
     const t = to && { s: to.season, e: to.number };
-    plan.push({ ...r, to: t && !same(t, r.from) ? t : null, why, title: to?.title || r.title, sure: true });
+    // Someone sorted it into this season's folder: another season is only suggested. (Not for a show that is numbered
+    // straight through in one "Season 1" folder.)
+    const sure = !t || r.folder === null || t.s === r.folder || (why === 'running number' && r.folder === 1);
+    plan.push({ ...r, to: t && !same(t, r.from) ? t : null, why, title: to?.title || r.title, sure });
   }
   const moves = (p) => !!p.to && p.sure && p.f.state !== 'off';
   // A move may not land on another file's place, unless that file moves away too. Otherwise it's only a suggestion.
@@ -210,7 +213,11 @@ const episodesOf = (id) => q("SELECT e.* FROM items s JOIN items e ON e.parent_i
 const imagesFrom = (p) => /[\\/]images[\\/](tmdb|tvmaze)-/.test(p || '');
 
 /** The title the file or its .nfo gives, or null. (Files scanned before this was kept: anything that didn't come from a lookup.) */
-const titleOf = (e) => e.file_title || (e.tmdb_id === 0 && !isPlaceholder(e.title) && parseEpisode(e.path) ? e.title : null);
+const titleOf = (e) => e.file_title || (e.tmdb_id === 0 && !isPlaceholder(e.title) && parseEpisode(e.path)?.episode != null ? e.title : null);
+
+/** The library folder a file is in. */
+const rootOf = (lib, file) => JSON.parse(lib?.paths || '[]').filter((r) => file.startsWith(r.endsWith(path.sep) ? r : r + path.sep)).sort((a, b) => b.length - a.length)[0] || null;
+const libOf = (show) => q('SELECT paths FROM libraries WHERE id = ?').get(show.library_id);
 
 /** Lists an episode under another number: moves it to that season (made when needed). The file isn't touched. */
 function place(show, ep, to, title) {
@@ -222,7 +229,7 @@ function place(show, ep, to, title) {
       .run(show.library_id, key, Date.now(), show.id, to.s === 0 ? 'Specials' : `Season ${to.s}`, String(to.s).padStart(4, '0'), to.s, show.content_rating, show.rating_level).lastInsertRowid);
   }
   // Its online details belonged to the old number: they are looked up again. A title from the file itself stays.
-  const own = titleOf(ep) || readName(ep.path, show.title).title;
+  const own = titleOf(ep) || readName(ep.path, show.title, null, rootOf(libOf(show), ep.path)).title;
   q(`UPDATE items SET parent_id = ?, parent_index = ?, index_number = ?, sort_title = ?, title = ?, tmdb_id = NULL, lookup_at = NULL, poster = ?, overview = CASE WHEN ? THEN NULL ELSE overview END WHERE id = ?`).run(
     season, to.s, to.e, `${String(to.s).padStart(4, '0')}-${String(to.e ?? 9999).padStart(5, '0')}`,
     own || title || (to.e === null ? cleanTitle(path.basename(ep.path, path.extname(ep.path))) : `Episode ${to.e}`),
@@ -236,15 +243,16 @@ export const savedList = (match) => { const r = q('SELECT at, data FROM online_e
 /** Puts one show's episodes where they belong, using the episode list saved for it. Returns how many moved. */
 export function orderShow(show) {
   const eps = episodesOf(show.id);
+  const lib = libOf(show);
   const list = savedList(show.match)?.list || [];
   const state = new Map(eps.map((e) => { try { return [e.id, JSON.parse(e.renumber || 'null')]; } catch { return [e.id, null]; } }));
-  const plan = new Map(planOrder(show.title, eps.map((e) => ({ id: e.id, path: e.path, title: titleOf(e), state: state.get(e.id)?.state })), list).map((p) => [p.id, p]));
+  const plan = new Map(planOrder(show.title, eps.map((e) => ({ id: e.id, path: e.path, root: rootOf(lib, e.path), title: titleOf(e), state: state.get(e.id)?.state })), list).map((p) => [p.id, p]));
   let moved = 0;
   tx(() => {
     for (const e of eps) {
       const p = plan.get(e.id);
       const old = state.get(e.id);
-      const from = readName(e.path, show.title).from;
+      const from = readName(e.path, show.title, null, rootOf(lib, e.path)).from;
       let now = null;
       if (p) {
         // Someone's own choice holds as long as the suggestion is the same.
@@ -287,11 +295,39 @@ export function repairTitles() {
   return n;
 }
 
+/**
+ * Once per library: season folders like "Season 5 (1993)" or "Show S05 1080p" weren't understood before, and such episodes
+ * all went into Season 1. Unchanged files aren't read again by a scan, so they are put in their own season here.
+ */
+export function repairSeasons(lib) {
+  const done = `seasons_repaired:${lib.id}`;
+  if (lib.type !== 'tv' || getSetting(done)) return 0;
+  let n = 0;
+  tx(() => {
+    const full = q('SELECT * FROM libraries WHERE id = ?').get(lib.id);
+    for (const show of q("SELECT * FROM items WHERE library_id = ? AND type = 'series' AND COALESCE(genres, '') != 'YouTube'").all(lib.id)) {
+      let moved = 0;
+      for (const e of episodesOf(show.id)) {
+        if (['auto', 'manual'].includes(JSON.parse(e.renumber || 'null')?.state)) continue; // orderShow puts these right
+        const p = parseEpisode(e.path, rootOf(full, e.path));
+        if (!p || (p.season === e.parent_index && p.episode === e.index_number)) continue;
+        if (p.title && !e.file_title) q('UPDATE items SET file_title = ? WHERE id = ?').run(p.title, e.id);
+        moved += place(show, { ...e, file_title: e.file_title || p.title }, { s: p.season, e: p.episode }, null);
+      }
+      if (moved) q("DELETE FROM items WHERE parent_id = ? AND type = 'season' AND NOT EXISTS (SELECT 1 FROM items c WHERE c.parent_id = items.id)").run(show.id);
+      n += moved;
+    }
+    setSetting(done, '1');
+  });
+  if (n) console.log(`[tidy] ${lib.name}: ${n} episodes put in the season of their folder`);
+  return n;
+}
+
 /** After a scan: orders the shows whose episode lists are known, then hides duplicates. */
 export async function tidyLibrary(lib) {
   if (lib.type === 'music') return;
   repairTitles();
-  let moved = 0;
+  let moved = repairSeasons(lib);
   if (lib.type === 'tv') {
     // Without a saved episode list there is nothing to compare with, and nothing to undo without earlier fixes.
     const shows = q(`SELECT * FROM items s WHERE library_id = ? AND type = 'series' AND COALESCE(genres, '') != 'YouTube'
