@@ -136,7 +136,7 @@ function addMovie(lib, root, file, st, info) {
 
 function addEpisode(lib, root, file, st, info) {
   const rel = path.relative(root, file).split(path.sep);
-  const ep = parseEpisode(file) || { series: null, season: 1, episode: null, title: null };
+  const ep = parseEpisode(file, root) || { series: null, season: 1, episode: null, title: null };
   let seriesDir = null;
   let seriesName;
   let seriesYear = null;

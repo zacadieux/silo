@@ -7,7 +7,7 @@ import path from 'node:path';
 
 process.env.SILO_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'silo-tidy-'));
 const { q, setSetting } = await import('../src/db.js');
-const { hideDuplicates, edition, planOrder, orderShow, saveList, tidyLibrary, decide, duplicateReport, readName, repairTitles } = await import('../src/organize.js');
+const { hideDuplicates, edition, planOrder, orderShow, saveList, tidyLibrary, decide, duplicateReport, readName, repairTitles, repairSeasons } = await import('../src/organize.js');
 
 q("INSERT INTO libraries (id, name, type, created_at) VALUES (1, 'Movies', 'movies', 0), (2, 'TV', 'tv', 0)").run();
 const [movies, tv] = [1, 2].map((id) => q('SELECT * FROM libraries WHERE id = ?').get(id));
@@ -83,6 +83,7 @@ test('episodes are placed by their title, date or running number', () => {
   assert.deepEqual(plan('Firefly S01E01 - Bushwhacked.mkv', 'Firefly S01E02.mkv'), ['0>1x2?'], 'the place is taken by a file that says nothing: only suggested');
   assert.deepEqual(plan('Firefly S01E01 - Something Else Entirely.mkv'), []);
   assert.deepEqual(plan({ path: 'Firefly S01E01 - Bushwhacked.mkv' }, { path: 'Firefly S01E02 - The Train Job.mkv', state: 'off' }), ['0>1x2?', '1>1x1'], 'half a swap undone: the other half only suggests');
+  assert.deepEqual(plan('Season 1/Firefly S01E03 - Jaynestown.mkv'), ['0>2x1?'], 'out of its season folder: only suggested');
   assert.deepEqual(readName('/tv/Show/Show S01E02 - A Title.mkv', 'Show'), { from: { s: 1, e: 2 }, title: 'A Title', absolute: null, date: null });
 });
 
@@ -126,4 +127,18 @@ test('fixes are applied to the library, stay after scans, and can be undone', as
   const twin = ep(6, 'Unknown Story', { height: 480 });
   await tidyLibrary(tv);
   assert.deepEqual([d, e, twin].map((id) => row(id).dup_of), [null, null, d]);
+});
+
+test('episodes that were lumped into Season 1 go to the season of their folder, once, with their history', async () => {
+  const lib = Number(q("INSERT INTO libraries (name, type, paths, created_at) VALUES ('Old', 'tv', ?, 0)").run(JSON.stringify(['/old'])).lastInsertRowid);
+  const show = add({ library_id: lib, type: 'series', title: 'The Simpsons', key: 'series:/old/the simpsons' });
+  const s1 = add({ library_id: lib, type: 'season', title: 'Season 1', key: 'season:series:/old/the simpsons:1', parent_id: show, index_number: 1 });
+  const ep = (p, e, o = {}) => add({ library_id: lib, type: 'episode', parent_id: s1, parent_index: 1, index_number: e, title: 'x', path: `/old/The Simpsons/${p}`, duration: 1300, ...o });
+  const a = ep('Season 1/The Simpsons S01E01.mkv', 1);
+  const b = ep('Season 2 (1990)/02 - Lisa.mkv', null);
+  const c = ep('Season 3 (1991)/The Simpsons 304.mkv', null, { renumber: JSON.stringify({ from: { s: 1, e: null }, to: { s: 1, e: 9 }, state: 'suggested' }) });
+  await tidyLibrary({ id: lib, name: 'Old', type: 'tv' });
+  assert.deepEqual([a, b, c].map((id) => [row(row(id).parent_id).title, row(id).parent_index, row(id).index_number]), [['Season 1', 1, 1], ['Season 2', 2, 2], ['Season 3', 3, 4]]);
+  assert.deepEqual([row(b).title, row(c).title], ['Lisa', 'Episode 4']);
+  assert.equal(repairSeasons({ id: lib, type: 'tv' }), 0);
 });

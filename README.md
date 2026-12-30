@@ -124,6 +124,8 @@ Music/
       01 - Track.flac            ← tags are read from the file first
       01 - Track.lrc             ← optional lyrics (synced .lrc or plain .txt)
 ```
+Episodes go in the season their folder says: `Season 5`, `Season 05 (1993)`, `Some Show S05 1080p` and `Specials` are all understood, and within them names like `03 - Title` or `Some Show 503` too.
+
 
 A library can have several folders, for example one on each drive.
 
